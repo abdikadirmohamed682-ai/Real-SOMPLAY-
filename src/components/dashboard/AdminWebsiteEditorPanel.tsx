@@ -1,0 +1,911 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Image as ImageIcon,
+  Info,
+  Loader2,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { uploadStoreProductImage } from '../../services/storage';
+import {
+  getAdminStoreSettings,
+  saveStoreSettings,
+} from '../../services/storeManagement';
+import type {
+  StorePlatform,
+  StoreSettingsBundle,
+  WalletSettingItem,
+} from '../../types/database';
+
+interface AdminWebsiteEditorPanelProps {
+  mode: 'website_editor' | 'settings';
+  userId: string;
+  isAdmin?: boolean;
+  settings: StoreSettingsBundle;
+  onSaved: (next: StoreSettingsBundle) => void;
+}
+
+export function AdminWebsiteEditorPanel({
+  mode,
+  userId,
+  isAdmin: isAdminProp,
+  settings,
+  onSaved,
+}: AdminWebsiteEditorPanelProps) {
+  const { isAdmin: authIsAdmin } = useAuth();
+  const canManageSettings = isAdminProp ?? authIsAdmin;
+
+  const [draft, setDraft] = useState<StoreSettingsBundle>(settings);
+  const [saving, setSaving] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
+
+  const handleReload = async () => {
+    if (!canManageSettings) {
+      setError('Administrator access is required to reload store settings.');
+      return;
+    }
+    setReloading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const latest = await getAdminStoreSettings();
+      setDraft(latest);
+      onSaved(latest);
+      setNotice('Latest settings loaded from Supabase.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to reload settings.'
+      );
+    } finally {
+      setReloading(false);
+    }
+  };
+
+  const handleUploadBanner = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!canManageSettings) {
+      setError('Administrator access is required to upload banner images.');
+      return;
+    }
+    setUploadingBanner(true);
+    setError(null);
+    try {
+      const url = await uploadStoreProductImage(userId, file);
+      setDraft((prev) => ({
+        ...prev,
+        website_content: { ...prev.website_content, banner_image_url: url },
+      }));
+      setNotice('Banner image uploaded. Save changes to publish.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to upload banner image.'
+      );
+    } finally {
+      setUploadingBanner(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const validateBeforeSave = (): string | null => {
+    const storeName = draft.store_settings.store_name.trim();
+    if (!storeName) {
+      return 'Store Display Name is required.';
+    }
+    if (
+      !draft.store_settings.ios_enabled &&
+      !draft.store_settings.ios_coming_soon_label.trim()
+    ) {
+      return 'iOS Status Badge Label is required when iOS orders are disabled.';
+    }
+    for (const w of draft.payment_settings.wallets) {
+      if (w.enabled) {
+        if (!w.name.trim() || !w.receiving_number.trim()) {
+          return `Enabled payment wallet "${w.id}" must include both display name and receiving number.`;
+        }
+      }
+    }
+    if (draft.payment_settings.qr_enabled) {
+      if (
+        !draft.payment_settings.qr_account_name.trim() ||
+        !draft.payment_settings.qr_account_number.trim()
+      ) {
+        return 'QR Account Name and QR Account Number are required when QR Code option is enabled.';
+      }
+    }
+    const bannerUrl = draft.website_content.banner_image_url.trim();
+    if (
+      bannerUrl &&
+      !/^(https?:\/\/|\/)/i.test(bannerUrl)
+    ) {
+      return 'Banner Image URL must start with https://, http://, or /.';
+    }
+    return null;
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canManageSettings) {
+      setError('Permission denied: only administrators can save settings.');
+      return;
+    }
+    const validationError = validateBeforeSave();
+    if (validationError) {
+      setError(validationError);
+      setNotice(null);
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await saveStoreSettings(userId, {
+        store_settings: draft.store_settings,
+        payment_settings: draft.payment_settings,
+        website_content: draft.website_content,
+      });
+      setDraft(saved);
+      onSaved(saved);
+      setNotice('Settings saved to Supabase and published.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to save settings.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateWeb = (
+    key: keyof StoreSettingsBundle['website_content'],
+    value: string
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      website_content: { ...prev.website_content, [key]: value },
+    }));
+  };
+
+  const updateWallet = (
+    id: WalletSettingItem['id'],
+    patch: Partial<WalletSettingItem>
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      payment_settings: {
+        ...prev.payment_settings,
+        wallets: prev.payment_settings.wallets.map((w) =>
+          w.id === id ? { ...w, ...patch } : w
+        ),
+      },
+    }));
+  };
+
+  if (!canManageSettings) {
+    return (
+      <div
+        role="alert"
+        className="bg-white rounded-2xl border border-red-200 p-6 text-center space-y-2.5"
+      >
+        <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
+        <h2 className="font-display text-sm font-bold text-[#111827]">
+          Administrator Permission Required
+        </h2>
+        <p className="text-xs text-[#6B7280] max-w-md mx-auto">
+          Only active administrators can view or modify store operating,
+          payment, and website settings.
+        </p>
+      </div>
+    );
+  }
+
+  const enabledWalletsCount = draft.payment_settings.wallets.filter(
+    (w) => w.enabled
+  ).length;
+
+  return (
+    <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+      <div className="bg-white rounded-2xl border border-black/[0.06] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-display text-sm font-bold text-[#111827]">
+            {mode === 'settings'
+              ? 'Operating & Payment Settings'
+              : 'Website Content Editor'}
+          </h2>
+          <p className="text-[11px] text-[#6B7280]">
+            {draft.updated_at
+              ? `Last saved in Supabase: ${new Date(draft.updated_at).toLocaleString()}`
+              : 'Synced with Supabase store_settings'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleReload()}
+          disabled={reloading || saving}
+          className="min-h-[34px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`}
+          />
+          <span>{reloading ? 'Refreshing...' : 'Reload from Supabase'}</span>
+        </button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C] flex items-start gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+      {notice && (
+        <div
+          role="status"
+          className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 flex items-start gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {mode === 'website_editor' ? (
+        <>
+          {/* Store Section Headings & Empty Texts */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
+            <div>
+              <h2 className="font-display text-sm font-bold text-[#111827]">
+                Store Headings &amp; Presentation Copy
+              </h2>
+              <p className="text-[11px] text-[#6B7280] mt-0.5">
+                Editing display labels never changes underlying database columns,
+                validation, or order submission logic.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Store Navigation Tab Label
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.store_tab_label}
+                  onChange={(e) => updateWeb('store_tab_label', e.target.value)}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Discount Section Heading
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.discount_heading}
+                  onChange={(e) =>
+                    updateWeb('discount_heading', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Coins Section Heading
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.coins_heading}
+                  onChange={(e) => updateWeb('coins_heading', e.target.value)}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Player Section Heading
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.player_heading}
+                  onChange={(e) => updateWeb('player_heading', e.target.value)}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <label className="font-semibold text-[#374151]">
+                  Discount Empty Message
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.discount_empty_text}
+                  onChange={(e) =>
+                    updateWeb('discount_empty_text', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <label className="font-semibold text-[#374151]">
+                  Coins Empty Message
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.coins_empty_text}
+                  onChange={(e) =>
+                    updateWeb('coins_empty_text', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <label className="font-semibold text-[#374151]">
+                  Player Empty Message
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.player_empty_text}
+                  onChange={(e) =>
+                    updateWeb('player_empty_text', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Store Banner */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
+            <h2 className="font-display text-sm font-bold text-[#111827]">
+              Store Banner (Optional)
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Banner Title
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.banner_title}
+                  onChange={(e) => updateWeb('banner_title', e.target.value)}
+                  placeholder="Leave empty to hide banner"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Banner Subtitle
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.banner_subtitle}
+                  onChange={(e) => updateWeb('banner_subtitle', e.target.value)}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <label className="font-semibold text-[#374151]">
+                  Banner Image
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    onChange={(e) => void handleUploadBanner(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingBanner}
+                    onClick={() => fileRef.current?.click()}
+                    className="min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-[#D90429]" />
+                    <span>
+                      {uploadingBanner ? 'Uploading...' : 'Upload Image'}
+                    </span>
+                  </button>
+                  <input
+                    type="url"
+                    value={draft.website_content.banner_image_url}
+                    onChange={(e) =>
+                      updateWeb('banner_image_url', e.target.value)
+                    }
+                    placeholder="Or paste image URL"
+                    className="flex-1 min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Purchase Flow Button & Field Labels */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
+            <h2 className="font-display text-sm font-bold text-[#111827]">
+              Purchase Modal Button &amp; Field Labels
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Pay Button Label
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.pay_button_label}
+                  onChange={(e) =>
+                    updateWeb('pay_button_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  I Have Paid Button Label
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.paid_button_label}
+                  onChange={(e) =>
+                    updateWeb('paid_button_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Sender Phone Heading (field key: sender_phone)
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.sender_phone_label}
+                  onChange={(e) =>
+                    updateWeb('sender_phone_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Sender Phone Submit Button
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.sender_phone_submit_label}
+                  onChange={(e) =>
+                    updateWeb('sender_phone_submit_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Email Label (field key: customer_email)
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.email_field_label}
+                  onChange={(e) =>
+                    updateWeb('email_field_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Player ID Label (field key: player_id)
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.player_id_field_label}
+                  onChange={(e) =>
+                    updateWeb('player_id_field_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Verification Code Label (field key: submitted_code)
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.code_field_label}
+                  onChange={(e) =>
+                    updateWeb('code_field_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Verify Button Label
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.verify_button_label}
+                  onChange={(e) =>
+                    updateWeb('verify_button_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Refund Button Label
+                </label>
+                <input
+                  type="text"
+                  value={draft.website_content.refund_button_label}
+                  onChange={(e) =>
+                    updateWeb('refund_button_label', e.target.value)
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Order Processing & Platform Availability */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3 text-xs">
+            <div>
+              <h3 className="font-display text-sm font-bold text-[#111827]">
+                Order &amp; Platform Availability
+              </h3>
+              <p className="text-[11px] text-[#6B7280] mt-0.5">
+                Enforced server-side during checkout and payment order creation.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex items-start gap-2.5 rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.store_settings.allow_guest_orders}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      store_settings: {
+                        ...prev.store_settings,
+                        allow_guest_orders: e.target.checked,
+                      },
+                    }))
+                  }
+                  className="accent-[#D90429] mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold text-[#111827] block">
+                    Allow Guest Orders
+                  </span>
+                  <span className="text-[11px] text-[#6B7280]">
+                    When disabled, customers must sign in before creating new
+                    payment orders.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.store_settings.ios_enabled}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDraft((prev) => ({
+                      ...prev,
+                      store_settings: {
+                        ...prev.store_settings,
+                        ios_enabled: checked,
+                        default_platform: checked
+                          ? prev.store_settings.default_platform
+                          : 'android',
+                      },
+                    }));
+                  }}
+                  className="accent-[#D90429] mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold text-[#111827] block">
+                    Enable iOS Storefront &amp; Orders
+                  </span>
+                  <span className="text-[11px] text-[#6B7280]">
+                    Allow customers to switch to iOS and submit iOS product
+                    orders.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Default Storefront Platform
+                </label>
+                <select
+                  value={
+                    draft.store_settings.ios_enabled
+                      ? draft.store_settings.default_platform
+                      : 'android'
+                  }
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      store_settings: {
+                        ...prev.store_settings,
+                        default_platform: e.target.value as StorePlatform,
+                      },
+                    }))
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white"
+                >
+                  <option value="android">Android</option>
+                  <option
+                    value="ios"
+                    disabled={!draft.store_settings.ios_enabled}
+                  >
+                    iOS {draft.store_settings.ios_enabled ? '' : '(Enable iOS first)'}
+                  </option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  iOS Status Badge Label (when disabled)
+                </label>
+                <input
+                  type="text"
+                  value={draft.store_settings.ios_coming_soon_label}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      store_settings: {
+                        ...prev.store_settings,
+                        ios_coming_soon_label: e.target.value,
+                      },
+                    }))
+                  }
+                  disabled={draft.store_settings.ios_enabled}
+                  placeholder="Coming Soon"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Store Identity & Customer Support Note */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3 text-xs">
+            <h3 className="font-display text-sm font-bold text-[#111827]">
+              Store Configuration &amp; Support Note
+            </h3>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Store Display Name
+                </label>
+                <input
+                  type="text"
+                  value={draft.store_settings.store_name}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      store_settings: {
+                        ...prev.store_settings,
+                        store_name: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Customer Support &amp; Fulfillment Note
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={draft.store_settings.support_note}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      store_settings: {
+                        ...prev.store_settings,
+                        support_note: e.target.value,
+                      },
+                    }))
+                  }
+                  placeholder="e.g. Fast manual fulfillment after verification. Support tickets are handled inside Track Order."
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] resize-y"
+                />
+                <p className="text-[11px] text-[#6B7280]">
+                  Shown to customers on the storefront and checkout/tracking
+                  modals. Leave blank to hide.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Wallet Receiving Details & Payment Configuration */}
+          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-sm font-bold text-[#111827]">
+                  Wallet Receiving &amp; Payment Configuration
+                </h3>
+                <p className="text-[11px] text-[#6B7280] mt-0.5">
+                  Receiving numbers are kept private from public settings feeds
+                  and only served via checkout RPCs when enabled.
+                </p>
+              </div>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                  enabledWalletsCount > 0
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-amber-50 text-amber-800'
+                }`}
+              >
+                {enabledWalletsCount} of {draft.payment_settings.wallets.length}{' '}
+                wallets active
+              </span>
+            </div>
+
+            {enabledWalletsCount === 0 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900">
+                All payment wallets are currently disabled. New customer payment
+                checkouts will be paused until at least one wallet is enabled.
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              {draft.payment_settings.wallets.map((w) => (
+                <div
+                  key={w.id}
+                  className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-[#F9FAFB] rounded-xl border border-black/[0.05] p-2.5 text-xs"
+                >
+                  <span className="sm:col-span-2 font-mono text-[11px] text-[#6B7280] truncate">
+                    {w.id}
+                  </span>
+                  <input
+                    type="text"
+                    aria-label={`${w.id} display name`}
+                    value={w.name}
+                    onChange={(e) =>
+                      updateWallet(w.id, { name: e.target.value })
+                    }
+                    placeholder="Wallet Name"
+                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white font-semibold"
+                  />
+                  <input
+                    type="text"
+                    aria-label={`${w.id} receiving number`}
+                    value={w.receiving_number}
+                    onChange={(e) =>
+                      updateWallet(w.id, { receiving_number: e.target.value })
+                    }
+                    placeholder="Receiving Number"
+                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white font-mono"
+                  />
+                  <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs font-medium text-[#374151]">
+                    <input
+                      type="checkbox"
+                      checked={w.enabled}
+                      onChange={(e) =>
+                        updateWallet(w.id, { enabled: e.target.checked })
+                      }
+                      className="accent-[#D90429]"
+                    />
+                    <span>Enabled</span>
+                  </label>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 text-xs">
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  QR Account Name
+                </label>
+                <input
+                  type="text"
+                  value={draft.payment_settings.qr_account_name}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      payment_settings: {
+                        ...prev.payment_settings,
+                        qr_account_name: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  QR Account Number
+                </label>
+                <input
+                  type="text"
+                  value={draft.payment_settings.qr_account_number}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      payment_settings: {
+                        ...prev.payment_settings,
+                        qr_account_number: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] font-mono"
+                />
+              </div>
+              <div className="flex items-end pb-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-[#374151]">
+                  <input
+                    type="checkbox"
+                    checked={draft.payment_settings.qr_enabled}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        payment_settings: {
+                          ...prev.payment_settings,
+                          qr_enabled: e.target.checked,
+                        },
+                      }))
+                    }
+                    className="accent-[#D90429]"
+                  />
+                  <span>Show QR Code Option</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Backend Schema Scope Notice */}
+          <div className="rounded-2xl border border-black/[0.06] bg-[#FAFAFB] p-3.5 text-[11px] text-[#4B5563] flex items-start gap-2.5">
+            <Info className="w-4 h-4 text-[#6B7280] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold text-[#111827]">
+                Backend-Supported Operating Controls
+              </p>
+              <p>
+                Only settings backed by the live <code>store_settings</code>{' '}
+                table and RPCs are shown here. Automated business operating-hours
+                schedules, global order/shipping freeze switches, structured
+                support channels, and configurable refund policy windows are not
+                defined in the current database schema and require a future
+                migration.
+              </p>
+            </div>
+          </div>
+        </>
+      )}
+
+      <button
+        type="submit"
+        disabled={saving}
+        className="min-h-[42px] px-5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+      >
+        {saving ? (
+          <Loader2 className="w-4 h-4 animate-spin" />
+        ) : (
+          <Save className="w-4 h-4" />
+        )}
+        <span>{saving ? 'Saving...' : 'Save Changes'}</span>
+      </button>
+    </form>
+  );
+}

@@ -1,0 +1,8 @@
+{
+  "name": "SOMPLAY",
+  "description": "Clean, real-time eFootball social platform for squads, polls, friends, and private messaging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
