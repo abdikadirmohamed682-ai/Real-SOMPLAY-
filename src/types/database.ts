@@ -16,7 +16,7 @@ export type AppRoute =
   | 'player_training_admin'
   | 'coins_packs_discount'
   | 'coins_packs_coins'
-  | 'coins_packs_packs'
+  | 'coins_packs_player'
   | 'coins_packs_admin'
   | 'admin_dashboard'
   | 'employee_dashboard';
@@ -60,7 +60,6 @@ export interface StaffPermissions {
   can_handle_support?: boolean;
   can_manage_products?: boolean;
   can_view_audit_logs?: boolean;
-  can_view_internal_notes?: boolean;
 }
 
 export interface Profile {
@@ -135,6 +134,8 @@ export interface PaymentConfigSettings {
   wallets: WalletSettingItem[];
   qr_account_name: string;
   qr_account_number: string;
+  qr_image_url?: string;
+  qr_image_path?: string;
   qr_enabled: boolean;
 }
 

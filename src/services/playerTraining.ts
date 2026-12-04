@@ -45,14 +45,20 @@ export function toReadableTrainingError(
       typeof maybeErr.message === 'string' ? maybeErr.message.trim() : '';
     const code =
       typeof maybeErr.code === 'string' ? maybeErr.code.trim() : '';
+    const details =
+      typeof maybeErr.details === 'string' ? maybeErr.details.trim() : '';
     const hint =
       typeof maybeErr.hint === 'string' ? maybeErr.hint.trim() : '';
 
     if (code === 'PGRST205' || msg.includes('training_players')) {
       return `Database table missing (${code || 'schema'}): ${msg || 'public.training_players not found'}. Run supabase/migrations/005_player_training.sql in Supabase SQL Editor.`;
     }
+    if (code === '42501' || /row-level security/i.test(msg)) {
+      return `Permission denied: authorized training staff access is required.${msg ? ` (${msg})` : ''}`;
+    }
     if (msg) {
-      return code ? `${msg} (${code}${hint ? ` — ${hint}` : ''})` : msg;
+      const meta = [code, details, hint].filter(Boolean).join(' — ');
+      return meta ? `${msg} (${meta})` : msg;
     }
   }
   return fallback;
@@ -171,6 +177,9 @@ export async function createTrainingPlayer(params: {
   if (!trimmedName) {
     throw new Error('Player name is required.');
   }
+  if (trimmedName.length > 80) {
+    throw new Error('Player name must be 80 characters or fewer.');
+  }
 
   const imageUrl = await uploadTrainingPlayerImage(
     params.userId,
@@ -222,6 +231,9 @@ export async function updateTrainingPlayer(params: {
   const trimmedName = params.name.trim();
   if (!trimmedName) {
     throw new Error('Player name is required.');
+  }
+  if (trimmedName.length > 80) {
+    throw new Error('Player name must be 80 characters or fewer.');
   }
 
   let nextImageUrl = params.existingImageUrl;
@@ -391,21 +403,35 @@ export async function savePlayerDevelopmentValues(params: {
 export function subscribeToTrainingUpdates(onUpdate: () => void): () => void {
   const client = supabase;
   if (!client) return () => {};
+
+  let timer: number | null = null;
+  const triggerDebounced = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      onUpdate();
+    }, 300);
+  };
+
   const channel = client
     .channel(createRealtimeChannelName('public-player-training-changes'))
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'training_players' },
-      () => onUpdate()
+      triggerDebounced
     )
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'training_player_attributes' },
-      () => onUpdate()
+      triggerDebounced
     )
     .subscribe();
 
   return () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
     void client.removeChannel(channel);
   };
 }

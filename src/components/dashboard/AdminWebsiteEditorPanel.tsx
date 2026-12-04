@@ -8,12 +8,19 @@ import {
   RefreshCw,
   Save,
   ShieldAlert,
+  Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { uploadStoreProductImage } from '../../services/storage';
+import {
+  removePaymentQrImage,
+  removeStoreProductImageByUrl,
+  uploadPaymentQrImage,
+  uploadStoreProductImage,
+} from '../../services/storage';
 import {
   getAdminStoreSettings,
   saveStoreSettings,
+  toReadableStoreSettingsError,
 } from '../../services/storeManagement';
 import type {
   StorePlatform,
@@ -26,6 +33,7 @@ interface AdminWebsiteEditorPanelProps {
   userId: string;
   isAdmin?: boolean;
   settings: StoreSettingsBundle;
+  settingsLoaded?: boolean;
   onSaved: (next: StoreSettingsBundle) => void;
 }
 
@@ -34,6 +42,7 @@ export function AdminWebsiteEditorPanel({
   userId,
   isAdmin: isAdminProp,
   settings,
+  settingsLoaded = Boolean(settings.updated_at),
   onSaved,
 }: AdminWebsiteEditorPanelProps) {
   const { isAdmin: authIsAdmin } = useAuth();
@@ -43,12 +52,24 @@ export function AdminWebsiteEditorPanel({
   const [saving, setSaving] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [bannerPreviewFailed, setBannerPreviewFailed] = useState(false);
+  const [uploadingQr, setUploadingQr] = useState(false);
+  const [confirmingQrRemove, setConfirmingQrRemove] = useState(false);
+  const [qrPreviewFailed, setQrPreviewFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const qrFileRef = useRef<HTMLInputElement>(null);
+  const tempQrPathsRef = useRef<string[]>([]);
+  const tempBannerUrlsRef = useRef<string[]>([]);
 
   useEffect(() => {
     setDraft(settings);
+    setConfirmingQrRemove(false);
+    setQrPreviewFailed(false);
+    setBannerPreviewFailed(false);
+    tempQrPathsRef.current = [];
+    tempBannerUrlsRef.current = [];
   }, [settings]);
 
   const handleReload = async () => {
@@ -65,9 +86,7 @@ export function AdminWebsiteEditorPanel({
       onSaved(latest);
       setNotice('Latest settings loaded from Supabase.');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to reload settings.'
-      );
+      setError(toReadableStoreSettingsError(err, 'Unable to reload settings.'));
     } finally {
       setReloading(false);
     }
@@ -82,16 +101,19 @@ export function AdminWebsiteEditorPanel({
     }
     setUploadingBanner(true);
     setError(null);
+    setNotice(null);
+    setBannerPreviewFailed(false);
     try {
       const url = await uploadStoreProductImage(userId, file);
+      tempBannerUrlsRef.current.push(url);
       setDraft((prev) => ({
         ...prev,
         website_content: { ...prev.website_content, banner_image_url: url },
       }));
-      setNotice('Banner image uploaded. Save changes to publish.');
+      setNotice('Banner image uploaded. Click Save Changes to publish.');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to upload banner image.'
+        toReadableStoreSettingsError(err, 'Unable to upload banner image.')
       );
     } finally {
       setUploadingBanner(false);
@@ -99,7 +121,75 @@ export function AdminWebsiteEditorPanel({
     }
   };
 
+  const handleRemoveBannerImage = () => {
+    if (!canManageSettings) return;
+    setBannerPreviewFailed(false);
+    setError(null);
+    setDraft((prev) => ({
+      ...prev,
+      website_content: { ...prev.website_content, banner_image_url: '' },
+    }));
+    setNotice('Banner image cleared. Click Save Changes to confirm.');
+  };
+
+  const handleUploadQrImage = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!canManageSettings) {
+      setError('Administrator access is required to upload payment QR images.');
+      return;
+    }
+    setUploadingQr(true);
+    setError(null);
+    setNotice(null);
+    setConfirmingQrRemove(false);
+    setQrPreviewFailed(false);
+    try {
+      const uploaded = await uploadPaymentQrImage(userId, file);
+      tempQrPathsRef.current.push(uploaded.path);
+      setDraft((prev) => ({
+        ...prev,
+        payment_settings: {
+          ...prev.payment_settings,
+          qr_image_url: uploaded.publicUrl,
+          qr_image_path: uploaded.path,
+        },
+      }));
+      setNotice('QR code image uploaded. Click Save Changes to apply.');
+    } catch (err) {
+      setError(
+        toReadableStoreSettingsError(err, 'Unable to upload payment QR image.')
+      );
+    } finally {
+      setUploadingQr(false);
+      if (qrFileRef.current) qrFileRef.current.value = '';
+    }
+  };
+
+  const handleConfirmRemoveQrImage = () => {
+    if (!canManageSettings) return;
+    setConfirmingQrRemove(false);
+    setQrPreviewFailed(false);
+    setError(null);
+    setDraft((prev) => ({
+      ...prev,
+      payment_settings: {
+        ...prev.payment_settings,
+        qr_image_url: '',
+        qr_image_path: '',
+      },
+    }));
+    setNotice(
+      'QR image staged for removal. Existing QR account details are preserved. Click Save Changes to confirm.'
+    );
+  };
+
   const validateBeforeSave = (): string | null => {
+    if (!settingsLoaded && !draft.updated_at) {
+      return 'Live settings have not finished loading from Supabase yet. Click "Reload from Supabase" before saving so existing payment details are never overwritten.';
+    }
     const storeName = draft.store_settings.store_name.trim();
     if (!storeName) {
       return 'Store Display Name is required.';
@@ -117,19 +207,21 @@ export function AdminWebsiteEditorPanel({
         }
       }
     }
+    const qrImageUrl = (draft.payment_settings.qr_image_url ?? '').trim();
+    if (qrImageUrl && !/^(https?:\/\/|\/(?!\/))/i.test(qrImageUrl)) {
+      return 'QR Code Image URL must start with https://, http://, or /.';
+    }
     if (draft.payment_settings.qr_enabled) {
-      if (
-        !draft.payment_settings.qr_account_name.trim() ||
-        !draft.payment_settings.qr_account_number.trim()
-      ) {
-        return 'QR Account Name and QR Account Number are required when QR Code option is enabled.';
+      const hasNameAndNumber = Boolean(
+        draft.payment_settings.qr_account_name.trim() &&
+          draft.payment_settings.qr_account_number.trim()
+      );
+      if (!hasNameAndNumber && !qrImageUrl) {
+        return 'Provide QR Account Name and Account Number (or upload a QR image) when QR Code option is enabled.';
       }
     }
     const bannerUrl = draft.website_content.banner_image_url.trim();
-    if (
-      bannerUrl &&
-      !/^(https?:\/\/|\/)/i.test(bannerUrl)
-    ) {
+    if (bannerUrl && !/^(https?:\/\/|\/(?!\/))/i.test(bannerUrl)) {
       return 'Banner Image URL must start with https://, http://, or /.';
     }
     return null;
@@ -148,6 +240,9 @@ export function AdminWebsiteEditorPanel({
       return;
     }
 
+    const prevQrPath = (settings.payment_settings.qr_image_path ?? '').trim();
+    const prevBannerUrl = settings.website_content.banner_image_url.trim();
+
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -157,13 +252,61 @@ export function AdminWebsiteEditorPanel({
         payment_settings: draft.payment_settings,
         website_content: draft.website_content,
       });
+
+      const savedQrPath = (saved.payment_settings.qr_image_path ?? '').trim();
+      const savedBannerUrl = saved.website_content.banner_image_url.trim();
+
+      const cleanupWarnings: string[] = [];
+      const qrPathsToDelete = new Set<string>();
+      if (prevQrPath && prevQrPath !== savedQrPath) {
+        qrPathsToDelete.add(prevQrPath);
+      }
+      for (const tempPath of tempQrPathsRef.current) {
+        const cleanTemp = tempPath.trim();
+        if (cleanTemp && cleanTemp !== savedQrPath) {
+          qrPathsToDelete.add(cleanTemp);
+        }
+      }
+      for (const qrPath of qrPathsToDelete) {
+        try {
+          await removePaymentQrImage(qrPath);
+        } catch (storageErr) {
+          cleanupWarnings.push(
+            `QR storage removal failed (${qrPath}): ${toReadableStoreSettingsError(storageErr, 'Unable to remove old QR image from Storage.')}`
+          );
+        }
+      }
+
+      const bannerUrlsToDelete = new Set<string>();
+      if (prevBannerUrl && prevBannerUrl !== savedBannerUrl) {
+        bannerUrlsToDelete.add(prevBannerUrl);
+      }
+      for (const tempUrl of tempBannerUrlsRef.current) {
+        const cleanTemp = tempUrl.trim();
+        if (cleanTemp && cleanTemp !== savedBannerUrl) {
+          bannerUrlsToDelete.add(cleanTemp);
+        }
+      }
+      for (const bannerUrl of bannerUrlsToDelete) {
+        try {
+          await removeStoreProductImageByUrl(bannerUrl);
+        } catch (storageErr) {
+          cleanupWarnings.push(
+            `Banner storage removal failed: ${toReadableStoreSettingsError(storageErr, 'Unable to remove old banner image from Storage.')}`
+          );
+        }
+      }
+
+      tempQrPathsRef.current = [];
+      tempBannerUrlsRef.current = [];
       setDraft(saved);
       onSaved(saved);
       setNotice('Settings saved to Supabase and published.');
+      if (cleanupWarnings.length > 0) {
+        setError(cleanupWarnings.join(' '));
+      }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to save settings.'
-      );
+      setError(toReadableStoreSettingsError(err, 'Unable to save settings.'));
     } finally {
       setSaving(false);
     }
@@ -395,10 +538,33 @@ export function AdminWebsiteEditorPanel({
                   className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
                 />
               </div>
-              <div className="space-y-1 sm:col-span-2">
+              <div className="space-y-2 sm:col-span-2">
                 <label className="font-semibold text-[#374151]">
                   Banner Image
                 </label>
+                {draft.website_content.banner_image_url.trim() && (
+                  <div className="flex items-center gap-3 rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-2.5">
+                    <div className="w-24 h-14 rounded-lg border border-black/[0.08] bg-white flex items-center justify-center overflow-hidden shrink-0">
+                      {!bannerPreviewFailed ? (
+                        <img
+                          src={draft.website_content.banner_image_url}
+                          alt="Store banner preview"
+                          onError={() => setBannerPreviewFailed(true)}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-[10px] text-[#B91C1C] text-center px-1">
+                          Preview failed
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#6B7280] break-all flex-1">
+                      {bannerPreviewFailed
+                        ? 'Could not load preview from this image URL.'
+                        : draft.website_content.banner_image_url}
+                    </p>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     ref={fileRef}
@@ -409,23 +575,39 @@ export function AdminWebsiteEditorPanel({
                   />
                   <button
                     type="button"
-                    disabled={uploadingBanner}
+                    disabled={uploadingBanner || saving}
                     onClick={() => fileRef.current?.click()}
-                    className="min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-[#D90429]" />
                     <span>
-                      {uploadingBanner ? 'Uploading...' : 'Upload Image'}
+                      {uploadingBanner
+                        ? 'Uploading...'
+                        : draft.website_content.banner_image_url.trim()
+                          ? 'Replace Image'
+                          : 'Upload Image'}
                     </span>
                   </button>
+                  {draft.website_content.banner_image_url.trim() && (
+                    <button
+                      type="button"
+                      disabled={uploadingBanner || saving}
+                      onClick={handleRemoveBannerImage}
+                      className="min-h-[38px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Image</span>
+                    </button>
+                  )}
                   <input
                     type="url"
                     value={draft.website_content.banner_image_url}
-                    onChange={(e) =>
-                      updateWeb('banner_image_url', e.target.value)
-                    }
+                    onChange={(e) => {
+                      setBannerPreviewFailed(false);
+                      updateWeb('banner_image_url', e.target.value);
+                    }}
                     placeholder="Or paste image URL"
-                    className="flex-1 min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                    className="flex-1 min-w-[180px] min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
                   />
                 </div>
               </div>
@@ -821,6 +1003,7 @@ export function AdminWebsiteEditorPanel({
                 <input
                   type="text"
                   value={draft.payment_settings.qr_account_name}
+                  placeholder="e.g. SOMPLAY Merchant"
                   onChange={(e) =>
                     setDraft((prev) => ({
                       ...prev,
@@ -840,6 +1023,7 @@ export function AdminWebsiteEditorPanel({
                 <input
                   type="text"
                   value={draft.payment_settings.qr_account_number}
+                  placeholder="e.g. 25261xxxxxxx"
                   onChange={(e) =>
                     setDraft((prev) => ({
                       ...prev,
@@ -871,6 +1055,124 @@ export function AdminWebsiteEditorPanel({
                   <span>Show QR Code Option</span>
                 </label>
               </div>
+            </div>
+
+            {/* QR Code Image Upload, Preview, Replace & Explicit Removal */}
+            <div className="rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-3.5 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-[#111827]">
+                    Merchant Payment QR Code Image
+                  </p>
+                  <p className="text-[11px] text-[#6B7280] mt-0.5">
+                    Displayed in customer checkout whenever QR payment is
+                    enabled. Uploads are restricted to administrators.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={qrFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    onChange={(e) => void handleUploadQrImage(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingQr || saving}
+                    onClick={() => qrFileRef.current?.click()}
+                    className="min-h-[34px] px-3 rounded-lg border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {uploadingQr ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D90429]" />
+                    ) : (
+                      <ImageIcon className="w-3.5 h-3.5 text-[#D90429]" />
+                    )}
+                    <span>
+                      {uploadingQr
+                        ? 'Uploading...'
+                        : draft.payment_settings.qr_image_url
+                          ? 'Replace QR Image'
+                          : 'Upload QR Image'}
+                    </span>
+                  </button>
+
+                  {draft.payment_settings.qr_image_url &&
+                    !confirmingQrRemove && (
+                      <button
+                        type="button"
+                        disabled={uploadingQr || saving}
+                        onClick={() => setConfirmingQrRemove(true)}
+                        className="min-h-[34px] px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] disabled:opacity-50"
+                      >
+                        Remove QR Image
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              {confirmingQrRemove && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#B91C1C]">
+                  <span className="font-medium">
+                    Confirm removing the saved QR image? (QR Account Name &amp;
+                    Number will stay intact.)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingQrRemove(false)}
+                      className="min-h-[28px] px-2.5 rounded-md border border-black/[0.12] bg-white text-[#374151] font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmRemoveQrImage}
+                      className="min-h-[28px] px-2.5 rounded-md bg-[#D90429] text-white font-semibold"
+                    >
+                      Confirm Remove
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {draft.payment_settings.qr_image_url ? (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white rounded-xl border border-black/[0.06] p-3">
+                  <div className="w-28 h-28 rounded-lg border border-black/[0.08] bg-white flex items-center justify-center overflow-hidden shrink-0">
+                    {!qrPreviewFailed ? (
+                      <img
+                        src={draft.payment_settings.qr_image_url}
+                        alt="Saved Merchant Payment QR Code"
+                        onError={() => setQrPreviewFailed(true)}
+                        className="w-full h-full object-contain p-1"
+                      />
+                    ) : (
+                      <span className="text-[10px] text-[#B91C1C] text-center px-2">
+                        Preview unavailable
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-semibold text-[#111827]">
+                      Saved QR Preview
+                    </p>
+                    <p className="font-mono text-[11px] text-[#6B7280] break-all">
+                      {draft.payment_settings.qr_image_path ||
+                        draft.payment_settings.qr_image_url}
+                    </p>
+                    {qrPreviewFailed && (
+                      <p className="text-[11px] text-[#B91C1C]">
+                        Could not load the image preview from this URL.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#6B7280]">
+                  No QR code image saved yet.
+                </p>
+              )}
             </div>
           </div>
 

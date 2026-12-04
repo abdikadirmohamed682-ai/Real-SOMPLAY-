@@ -17,13 +17,20 @@ import type {
 } from '../types/database';
 
 export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
-  can_verify_payment: true,
-  can_verify_code: true,
-  can_complete_order: true,
-  can_handle_refund: true,
-  can_view_unassigned_orders: true,
-  manage_product_images: true,
-  can_view_internal_notes: false,
+  can_verify_payment: false,
+  can_verify_code: false,
+  can_complete_order: false,
+  can_handle_refund: false,
+  can_view_unassigned_orders: false,
+  manage_product_images: false,
+  can_handle_shipping: false,
+  can_verify_email: false,
+  can_review_refund: false,
+  can_confirm_refund: false,
+  can_correct_verified_sender: false,
+  can_handle_support: false,
+  can_manage_products: false,
+  can_view_audit_logs: false,
 };
 
 export const DEFAULT_STORE_CONFIG: StoreConfigSettings = {
@@ -40,25 +47,27 @@ export const DEFAULT_PAYMENT_CONFIG: PaymentConfigSettings = {
     {
       id: 'golis_sahal',
       name: 'Golis Sahal',
-      receiving_number: '0610560702',
-      enabled: true,
+      receiving_number: '',
+      enabled: false,
     },
     {
       id: 'hormuud_evc',
       name: 'Hormuud EVC Plus',
-      receiving_number: '610560702',
-      enabled: true,
+      receiving_number: '',
+      enabled: false,
     },
     {
       id: 'zaad_dollar',
       name: 'ZAAD Dollar',
-      receiving_number: '610560702',
-      enabled: true,
+      receiving_number: '',
+      enabled: false,
     },
   ],
-  qr_account_name: 'Abdikadir Mohamed',
-  qr_account_number: '252610560702',
-  qr_enabled: true,
+  qr_account_name: '',
+  qr_account_number: '',
+  qr_image_url: '',
+  qr_image_path: '',
+  qr_enabled: false,
 };
 
 export const DEFAULT_WEBSITE_CONTENT: WebsiteContentSettings = {
@@ -91,6 +100,61 @@ export const DEFAULT_SETTINGS_BUNDLE: StoreSettingsBundle = {
   updated_at: '',
 };
 
+export function sanitizeSafeImageUrl(value: unknown): string {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  if (!clean) return '';
+  if (/^(https?:\/\/|\/(?!\/))/i.test(clean)) {
+    return clean;
+  }
+  return '';
+}
+
+export function toReadableStoreSettingsError(
+  err: unknown,
+  fallback: string
+): string {
+  if (err instanceof Error && err.message.trim()) {
+    return err.message;
+  }
+
+  if (typeof err === 'object' && err !== null) {
+    const maybeErr = err as {
+      code?: unknown;
+      message?: unknown;
+      details?: unknown;
+      hint?: unknown;
+    };
+    const code =
+      typeof maybeErr.code === 'string' ? maybeErr.code.trim() : '';
+    const message =
+      typeof maybeErr.message === 'string' ? maybeErr.message.trim() : '';
+    const details =
+      typeof maybeErr.details === 'string' ? maybeErr.details.trim() : '';
+    const hint =
+      typeof maybeErr.hint === 'string' ? maybeErr.hint.trim() : '';
+
+    if (
+      code === 'PGRST202' ||
+      code === '42883' ||
+      (message.includes('admin_save_store_settings') &&
+        message.includes('could not find'))
+    ) {
+      return 'Store settings RPC is missing or outdated in Supabase. Apply Migration 013 in Supabase SQL Editor.';
+    }
+
+    if (code === '42501' || /row-level security/i.test(message)) {
+      return `Permission denied: administrator access is required to modify store settings or storage objects.${message ? ` (${message})` : ''}`;
+    }
+
+    if (message) {
+      const meta = [code, details, hint].filter(Boolean).join(' — ');
+      return meta ? `${message} (${meta})` : message;
+    }
+  }
+
+  return fallback;
+}
+
 function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
   if (!raw) return DEFAULT_SETTINGS_BUNDLE;
   const paymentRaw =
@@ -111,7 +175,8 @@ function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
       })
     : DEFAULT_PAYMENT_CONFIG.wallets.map((w) => ({
         ...w,
-        receiving_number: raw.payment_settings ? w.receiving_number : '',
+        receiving_number: '',
+        enabled: false,
       }));
 
   const rawStore = (raw.store_settings as Partial<StoreConfigSettings>) ?? {};
@@ -146,9 +211,9 @@ function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
       wallets: mergedWallets,
       qr_account_name: String(paymentRaw?.qr_account_name ?? ''),
       qr_account_number: String(paymentRaw?.qr_account_number ?? ''),
-      qr_enabled: Boolean(
-        paymentRaw?.qr_enabled ?? DEFAULT_PAYMENT_CONFIG.qr_enabled
-      ),
+      qr_image_url: sanitizeSafeImageUrl(paymentRaw?.qr_image_url),
+      qr_image_path: String(paymentRaw?.qr_image_path ?? '').trim(),
+      qr_enabled: Boolean(paymentRaw?.qr_enabled ?? false),
     },
     website_content: {
       ...DEFAULT_WEBSITE_CONTENT,
@@ -161,64 +226,123 @@ function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
 const PUBLIC_STORE_SETTINGS_COLUMNS =
   'id, store_settings, website_content, updated_at';
 
-export async function getStoreSettings(): Promise<StoreSettingsBundle> {
+const STORE_SETTINGS_CACHE_TTL_MS = 5000;
+let cachedPublicStoreSettings: StoreSettingsBundle | null = null;
+let cachedPublicStoreSettingsAt = 0;
+let inFlightPublicStoreSettings: Promise<StoreSettingsBundle> | null = null;
+
+export function invalidateStoreSettingsCache(): void {
+  cachedPublicStoreSettings = null;
+  cachedPublicStoreSettingsAt = 0;
+}
+
+export async function getStoreSettings(options?: {
+  force?: boolean;
+}): Promise<StoreSettingsBundle> {
   if (!isSupabaseConfigured || !supabase) return DEFAULT_SETTINGS_BUNDLE;
-  try {
-    const { data: rpcData, error: rpcError } = await supabase.rpc(
-      'get_public_store_settings'
-    );
-    if (!rpcError && rpcData && typeof rpcData === 'object') {
-      return mergeBundle(rpcData as Record<string, unknown>);
-    }
 
-    // Legacy fallback reads only public non-payment columns
-    const { data, error } = await supabase
-      .from('store_settings')
-      .select(PUBLIC_STORE_SETTINGS_COLUMNS)
-      .eq('id', 'default')
-      .maybeSingle();
-
-    if (error) return DEFAULT_SETTINGS_BUNDLE;
-    return mergeBundle((data as Record<string, unknown>) ?? null);
-  } catch {
-    return DEFAULT_SETTINGS_BUNDLE;
+  const force = options?.force ?? false;
+  if (
+    !force &&
+    cachedPublicStoreSettings &&
+    Date.now() - cachedPublicStoreSettingsAt < STORE_SETTINGS_CACHE_TTL_MS
+  ) {
+    return cachedPublicStoreSettings;
   }
+
+  if (!force && inFlightPublicStoreSettings) {
+    return inFlightPublicStoreSettings;
+  }
+
+  const client = supabase;
+  const request = (async () => {
+    try {
+      const { data: rpcData, error: rpcError } = await client.rpc(
+        'get_public_store_settings'
+      );
+      if (!rpcError && rpcData && typeof rpcData === 'object') {
+        const bundle = mergeBundle(rpcData as Record<string, unknown>);
+        cachedPublicStoreSettings = bundle;
+        cachedPublicStoreSettingsAt = Date.now();
+        return bundle;
+      }
+
+      // Legacy fallback reads only public non-payment columns
+      const { data, error } = await client
+        .from('store_settings')
+        .select(PUBLIC_STORE_SETTINGS_COLUMNS)
+        .eq('id', 'default')
+        .maybeSingle();
+
+      if (error) return DEFAULT_SETTINGS_BUNDLE;
+      const bundle = mergeBundle((data as Record<string, unknown>) ?? null);
+      cachedPublicStoreSettings = bundle;
+      cachedPublicStoreSettingsAt = Date.now();
+      return bundle;
+    } catch {
+      return cachedPublicStoreSettings ?? DEFAULT_SETTINGS_BUNDLE;
+    }
+  })().finally(() => {
+    if (inFlightPublicStoreSettings === request) {
+      inFlightPublicStoreSettings = null;
+    }
+  });
+
+  inFlightPublicStoreSettings = request;
+  return request;
 }
 
 export async function getCheckoutPaymentSettings(
   productId: string
 ): Promise<PaymentConfigSettings> {
-  if (!isSupabaseConfigured || !supabase) return DEFAULT_PAYMENT_CONFIG;
-  try {
-    const { data, error } = await supabase.rpc('get_checkout_payment_settings', {
-      p_product_id: productId,
-    });
-    if (error) {
-      const code =
-        typeof (error as { code?: unknown }).code === 'string'
-          ? (error as { code: string }).code
-          : '';
-      if (code === 'PGRST202' || code === '42883') {
-        return DEFAULT_PAYMENT_CONFIG;
-      }
-      throw error;
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Supabase is not configured. Payment checkout is unavailable.');
+  }
+  const { data, error } = await supabase.rpc('get_checkout_payment_settings', {
+    p_product_id: productId,
+  });
+  if (error) {
+    const code =
+      typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : '';
+    if (code === 'PGRST202' || code === '42883') {
+      throw new Error(
+        'Payment settings service is unavailable in Supabase right now.'
+      );
     }
-    if (!data || typeof data !== 'object') return DEFAULT_PAYMENT_CONFIG;
-    const raw = data as Partial<PaymentConfigSettings>;
-    return {
-      wallets: Array.isArray(raw.wallets)
-        ? raw.wallets
-        : DEFAULT_PAYMENT_CONFIG.wallets,
-      qr_enabled: Boolean(raw.qr_enabled ?? false),
-      qr_account_name: String(raw.qr_account_name ?? ''),
-      qr_account_number: String(raw.qr_account_number ?? ''),
-    };
-  } catch (err) {
-    if (err instanceof Error && err.message.trim()) {
-      throw err;
-    }
+    throw error;
+  }
+  if (!data || typeof data !== 'object') {
     return DEFAULT_PAYMENT_CONFIG;
   }
+  const raw = data as Partial<PaymentConfigSettings>;
+  const wallets = Array.isArray(raw.wallets)
+    ? raw.wallets.map((w) => {
+        const receivingNumber = String(w.receiving_number ?? '').trim();
+        const name = String(w.name ?? '').trim();
+        return {
+          id: w.id,
+          name,
+          receiving_number: receivingNumber,
+          enabled: Boolean(w.enabled && name && receivingNumber),
+        };
+      })
+    : DEFAULT_PAYMENT_CONFIG.wallets;
+
+  const qrAccountName = String(raw.qr_account_name ?? '').trim();
+  const qrAccountNumber = String(raw.qr_account_number ?? '').trim();
+  const qrImageUrl = sanitizeSafeImageUrl(raw.qr_image_url);
+
+  return {
+    wallets,
+    qr_enabled: Boolean(
+      raw.qr_enabled && ((qrAccountName && qrAccountNumber) || qrImageUrl)
+    ),
+    qr_account_name: qrAccountName,
+    qr_account_number: qrAccountNumber,
+    qr_image_url: qrImageUrl,
+  };
 }
 
 export async function getAdminStoreSettings(): Promise<StoreSettingsBundle> {
@@ -250,6 +374,13 @@ export async function saveStoreSettings(
         : 'android',
   };
 
+  const cleanQrImageUrl = sanitizeSafeImageUrl(
+    bundle.payment_settings.qr_image_url
+  );
+  const cleanQrImagePath = String(
+    bundle.payment_settings.qr_image_path ?? ''
+  ).trim();
+
   const normalizedPayment: PaymentConfigSettings = {
     wallets: bundle.payment_settings.wallets.map((w) => ({
       id: w.id,
@@ -260,6 +391,8 @@ export async function saveStoreSettings(
     qr_enabled: Boolean(bundle.payment_settings.qr_enabled),
     qr_account_name: bundle.payment_settings.qr_account_name.trim(),
     qr_account_number: bundle.payment_settings.qr_account_number.trim(),
+    qr_image_url: cleanQrImageUrl,
+    qr_image_path: cleanQrImageUrl ? cleanQrImagePath : '',
   };
 
   const { data, error } = await client.rpc('admin_save_store_settings', {
@@ -269,22 +402,32 @@ export async function saveStoreSettings(
   });
 
   if (error) throw error;
+  invalidateStoreSettingsCache();
   return mergeBundle((data as Record<string, unknown>) ?? null);
 }
 
 export function subscribeToStoreSettings(onChange: () => void): () => void {
   if (!supabase) return () => {};
   const client = supabase;
+  let debounceTimer: number | null = null;
   const channel = client
     .channel(createRealtimeChannelName('public-store-settings'))
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'store_settings' },
-      () => onChange()
+      () => {
+        invalidateStoreSettingsCache();
+        if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => {
+          debounceTimer = null;
+          onChange();
+        }, 200);
+      }
     )
     .subscribe();
 
   return () => {
+    if (debounceTimer !== null) window.clearTimeout(debounceTimer);
     void client.removeChannel(channel);
   };
 }
@@ -358,7 +501,6 @@ export async function adminListEmployees(): Promise<EmployeeAccount[]> {
     staff_permissions: {
       ...DEFAULT_STAFF_PERMISSIONS,
       ...((row.staff_permissions as Partial<StaffPermissions>) ?? {}),
-      ...(row.role === 'admin' ? { can_view_internal_notes: true } : {}),
     },
     staff_notes: String(row.staff_notes ?? ''),
     last_seen_at: row.last_seen_at ? String(row.last_seen_at) : null,

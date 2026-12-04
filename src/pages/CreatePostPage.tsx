@@ -2,11 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BarChart2,
   ChevronLeft,
+  Crop,
   Image as ImageIcon,
   Plus,
   X,
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
+import {
+  PostImageCropModal,
+  type CropConfirmResult,
+  type CropState,
+} from '../components/PostImageCropModal';
 import { useAuth } from '../context/AuthContext';
 import { createPost } from '../services/posts';
 
@@ -25,6 +31,11 @@ export function CreatePostPage({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [content, setContent] = useState('');
+  const [rawSourceFile, setRawSourceFile] = useState<File | null>(null);
+  const [lastCropState, setLastCropState] = useState<CropState | null>(null);
+  const [cropModalOpen, setCropModalOpen] = useState(false);
+  const [cropTargetFile, setCropTargetFile] = useState<File | null>(null);
+  const [cropInitialState, setCropInitialState] = useState<CropState | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [pollEnabled, setPollEnabled] = useState(false);
@@ -52,27 +63,55 @@ export function CreatePostPage({
 
   const handleSelectImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
       setError('Only image files (JPEG, PNG, WebP, GIF) are allowed.');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Selected image must be 5 MB or smaller.');
+    if (file.size > 20 * 1024 * 1024) {
+      setError('Selected image must be 20 MB or smaller.');
       return;
     }
 
     setError(null);
-    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
-    setImageFile(file);
-    setImagePreviewUrl(URL.createObjectURL(file));
+    setCropTargetFile(file);
+    setCropInitialState(null);
+    setCropModalOpen(true);
+  };
+
+  const handleConfirmCrop = (result: CropConfirmResult) => {
+    setError(null);
+    if (cropTargetFile) {
+      setRawSourceFile(cropTargetFile);
+    }
+    setLastCropState(result.cropState);
+    setImageFile(result.croppedFile);
+    setImagePreviewUrl(result.previewUrl);
+    setCropModalOpen(false);
+    setCropTargetFile(null);
+    setCropInitialState(null);
+  };
+
+  const handleCancelCrop = () => {
+    setCropModalOpen(false);
+    setCropTargetFile(null);
+    setCropInitialState(null);
+  };
+
+  const handleReopenCrop = () => {
+    if (!rawSourceFile) return;
+    setCropTargetFile(rawSourceFile);
+    setCropInitialState(lastCropState);
+    setCropModalOpen(true);
   };
 
   const handleRemoveImage = () => {
-    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
     setImageFile(null);
     setImagePreviewUrl(null);
+    setRawSourceFile(null);
+    setLastCropState(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -200,12 +239,22 @@ export function CreatePostPage({
           />
 
           {imagePreviewUrl ? (
-            <div className="relative rounded-xl overflow-hidden bg-[#F3F4F6] border border-black/[0.06]">
+            <div className="relative w-full max-w-[380px] aspect-square rounded-xl overflow-hidden bg-[#F3F4F6] border border-black/[0.06]">
               <img
                 src={imagePreviewUrl}
                 alt="Selected upload preview"
-                className="w-full max-h-[360px] object-cover"
+                className="w-full h-full object-cover block"
               />
+              {rawSourceFile && (
+                <button
+                  type="button"
+                  onClick={handleReopenCrop}
+                  className="absolute bottom-2.5 right-2.5 min-h-[34px] px-3 rounded-full bg-black/75 hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Crop className="w-3.5 h-3.5" />
+                  <span>Adjust crop</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleRemoveImage}
@@ -320,6 +369,14 @@ export function CreatePostPage({
           </div>
         </form>
       </div>
+
+      <PostImageCropModal
+        open={cropModalOpen}
+        sourceFile={cropTargetFile}
+        initialState={cropInitialState}
+        onCancel={handleCancelCrop}
+        onConfirm={handleConfirmCrop}
+      />
     </div>
   );
 }

@@ -25,16 +25,16 @@ import {
 import type {
   StorePlatform,
   StoreProduct,
-  StoreProductType,
   StoreSettingsBundle,
 } from '../../types/database';
 import { CustomerOrderTrackingModal } from './CustomerOrderTrackingModal';
+import { PaymentVerificationWaitingModal } from './OrderFlowSubModals';
 import { OrderResumeBar } from './OrderResumeBar';
 import { StoreProductCard } from './StoreProductCard';
 import { StorePurchaseModal } from './StorePurchaseModal';
 
 interface CoinsPacksSectionProps {
-  onOpenCategory?: (category: StoreProductType) => void;
+  onOpenCategory?: (category: 'discount' | 'coins' | 'player') => void;
   onOpenAdmin: () => void;
   onOpenEmployeeDashboard?: () => void;
   isExternalOrderModalOpen?: boolean;
@@ -67,6 +67,7 @@ function AppleLogo({ className = 'w-4 h-4' }: { className?: string }) {
 }
 
 export function CoinsPacksSection({
+  onOpenCategory,
   onOpenAdmin,
   onOpenEmployeeDashboard,
   isExternalOrderModalOpen = false,
@@ -87,10 +88,15 @@ export function CoinsPacksSection({
   );
   const [orderTrackerOpen, setOrderTrackerOpen] = useState(false);
   const [resumeOrderRef, setResumeOrderRef] = useState<string | null>(null);
+  const [waitingPaymentOrderRef, setWaitingPaymentOrderRef] = useState<
+    string | null
+  >(null);
+  const lastFocusRefreshRef = useRef<number>(0);
 
   const isAnyOrderModalOpen =
     orderTrackerOpen ||
     Boolean(selectedProduct) ||
+    Boolean(waitingPaymentOrderRef) ||
     Boolean(isExternalOrderModalOpen);
 
   const { activeOrder } = useActiveResumableOrder({
@@ -106,39 +112,9 @@ export function CoinsPacksSection({
       return;
     }
 
-    const matched = products.find((p) => p.id === activeOrder.productId);
-    if (matched) {
-      setSelectedProduct(matched);
-      return;
-    }
-
-    const ord = activeOrder.order;
-    const validType: StoreProductType =
-      ord.product_type === 'discount' ||
-      ord.product_type === 'coins' ||
-      ord.product_type === 'player' ||
-      ord.product_type === 'packs'
-        ? ord.product_type
-        : 'coins';
-
-    setSelectedProduct({
-      id: ord.product_id || activeOrder.productId,
-      name: ord.product_name || 'Top-Up Order',
-      description: '',
-      product_type: validType,
-      platform: ord.platform || 'android',
-      image_url: ord.product_image_url || '',
-      coin_amount: null,
-      original_price: null,
-      current_price: ord.expected_price,
-      discount_percentage: null,
-      is_active: true,
-      display_order: 0,
-      created_by: null,
-      created_at: ord.created_at,
-      updated_at: ord.updated_at,
-    });
-  }, [activeOrder, products]);
+    setResumeOrderRef(activeOrder.order.id);
+    setOrderTrackerOpen(true);
+  }, [activeOrder]);
 
   const applySettings = useCallback((cfg: StoreSettingsBundle) => {
     setSettings(cfg);
@@ -197,6 +173,9 @@ export function CoinsPacksSection({
       void getStoreSettings().then(applySettings);
     });
     const handleFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 10_000) return;
+      lastFocusRefreshRef.current = now;
       void getStoreSettings().then(applySettings);
     };
     window.addEventListener('focus', handleFocus);
@@ -385,11 +364,22 @@ export function CoinsPacksSection({
         >
           {/* 1. Discount Section */}
           <section className="space-y-2">
-            <div className="flex items-center gap-1.5">
-              <Tag className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
-              <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
-                {webCopy.discount_heading || 'Discount'}
-              </h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Tag className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
+                <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
+                  {webCopy.discount_heading || 'Discount'}
+                </h2>
+              </div>
+              {onOpenCategory && discountProducts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCategory('discount')}
+                  className="text-xs font-semibold text-[#D90429] hover:underline"
+                >
+                  View all
+                </button>
+              )}
             </div>
 
             {discountProducts.length === 0 ? (
@@ -412,11 +402,22 @@ export function CoinsPacksSection({
 
           {/* 2. Coins Section */}
           <section className="space-y-2">
-            <div className="flex items-center gap-1.5">
-              <Coins className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
-              <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
-                {webCopy.coins_heading || 'Coins'}
-              </h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Coins className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
+                <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
+                  {webCopy.coins_heading || 'Coins'}
+                </h2>
+              </div>
+              {onOpenCategory && coinProducts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCategory('coins')}
+                  className="text-xs font-semibold text-[#D90429] hover:underline"
+                >
+                  View all
+                </button>
+              )}
             </div>
 
             {coinProducts.length === 0 ? (
@@ -439,11 +440,22 @@ export function CoinsPacksSection({
 
           {/* 3. Player Section */}
           <section className="space-y-2">
-            <div className="flex items-center gap-1.5">
-              <User className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
-              <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
-                {webCopy.player_heading || 'Player'}
-              </h2>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <User className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
+                <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
+                  {webCopy.player_heading || 'Player'}
+                </h2>
+              </div>
+              {onOpenCategory && playerProducts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCategory('player')}
+                  className="text-xs font-semibold text-[#D90429] hover:underline"
+                >
+                  View all
+                </button>
+              )}
             </div>
 
             {playerProducts.length === 0 ? (
@@ -472,14 +484,29 @@ export function CoinsPacksSection({
         onResume={handleResumeActiveOrder}
       />
 
-      {/* In-Place Purchase Modal (Persisted in Supabase) */}
+      {/* Unified PRQ -> SHP Checkout Modal */}
       <StorePurchaseModal
         product={selectedProduct}
         settings={settings}
         onClose={() => setSelectedProduct(null)}
+        onOrderCreated={(paymentRequestId) => {
+          setSelectedProduct(null);
+          setWaitingPaymentOrderRef(paymentRequestId);
+        }}
       />
 
-      {/* Migration 011 Customer Order Tracking & Queue Flow */}
+      <PaymentVerificationWaitingModal
+        open={Boolean(waitingPaymentOrderRef)}
+        orderRef={waitingPaymentOrderRef}
+        onAdvanceToOrder={(nextRef) => {
+          setWaitingPaymentOrderRef(null);
+          setResumeOrderRef(nextRef);
+          setOrderTrackerOpen(true);
+        }}
+        onClose={() => setWaitingPaymentOrderRef(null)}
+      />
+
+      {/* Canonical Customer Order Tracking & Queue Flow */}
       <CustomerOrderTrackingModal
         open={orderTrackerOpen}
         onClose={() => {

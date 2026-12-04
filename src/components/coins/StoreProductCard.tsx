@@ -1,3 +1,4 @@
+import { memo, useCallback, useEffect, useState } from 'react';
 import { Coins, Percent, User } from 'lucide-react';
 import { formatUsdPrice } from '../../services/storeProducts';
 import type { StoreProduct } from '../../types/database';
@@ -7,9 +8,21 @@ interface StoreProductCardProps {
   onSelect?: (product: StoreProduct) => void;
 }
 
-export function StoreProductCard({ product, onSelect }: StoreProductCardProps) {
+export const StoreProductCard = memo(function StoreProductCard({
+  product,
+  onSelect,
+}: StoreProductCardProps) {
   const isDiscount = product.product_type === 'discount';
   const isCoins = product.product_type === 'coins';
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [product.image_url]);
+
+  const handleClick = useCallback(() => {
+    onSelect?.(product);
+  }, [onSelect, product]);
 
   const displayTitle =
     isCoins && product.coin_amount && !product.name
@@ -23,16 +36,18 @@ export function StoreProductCard({ product, onSelect }: StoreProductCardProps) {
   return (
     <button
       type="button"
-      onClick={onSelect ? () => onSelect(product) : undefined}
+      onClick={onSelect ? handleClick : undefined}
       className="group w-full h-full bg-white hover:bg-[#FCFCFD] rounded-xl border border-black/[0.07] hover:border-black/[0.13] shadow-[0_1px_5px_rgba(0,0,0,0.03)] hover:shadow-[0_4px_12px_rgba(0,0,0,0.06)] p-2 sm:p-2.5 flex flex-col items-center text-center transition-all cursor-pointer active:scale-[0.99]"
     >
       {/* Prominent Product Image Area */}
       <div className="w-full h-[76px] sm:h-[92px] flex items-center justify-center px-1 pt-0.5 pb-1">
-        {product.image_url ? (
+        {product.image_url && !imgError ? (
           <img
             src={product.image_url}
             alt={displayTitle}
             loading="lazy"
+            decoding="async"
+            onError={() => setImgError(true)}
             className="w-full h-full object-contain transition-transform duration-200 group-hover:scale-[1.03]"
           />
         ) : (
@@ -66,4 +81,4 @@ export function StoreProductCard({ product, onSelect }: StoreProductCardProps) {
       </div>
     </button>
   );
-}
+});

@@ -77,6 +77,15 @@ export function subscribeToNotifications(
   const client = supabase;
   if (!client) return () => {};
 
+  let timer: number | null = null;
+  const triggerDebounced = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      onNewNotification();
+    }, 250);
+  };
+
   const channel = client
     .channel(createRealtimeChannelName(`notifications:${userId}`))
     .on(
@@ -87,13 +96,15 @@ export function subscribeToNotifications(
         table: 'notifications',
         filter: `recipient_id=eq.${userId}`,
       },
-      () => {
-        onNewNotification();
-      }
+      triggerDebounced
     )
     .subscribe();
 
   return () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
     void client.removeChannel(channel);
   };
 }

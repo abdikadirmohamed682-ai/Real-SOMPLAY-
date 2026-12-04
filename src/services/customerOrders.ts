@@ -1031,6 +1031,13 @@ export function canCustomerSubmitAccount(
   ) {
     return false;
   }
+  if (
+    shp.status !== 'email_not_verified' &&
+    shp.queue_position !== null &&
+    shp.queue_position > 1
+  ) {
+    return false;
+  }
   if (timer.isExpired) return false;
   return true;
 }
@@ -1207,6 +1214,7 @@ export function subscribeCustomerOrderLiveSync(params: {
   orderRef: string;
   accessToken?: string | null;
   hasShippingOrder: boolean;
+  isWaitingInQueue?: boolean;
   isTerminal: boolean;
   onSyncTrigger: () => void;
 }): () => void {
@@ -1214,6 +1222,7 @@ export function subscribeCustomerOrderLiveSync(params: {
     orderRef,
     accessToken,
     hasShippingOrder,
+    isWaitingInQueue = false,
     isTerminal,
     onSyncTrigger,
   } = params;
@@ -1234,6 +1243,15 @@ export function subscribeCustomerOrderLiveSync(params: {
       const state = await getCustomerOrderSyncState(orderRef, accessToken);
       if (closed) return;
       if (!state.supported) {
+        onSyncTrigger();
+        return;
+      }
+      if (
+        hasShippingOrder &&
+        isWaitingInQueue &&
+        state.raw &&
+        !('queue_position' in state.raw)
+      ) {
         onSyncTrigger();
         return;
       }

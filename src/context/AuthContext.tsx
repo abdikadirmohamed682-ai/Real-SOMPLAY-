@@ -3,6 +3,8 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
@@ -54,19 +56,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       : null
   );
 
-  const loadProfileForUser = useCallback(async (authUser: User) => {
-    try {
-      const userProfile = await ensureUserProfile({
-        id: authUser.id,
-        email: authUser.email,
-        username: authUser.user_metadata?.username as string | undefined,
-        fullName: authUser.user_metadata?.full_name as string | undefined,
-      });
-      setProfile(userProfile);
-    } catch {
-      setProfile(null);
-    }
-  }, []);
+  const inFlightProfileRef = useRef<{
+    userId: string;
+    promise: Promise<void>;
+  } | null>(null);
+  const loadedProfileUserIdRef = useRef<string | null>(null);
+
+  const loadProfileForUser = useCallback(
+    async (authUser: User, options?: { force?: boolean }) => {
+      const force = options?.force ?? false;
+      if (!force && inFlightProfileRef.current?.userId === authUser.id) {
+        return inFlightProfileRef.current.promise;
+      }
+      if (!force && loadedProfileUserIdRef.current === authUser.id) {
+        return;
+      }
+
+      const task = (async () => {
+        try {
+          const userProfile = await ensureUserProfile({
+            id: authUser.id,
+            email: authUser.email,
+            username: authUser.user_metadata?.username as string | undefined,
+            fullName: authUser.user_metadata?.full_name as string | undefined,
+          });
+          loadedProfileUserIdRef.current = authUser.id;
+          setProfile(userProfile);
+        } catch {
+          setProfile(null);
+        } finally {
+          if (inFlightProfileRef.current?.userId === authUser.id) {
+            inFlightProfileRef.current = null;
+          }
+        }
+      })();
+
+      inFlightProfileRef.current = { userId: authUser.id, promise: task };
+      return task;
+    },
+    []
+  );
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -87,6 +116,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (nextSession?.user) {
         void loadProfileForUser(nextSession.user);
       } else {
+        loadedProfileUserIdRef.current = null;
+        inFlightProfileRef.current = null;
         setProfile(null);
       }
       setLoading(false);
@@ -141,6 +172,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {
         if (active) {
+          loadedProfileUserIdRef.current = null;
           setSession(null);
           setUser(null);
           setProfile(null);
@@ -158,23 +190,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loadProfileForUser]);
 
-  // Update real last_seen_at presence timestamp periodically while signed in
+  // Update real last_seen_at presence timestamp periodically while signed in and visible
   useEffect(() => {
     if (!user || !isSupabaseConfigured) return;
-    void touchLastSeen(user.id);
-    const interval = window.setInterval(() => {
+    if (document.visibilityState !== 'hidden') {
       void touchLastSeen(user.id);
+    }
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        void touchLastSeen(user.id);
+      }
     }, 60_000);
     return () => window.clearInterval(interval);
   }, [user]);
 
   const refreshProfile = useCallback(async () => {
     if (!user) return;
-    await loadProfileForUser(user);
+    await loadProfileForUser(user, { force: true });
   }, [user, loadProfileForUser]);
 
   const logout = useCallback(async () => {
     await authSignOut();
+    loadedProfileUserIdRef.current = null;
+    inFlightProfileRef.current = null;
     setSession(null);
     setUser(null);
     setProfile(null);
@@ -192,7 +230,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(nextSession.user);
       setIsPasswordRecovery(false);
       setRecoveryError(null);
-      await loadProfileForUser(nextSession.user);
+      await loadProfileForUser(nextSession.user, { force: true });
     },
     [loadProfileForUser]
   );
@@ -209,25 +247,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(user) && profile?.role === 'employee' && isStaffActive;
   const isTrainingStaff = isAdmin || isEmployee;
 
+  const contextValue = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      session,
+      profile,
+      isAdmin,
+      isEmployee,
+      isStaffActive,
+      isTrainingStaff,
+      loading,
+      isPasswordRecovery,
+      recoveryError,
+      clearPasswordRecovery,
+      establishSession,
+      refreshProfile,
+      logout,
+    }),
+    [
+      user,
+      session,
+      profile,
+      isAdmin,
+      isEmployee,
+      isStaffActive,
+      isTrainingStaff,
+      loading,
+      isPasswordRecovery,
+      recoveryError,
+      clearPasswordRecovery,
+      establishSession,
+      refreshProfile,
+      logout,
+    ]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        session,
-        profile,
-        isAdmin,
-        isEmployee,
-        isStaffActive,
-        isTrainingStaff,
-        loading,
-        isPasswordRecovery,
-        recoveryError,
-        clearPasswordRecovery,
-        establishSession,
-        refreshProfile,
-        logout,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

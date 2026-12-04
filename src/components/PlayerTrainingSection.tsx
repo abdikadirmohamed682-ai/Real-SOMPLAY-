@@ -133,6 +133,7 @@ export function PlayerTrainingSection({
                       src={player.image_url}
                       alt={player.name}
                       loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       onError={() =>
                         setFailedImageIds((prev) => ({

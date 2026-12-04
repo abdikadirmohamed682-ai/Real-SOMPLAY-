@@ -1,5 +1,5 @@
-import type { StoreOrder } from '../../services/storeOrders';
 import { formatUsdPrice } from '../../services/storeProducts';
+import type { UnifiedOrderMetricRow } from '../../services/unifiedOrderMetrics';
 import type { SiteVisitRecord } from '../../types/database';
 
 interface DailyBucket {
@@ -99,7 +99,7 @@ export function DashboardCharts({
   orders,
   visits,
 }: {
-  orders: StoreOrder[];
+  orders: UnifiedOrderMetricRow[];
   visits: SiteVisitRecord[];
 }) {
   const days = getRecentDays(7);
@@ -118,30 +118,23 @@ export function DashboardCharts({
     ...d,
     value: orders
       .filter(
-        (o) => o.status === 'completed' && o.created_at.slice(0, 10) === d.date
+        (o) =>
+          o.bucket === 'completed' &&
+          (o.completed_at ?? o.created_at).slice(0, 10) === d.date
       )
       .reduce((sum, o) => sum + o.expected_price, 0),
   }));
 
-  const completedCount = orders.filter((o) => o.status === 'completed').length;
-  const pendingCount = orders.filter(
-    (o) =>
-      o.status === 'verifying_payment' ||
-      o.status === 'payment_confirmed' ||
-      o.status === 'awaiting_code' ||
-      o.status === 'verifying_code' ||
-      o.status === 'processing'
-  ).length;
+  const completedCount = orders.filter((o) => o.bucket === 'completed').length;
+  const pendingCount = orders.filter((o) => o.bucket === 'pending').length;
   const refundRequestedCount = orders.filter(
-    (o) =>
-      o.status === 'refund_requested' || o.status === 'refund_not_completed'
+    (o) => o.bucket === 'refund_requested'
   ).length;
   const refundCompletedCount = orders.filter(
-    (o) => o.status === 'refund_completed'
+    (o) => o.bucket === 'refund_completed'
   ).length;
   const failedCount = orders.filter(
-    (o) =>
-      o.status === 'payment_not_verified' || o.status === 'code_not_verified'
+    (o) => o.bucket === 'failed' || o.bucket === 'cancelled'
   ).length;
 
   const totalOrders = orders.length;
@@ -150,7 +143,7 @@ export function DashboardCharts({
     { label: 'Pending / Active', count: pendingCount, color: '#F59E0B' },
     { label: 'Refund Requested', count: refundRequestedCount, color: '#EA580C' },
     { label: 'Confirmed Refunded', count: refundCompletedCount, color: '#D90429' },
-    { label: 'Verification Failed', count: failedCount, color: '#6B7280' },
+    { label: 'Failed / Cancelled', count: failedCount, color: '#6B7280' },
   ];
 
   return (

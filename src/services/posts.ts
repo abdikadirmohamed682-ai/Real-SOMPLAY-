@@ -527,21 +527,35 @@ export async function deletePostComment(commentId: string): Promise<void> {
 export function subscribeToFeedUpdates(onUpdate: () => void): () => void {
   const client = supabase;
   if (!client) return () => {};
+
+  let timer: number | null = null;
+  const triggerDebounced = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      onUpdate();
+    }, 400);
+  };
+
   const channel = client
     .channel(createRealtimeChannelName('public-feed-changes'))
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'posts' },
-      () => onUpdate()
+      triggerDebounced
     )
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'poll_votes' },
-      () => onUpdate()
+      triggerDebounced
     )
     .subscribe();
 
   return () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
     void client.removeChannel(channel);
   };
 }

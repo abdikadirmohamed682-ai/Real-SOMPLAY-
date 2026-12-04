@@ -6,6 +6,7 @@ import {
 import type {
   StaffPermissions,
   StorePlatform,
+  StoreProductType,
 } from '../types/database';
 import type { VerifiedSenderSource } from './paymentVerification';
 
@@ -90,6 +91,7 @@ export interface ShippingQueueItem {
   queue_pass_status: QueuePassStatus;
   status: ShippingOrderStatus;
   product_name: string;
+  product_type?: StoreProductType;
   platform: StorePlatform;
   expected_price: number | null;
   email_verification_status: EmailVerificationStatus;
@@ -135,6 +137,7 @@ export interface ShippingOrderDetail {
   };
   payment_summary: {
     product_name: string;
+    product_type?: StoreProductType;
     expected_price: number | null;
     wallet_name: string;
     verified_sender_phone_raw: string | null;
@@ -183,7 +186,7 @@ export function getShippingCapabilities(
     canVerifyCode,
     canViewPaymentPhone: Boolean(permissions?.can_verify_payment === true),
     canViewUnassigned: Boolean(permissions?.can_view_unassigned_orders === true),
-    canViewInternalNotes: Boolean(permissions?.can_view_internal_notes === true),
+    canViewInternalNotes: false,
   };
 }
 
@@ -441,6 +444,9 @@ function normalizeQueueItem(raw: Record<string, unknown>): ShippingQueueItem {
     queue_pass_status: (raw.queue_pass_status as QueuePassStatus) ?? 'none',
     status: (raw.status as ShippingOrderStatus) ?? 'queued_for_shipping',
     product_name: String(raw.product_name ?? ''),
+    product_type: raw.product_type
+      ? (raw.product_type as StoreProductType)
+      : undefined,
     platform: (raw.platform as StorePlatform) ?? 'android',
     expected_price:
       raw.expected_price !== null &&
@@ -508,6 +514,9 @@ function normalizeOrderDetail(
     },
     payment_summary: {
       product_name: String(pay.product_name ?? ''),
+      product_type: pay.product_type
+        ? (pay.product_type as StoreProductType)
+        : undefined,
       expected_price:
         pay.expected_price !== null &&
         pay.expected_price !== undefined &&

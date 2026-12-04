@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, RefreshCw } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
 import { CoinsPacksSection } from '../components/coins/CoinsPacksSection';
@@ -23,7 +23,6 @@ import {
 import type {
   HomeFeedTab,
   PostWithRelations,
-  StoreProductType,
 } from '../types/database';
 
 interface HomePageProps {
@@ -31,7 +30,7 @@ interface HomePageProps {
   onTabChange?: (tab: HomeFeedTab) => void;
   onSelectTrainingPlayer: (playerId: string) => void;
   onOpenTrainingAdmin: () => void;
-  onOpenCoinsCategory: (category: StoreProductType) => void;
+  onOpenCoinsCategory: (category: 'discount' | 'coins' | 'player') => void;
   onOpenCoinsAdmin: () => void;
   onOpenEmployeeDashboard?: () => void;
   onOpenCreate: (focusImage?: boolean) => void;
@@ -91,6 +90,12 @@ export function HomePage({
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const activeTabRef = useRef<HomeFeedTab>(activeTab);
+  const feedDirtyRef = useRef(false);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
 
   useEffect(() => {
     if (communityVisitKey > 0) {
@@ -147,113 +152,129 @@ export function HomePage({
   );
 
   useEffect(() => {
+    feedDirtyRef.current = false;
     void loadFeed(false);
   }, [loadFeed, feedRefreshKey]);
 
   useEffect(() => {
+    if (activeTab === 'community' && feedDirtyRef.current) {
+      feedDirtyRef.current = false;
+      void loadFeed(true);
+    }
+  }, [activeTab, loadFeed]);
+
+  useEffect(() => {
     const unsubscribe = subscribeToFeedUpdates(() => {
+      if (activeTabRef.current !== 'community') {
+        feedDirtyRef.current = true;
+        return;
+      }
       void loadFeed(true);
     });
     return unsubscribe;
   }, [loadFeed]);
 
-  const handleToggleLike = async (post: PostWithRelations) => {
-    if (!user) {
-      onRequireAuth('like posts', async (authedUserId) => {
-        await togglePostLike(post.id, authedUserId, false);
-        void loadFeed(true);
-      });
-      return;
-    }
-    const optimisticLiked = !post.is_liked;
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id
-          ? {
-              ...p,
-              is_liked: optimisticLiked,
-              likes_count: Math.max(0, p.likes_count + (optimisticLiked ? 1 : -1)),
-            }
-          : p
-      )
-    );
-
-    try {
-      await togglePostLike(post.id, user.id, post.is_liked);
-    } catch {
-      // Rollback on failure
+  const handleToggleLike = useCallback(
+    async (post: PostWithRelations) => {
+      if (!user) {
+        onRequireAuth('like posts', async (authedUserId) => {
+          await togglePostLike(post.id, authedUserId, false);
+          void loadFeed(true);
+        });
+        return;
+      }
+      const optimisticLiked = !post.is_liked;
       setPosts((prev) =>
-        prev.map((p) => (p.id === post.id ? post : p))
+        prev.map((p) =>
+          p.id === post.id
+            ? {
+                ...p,
+                is_liked: optimisticLiked,
+                likes_count: Math.max(0, p.likes_count + (optimisticLiked ? 1 : -1)),
+              }
+            : p
+        )
       );
-    }
-  };
 
-  const handleToggleSave = async (post: PostWithRelations) => {
-    if (!user) {
-      onRequireAuth('save posts', async (authedUserId) => {
-        await toggleSavePost(post.id, authedUserId, false);
-        void loadFeed(true);
-      });
-      return;
-    }
-    const optimisticSaved = !post.is_saved;
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id ? { ...p, is_saved: optimisticSaved } : p
-      )
-    );
+      try {
+        await togglePostLike(post.id, user.id, post.is_liked);
+      } catch {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === post.id ? post : p))
+        );
+      }
+    },
+    [user, onRequireAuth, loadFeed]
+  );
 
-    try {
-      await toggleSavePost(post.id, user.id, post.is_saved);
-    } catch {
+  const handleToggleSave = useCallback(
+    async (post: PostWithRelations) => {
+      if (!user) {
+        onRequireAuth('save posts', async (authedUserId) => {
+          await toggleSavePost(post.id, authedUserId, false);
+          void loadFeed(true);
+        });
+        return;
+      }
+      const optimisticSaved = !post.is_saved;
       setPosts((prev) =>
-        prev.map((p) => (p.id === post.id ? post : p))
+        prev.map((p) =>
+          p.id === post.id ? { ...p, is_saved: optimisticSaved } : p
+        )
       );
-    }
-  };
 
-  const handleVotePoll = async (
-    postId: string,
-    pollId: string,
-    optionId: string
-  ) => {
-    if (!user) {
-      onRequireAuth('vote in polls', async (authedUserId) => {
-        await voteOnPoll(pollId, optionId, authedUserId);
-        void loadFeed(true);
-      });
-      return;
-    }
-    await voteOnPoll(pollId, optionId, user.id);
-    setPosts((prev) =>
-      prev.map((p) => {
-        if (p.id !== postId || !p.poll) return p;
-        return {
-          ...p,
-          poll: {
-            ...p.poll,
-            total_votes: p.poll.total_votes + 1,
-            user_voted_option_id: optionId,
-            options: p.poll.options.map((opt) =>
-              opt.id === optionId
-                ? { ...opt, votes_count: opt.votes_count + 1 }
-                : opt
-            ),
-          },
-        };
-      })
-    );
-  };
+      try {
+        await toggleSavePost(post.id, user.id, post.is_saved);
+      } catch {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === post.id ? post : p))
+        );
+      }
+    },
+    [user, onRequireAuth, loadFeed]
+  );
 
-  const handleDeletePost = async (postId: string) => {
+  const handleVotePoll = useCallback(
+    async (postId: string, pollId: string, optionId: string) => {
+      if (!user) {
+        onRequireAuth('vote in polls', async (authedUserId) => {
+          await voteOnPoll(pollId, optionId, authedUserId);
+          void loadFeed(true);
+        });
+        return;
+      }
+      await voteOnPoll(pollId, optionId, user.id);
+      setPosts((prev) =>
+        prev.map((p) => {
+          if (p.id !== postId || !p.poll) return p;
+          return {
+            ...p,
+            poll: {
+              ...p.poll,
+              total_votes: p.poll.total_votes + 1,
+              user_voted_option_id: optionId,
+              options: p.poll.options.map((opt) =>
+                opt.id === optionId
+                  ? { ...opt, votes_count: opt.votes_count + 1 }
+                  : opt
+              ),
+            },
+          };
+        })
+      );
+    },
+    [user, onRequireAuth, loadFeed]
+  );
+
+  const handleDeletePost = useCallback(async (postId: string) => {
     await deletePost(postId);
     setPosts((prev) => prev.filter((p) => p.id !== postId));
-  };
+  }, []);
 
   return (
     <div className="w-full flex-1 flex flex-col">
       {/* Top 4 Text Tabs */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] md:top-0 z-20 bg-white/95 backdrop-blur-md border-b border-black/[0.07]">
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] md:top-0 z-20 bg-white border-b border-black/[0.07]">
         <div
           role="tablist"
           aria-label="Home sections"

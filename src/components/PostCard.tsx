@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -26,7 +26,7 @@ interface PostCardProps {
   onDeletePost?: (postId: string) => Promise<void>;
 }
 
-export function PostCard({
+export const PostCard = memo(function PostCard({
   post,
   currentUserId,
   onOpenProfile,
@@ -89,9 +89,13 @@ export function PostCard({
     }
   };
 
-  const highestVotes = post.poll
-    ? Math.max(...post.poll.options.map((o) => o.votes_count), 0)
-    : 0;
+  const highestVotes = useMemo(
+    () =>
+      post.poll
+        ? Math.max(...post.poll.options.map((o) => o.votes_count), 0)
+        : 0,
+    [post.poll]
+  );
 
   return (
     <>
@@ -185,9 +189,9 @@ export function PostCard({
 
         {/* Post Image */}
         {post.image_url && (
-          <div className="mt-3 rounded-xl overflow-hidden bg-[#F3F4F6] border border-black/[0.04]">
+          <div className="mt-3 w-full max-w-[380px] aspect-square rounded-xl overflow-hidden bg-[#F3F4F6] border border-black/[0.06]">
             {imageError ? (
-              <div className="h-56 flex flex-col items-center justify-center gap-2 text-[#6B7280]">
+              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#6B7280]">
                 <ImageOff className="w-6 h-6" />
                 <span className="text-xs">Image unavailable</span>
               </div>
@@ -195,15 +199,17 @@ export function PostCard({
               <button
                 type="button"
                 onClick={() => setLightboxOpen(true)}
-                className="block w-full focus-visible:outline-none"
+                className="block w-full h-full focus-visible:outline-none"
                 aria-label="Expand post image"
               >
                 <img
                   src={post.image_url}
                   alt={`Post media by ${post.author.username}`}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={() => setImageError(true)}
-                  className="w-full max-h-[460px] object-cover"
+                  className="w-full h-full object-cover block"
                 />
               </button>
             )}
@@ -412,6 +418,7 @@ export function PostCard({
           <img
             src={post.image_url}
             alt={`Post media by ${post.author.username}`}
+            decoding="async"
             referrerPolicy="no-referrer"
             className="max-w-full max-h-[88vh] rounded-xl object-contain"
             onClick={(e) => e.stopPropagation()}
@@ -420,4 +427,4 @@ export function PostCard({
       )}
     </>
   );
-}
+});

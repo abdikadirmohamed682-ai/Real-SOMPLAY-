@@ -157,16 +157,10 @@ export async function listPaymentVerificationRequests(options?: {
 
 export async function approvePaymentVerificationRequest(params: {
   paymentRequestId: string;
-  verifiedSenderPhone: string;
+  verifiedSenderPhone?: string;
   note?: string;
 }): Promise<ApprovePaymentResult> {
-  const cleanPhone = params.verifiedSenderPhone.trim();
-  const digitsOnly = cleanPhone.replace(/\D/g, '');
-  if (digitsOnly.length < 7 || digitsOnly.length > 15 || cleanPhone.length > 30) {
-    throw new Error(
-      'Enter the valid verified original sender phone number from the payment receipt (7–15 digits).'
-    );
-  }
+  const cleanPhone = (params.verifiedSenderPhone ?? '').trim();
 
   const client = requireSupabase();
   const { data, error } = await client.rpc('staff_process_payment_request', {

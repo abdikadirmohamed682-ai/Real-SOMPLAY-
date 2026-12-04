@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   Bell,
   Briefcase,
@@ -30,7 +31,7 @@ interface NavigationProps {
   hideMobileChrome?: boolean;
 }
 
-export function MobileTopBar({
+export const MobileTopBar = memo(function MobileTopBar({
   activeRoute,
   onNavigate,
   onOpenSearch,
@@ -51,7 +52,7 @@ export function MobileTopBar({
   const { isAdmin, isEmployee, isStaffActive } = useAuth();
 
   return (
-    <header className="md:hidden sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-black/[0.06] pt-safe">
+    <header className="md:hidden sticky top-0 z-30 bg-white border-b border-black/[0.06] pt-safe">
       <div className="h-14 px-4 flex items-center justify-between gap-4">
         <button
           type="button"
@@ -144,9 +145,9 @@ export function MobileTopBar({
       </div>
     </header>
   );
-}
+});
 
-export function MobileBottomNav({
+export const MobileBottomNav = memo(function MobileBottomNav({
   activeRoute,
   onNavigate,
   unreadMessagesCount,
@@ -157,7 +158,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Primary Mobile Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-black/[0.08] pb-safe"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-black/[0.08] pb-safe"
     >
       <div className="grid grid-cols-5 items-center h-16 px-2">
         <button
@@ -237,9 +238,9 @@ export function MobileBottomNav({
       </div>
     </nav>
   );
-}
+});
 
-export function DesktopSidebar({
+export const DesktopSidebar = memo(function DesktopSidebar({
   activeRoute,
   onNavigate,
   onOpenSearch,
@@ -447,4 +448,4 @@ export function DesktopSidebar({
       ) : null}
     </aside>
   );
-}
+});

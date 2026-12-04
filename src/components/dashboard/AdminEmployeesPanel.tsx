@@ -17,6 +17,10 @@ import {
   formatDurationMs,
 } from '../../services/storeManagement';
 import type { StoreOrder } from '../../services/storeOrders';
+import {
+  buildUnifiedOrderMetrics,
+  type UnifiedOrderMetricRow,
+} from '../../services/unifiedOrderMetrics';
 import type {
   EmployeeAccount,
   StaffPermissions,
@@ -27,6 +31,7 @@ import type {
 interface AdminEmployeesPanelProps {
   employees: EmployeeAccount[];
   orders: StoreOrder[];
+  unifiedOrders?: UnifiedOrderMetricRow[];
   events: StoreOrderEvent[];
   sessions: StaffWorkSession[];
   onRefresh: () => Promise<void>;
@@ -37,17 +42,28 @@ const PERMISSION_LABELS: Array<{
   label: string;
 }> = [
   { key: 'can_verify_payment', label: 'Verify Payments' },
+  {
+    key: 'can_correct_verified_sender',
+    label: 'Correct Verified Sender',
+  },
+  { key: 'can_handle_shipping', label: 'Handle Shipping Queue' },
+  { key: 'can_verify_email', label: 'Verify Customer Email' },
   { key: 'can_verify_code', label: 'Verify Manual Codes' },
   { key: 'can_complete_order', label: 'Complete Orders' },
-  { key: 'can_handle_refund', label: 'Handle Refunds' },
   { key: 'can_view_unassigned_orders', label: 'View Unassigned Queue' },
+  { key: 'can_review_refund', label: 'Review Refunds' },
+  { key: 'can_confirm_refund', label: 'Confirm Refund Payout' },
+  { key: 'can_handle_refund', label: 'Handle Refunds (Legacy)' },
+  { key: 'can_handle_support', label: 'Handle Support Tickets' },
+  { key: 'can_manage_products', label: 'Manage Store Products' },
   { key: 'manage_product_images', label: 'Manage Product Images' },
-  { key: 'can_view_internal_notes', label: 'View Internal Notes' },
+  { key: 'can_view_audit_logs', label: 'View Audit Logs' },
 ];
 
 export function AdminEmployeesPanel({
   employees,
   orders,
+  unifiedOrders,
   events,
   sessions,
   onRefresh,
@@ -278,27 +294,25 @@ export function AdminEmployeesPanel({
           </div>
         ) : (
           employees.map((emp) => {
-            const empOrders = orders.filter(
-              (o) => o.assigned_to === emp.id || o.handled_by === emp.id
+            const metricSource =
+              unifiedOrders ?? buildUnifiedOrderMetrics({ storeOrders: orders });
+            const empOrders = metricSource.filter(
+              (o) =>
+                o.assigned_employee_id === emp.id || o.handled_by === emp.id
             );
             const completedToday = empOrders.filter(
               (o) =>
-                o.status === 'completed' &&
-                (o.completed_at ?? o.updated_at).slice(0, 10) === todayIso
+                o.bucket === 'completed' &&
+                (o.completed_at ?? o.created_at).slice(0, 10) === todayIso
             ).length;
             const pendingCount = empOrders.filter(
-              (o) =>
-                o.status === 'verifying_payment' ||
-                o.status === 'payment_confirmed' ||
-                o.status === 'awaiting_code' ||
-                o.status === 'verifying_code' ||
-                o.status === 'processing'
+              (o) => o.bucket === 'pending'
             ).length;
             const unsuccessfulCount = empOrders.filter(
               (o) =>
-                o.status === 'payment_not_verified' ||
-                o.status === 'code_not_verified' ||
-                o.status === 'refund_completed'
+                o.bucket === 'failed' ||
+                o.bucket === 'cancelled' ||
+                o.bucket === 'refund_completed'
             ).length;
 
             const empSessions = sessions.filter((s) => s.staff_id === emp.id);

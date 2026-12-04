@@ -97,7 +97,7 @@ export function getSupportCapabilities(
   }
   return {
     canHandleSupport: Boolean(permissions?.can_handle_support === true),
-    canViewInternalNotes: Boolean(permissions?.can_view_internal_notes === true),
+    canViewInternalNotes: false,
   };
 }
 

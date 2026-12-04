@@ -47,6 +47,7 @@ export function MessagesPage({
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const inboxInFlightRef = useRef<Promise<void> | null>(null);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
@@ -59,18 +60,26 @@ export function MessagesPage({
         setLoadingInbox(false);
         return;
       }
+      if (silent && inboxInFlightRef.current) {
+        return inboxInFlightRef.current;
+      }
       if (!silent) setLoadingInbox(true);
       setInboxError(null);
-      try {
-        const list = await getUserConversations(user.id);
-        setConversations(list);
-      } catch (err) {
-        setInboxError(
-          err instanceof Error ? err.message : 'Unable to load conversations.'
-        );
-      } finally {
-        setLoadingInbox(false);
-      }
+      const task = (async () => {
+        try {
+          const list = await getUserConversations(user.id);
+          setConversations(list);
+        } catch (err) {
+          setInboxError(
+            err instanceof Error ? err.message : 'Unable to load conversations.'
+          );
+        } finally {
+          setLoadingInbox(false);
+          inboxInFlightRef.current = null;
+        }
+      })();
+      inboxInFlightRef.current = task;
+      return task;
     },
     [user]
   );
@@ -176,9 +185,14 @@ export function MessagesPage({
         if (prev.some((m) => m.id === sent.id)) return prev;
         return [...prev, sent];
       });
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === selectedConversationId
+            ? { ...c, last_message: sent, updated_at: sent.created_at }
+            : c
+        )
+      );
       setDraft('');
-      void loadInbox(true);
-      onInboxChanged();
       window.requestAnimationFrame(() => scrollToBottom('smooth'));
     } catch (err) {
       setThreadError(

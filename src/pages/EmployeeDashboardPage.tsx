@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   Award,
-  Briefcase,
-  CheckCircle2,
-  Clock,
-  ClipboardList,
   Loader2,
   MessageSquare,
   Play,
@@ -23,6 +20,21 @@ import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
 import {
+  listPaymentVerificationRequests,
+  subscribeToPaymentSyncSignals,
+  type PaymentVerificationRequest,
+} from '../services/paymentVerification';
+import {
+  listShippingQueue,
+  subscribeToShippingSyncSignals,
+  type ShippingQueueItem,
+} from '../services/shippingOrders';
+import {
+  listStaffRefundRequests,
+  subscribeToRefundSyncSignals,
+  type StaffRefundRequest,
+} from '../services/staffRefunds';
+import {
   clockInStaff,
   clockOutStaff,
   formatDurationMs,
@@ -35,18 +47,16 @@ import {
   toReadableOrderError,
   type StoreOrder,
 } from '../services/storeOrders';
+import { buildUnifiedOrderMetrics } from '../services/unifiedOrderMetrics';
 import type { StaffWorkSession, StoreOrderEvent } from '../types/database';
 
 type EmployeeTab =
-  | 'my_orders'
   | 'payment_queue'
   | 'shipping_queue'
-  | 'new_assigned'
-  | 'pending'
-  | 'completed'
   | 'refunds'
   | 'support'
-  | 'performance';
+  | 'performance'
+  | 'legacy_orders';
 
 interface EmployeeDashboardPageProps {
   onBack: () => void;
@@ -54,8 +64,17 @@ interface EmployeeDashboardPageProps {
 
 export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   const { user, profile, isAdmin, isEmployee, isStaffActive } = useAuth();
-  const [activeTab, setActiveTab] = useState<EmployeeTab>('my_orders');
-  const [orders, setOrders] = useState<StoreOrder[]>([]);
+  const [activeTab, setActiveTab] = useState<EmployeeTab>('performance');
+  const initializedTabRef = useRef(false);
+
+  const [paymentRequests, setPaymentRequests] = useState<
+    PaymentVerificationRequest[]
+  >([]);
+  const [shippingOrders, setShippingOrders] = useState<ShippingQueueItem[]>([]);
+  const [refundRequests, setRefundRequests] = useState<StaffRefundRequest[]>(
+    []
+  );
+  const [legacyOrders, setLegacyOrders] = useState<StoreOrder[]>([]);
   const [events, setEvents] = useState<StoreOrderEvent[]>([]);
   const [sessions, setSessions] = useState<StaffWorkSession[]>([]);
   const [loading, setLoading] = useState(true);
@@ -64,41 +83,85 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const hasAccess = Boolean(user) && (isEmployee || isAdmin) && isStaffActive;
-  const permissions = isAdmin
-    ? {
-        can_verify_payment: true,
-        can_verify_code: true,
-        can_complete_order: true,
-        can_handle_refund: true,
-        can_view_unassigned_orders: true,
-        manage_product_images: true,
-        can_handle_shipping: true,
-        can_verify_email: true,
-        can_review_refund: true,
-        can_confirm_refund: true,
-        can_correct_verified_sender: true,
-        can_handle_support: true,
-        can_manage_products: true,
-        can_view_audit_logs: true,
-        can_view_internal_notes: true,
-      }
-    : (profile?.staff_permissions ?? {
-        can_verify_payment: false,
-        can_verify_code: false,
-        can_complete_order: false,
-        can_handle_refund: false,
-        can_view_unassigned_orders: false,
-        manage_product_images: false,
-        can_handle_shipping: false,
-        can_verify_email: false,
-        can_review_refund: false,
-        can_confirm_refund: false,
-        can_correct_verified_sender: false,
-        can_handle_support: false,
-        can_manage_products: false,
-        can_view_audit_logs: false,
-        can_view_internal_notes: false,
-      });
+  const permissions = useMemo(
+    () =>
+      isAdmin
+        ? {
+            can_verify_payment: true,
+            can_verify_code: true,
+            can_complete_order: true,
+            can_handle_refund: true,
+            can_view_unassigned_orders: true,
+            manage_product_images: true,
+            can_handle_shipping: true,
+            can_verify_email: true,
+            can_review_refund: true,
+            can_confirm_refund: true,
+            can_correct_verified_sender: true,
+            can_handle_support: true,
+            can_manage_products: true,
+            can_view_audit_logs: true,
+          }
+        : (profile?.staff_permissions ?? {
+            can_verify_payment: false,
+            can_verify_code: false,
+            can_complete_order: false,
+            can_handle_refund: false,
+            can_view_unassigned_orders: false,
+            manage_product_images: false,
+            can_handle_shipping: false,
+            can_verify_email: false,
+            can_review_refund: false,
+            can_confirm_refund: false,
+            can_correct_verified_sender: false,
+            can_handle_support: false,
+            can_manage_products: false,
+            can_view_audit_logs: false,
+          }),
+    [isAdmin, profile?.staff_permissions]
+  );
+
+  const canAccessPayment = Boolean(
+    isAdmin || permissions.can_verify_payment === true
+  );
+  const canAccessShipping = Boolean(
+    isAdmin ||
+      permissions.can_handle_shipping === true ||
+      permissions.can_complete_order === true ||
+      permissions.can_verify_email === true ||
+      permissions.can_verify_code === true
+  );
+  const canAccessRefunds = Boolean(
+    isAdmin ||
+      permissions.can_review_refund === true ||
+      permissions.can_handle_refund === true ||
+      permissions.can_confirm_refund === true
+  );
+  const canAccessSupport = Boolean(
+    isAdmin || permissions.can_handle_support === true
+  );
+
+  useEffect(() => {
+    if (!hasAccess || initializedTabRef.current) return;
+    initializedTabRef.current = true;
+    if (canAccessPayment) {
+      setActiveTab('payment_queue');
+    } else if (canAccessShipping) {
+      setActiveTab('shipping_queue');
+    } else if (canAccessRefunds) {
+      setActiveTab('refunds');
+    } else if (canAccessSupport) {
+      setActiveTab('support');
+    } else {
+      setActiveTab('performance');
+    }
+  }, [
+    canAccessPayment,
+    canAccessRefunds,
+    canAccessShipping,
+    canAccessSupport,
+    hasAccess,
+  ]);
 
   const loadEmployeeData = useCallback(async () => {
     if (!user || !hasAccess) {
@@ -108,12 +171,37 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     setLoading(true);
     setError(null);
     try {
-      const [ordList, evList, shiftList] = await Promise.all([
-        listStoreOrdersForStaff(),
+      const [
+        prqList,
+        shpList,
+        rfdList,
+        ordList,
+        evList,
+        shiftList,
+      ] = await Promise.all([
+        canAccessPayment
+          ? listPaymentVerificationRequests({ limit: 300 }).catch(
+              () => [] as PaymentVerificationRequest[]
+            )
+          : Promise.resolve([] as PaymentVerificationRequest[]),
+        canAccessShipping
+          ? listShippingQueue({ bucket: null, limit: 300 }).catch(
+              () => [] as ShippingQueueItem[]
+            )
+          : Promise.resolve([] as ShippingQueueItem[]),
+        canAccessRefunds
+          ? listStaffRefundRequests({ limit: 300 }).catch(
+              () => [] as StaffRefundRequest[]
+            )
+          : Promise.resolve([] as StaffRefundRequest[]),
+        listStoreOrdersForStaff().catch(() => [] as StoreOrder[]),
         listStoreOrderEvents().catch(() => [] as StoreOrderEvent[]),
         listWorkSessions(user.id).catch(() => [] as StaffWorkSession[]),
       ]);
-      setOrders(ordList);
+      setPaymentRequests(prqList);
+      setShippingOrders(shpList);
+      setRefundRequests(rfdList);
+      setLegacyOrders(ordList);
       setEvents(evList);
       setSessions(shiftList);
     } catch (err) {
@@ -123,7 +211,13 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [user, hasAccess]);
+  }, [
+    user,
+    hasAccess,
+    canAccessPayment,
+    canAccessShipping,
+    canAccessRefunds,
+  ]);
 
   useEffect(() => {
     void loadEmployeeData();
@@ -131,9 +225,25 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
 
   useEffect(() => {
     if (!hasAccess) return;
-    return subscribeToStoreOrdersRealtime(() => {
-      void loadEmployeeData();
-    });
+    let refreshTimer: number | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        void loadEmployeeData();
+      }, 350);
+    };
+    const unsubPayment = subscribeToPaymentSyncSignals(scheduleRefresh);
+    const unsubShipping = subscribeToShippingSyncSignals(scheduleRefresh);
+    const unsubRefund = subscribeToRefundSyncSignals(scheduleRefresh);
+    const unsubLegacy = subscribeToStoreOrdersRealtime(scheduleRefresh);
+    return () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      unsubPayment();
+      unsubShipping();
+      unsubRefund();
+      unsubLegacy();
+    };
   }, [hasAccess, loadEmployeeData]);
 
   const activeSession = useMemo(
@@ -147,6 +257,17 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     const id = window.setInterval(() => setNowMs(Date.now()), 15000);
     return () => window.clearInterval(id);
   }, [activeSession]);
+
+  const unifiedOrders = useMemo(
+    () =>
+      buildUnifiedOrderMetrics({
+        paymentRequests,
+        shippingOrders,
+        refundRequests,
+        storeOrders: legacyOrders,
+      }),
+    [paymentRequests, shippingOrders, refundRequests, legacyOrders]
+  );
 
   if (!hasAccess) {
     return (
@@ -202,27 +323,22 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   };
 
   const todayIso = new Date().toISOString().slice(0, 10);
-  const myOrders = orders.filter(
-    (o) => o.assigned_to === user?.id || o.handled_by === user?.id
+  const myUnifiedOrders = unifiedOrders.filter(
+    (o) => o.assigned_employee_id === user?.id || o.handled_by === user?.id
   );
-  const completedToday = myOrders.filter(
+  const completedToday = myUnifiedOrders.filter(
     (o) =>
-      o.status === 'completed' &&
-      (o.completed_at ?? o.updated_at).slice(0, 10) === todayIso
+      o.bucket === 'completed' &&
+      (o.completed_at ?? o.created_at).slice(0, 10) === todayIso
   ).length;
-  const myPendingCount = myOrders.filter(
-    (o) =>
-      o.status === 'verifying_payment' ||
-      o.status === 'payment_confirmed' ||
-      o.status === 'awaiting_code' ||
-      o.status === 'verifying_code' ||
-      o.status === 'processing'
+  const myPendingCount = myUnifiedOrders.filter(
+    (o) => o.bucket === 'pending'
   ).length;
-  const myUnsuccessfulCount = myOrders.filter(
+  const myUnsuccessfulCount = myUnifiedOrders.filter(
     (o) =>
-      o.status === 'payment_not_verified' ||
-      o.status === 'code_not_verified' ||
-      o.status === 'refund_completed'
+      o.bucket === 'failed' ||
+      o.bucket === 'cancelled' ||
+      o.bucket === 'refund_completed'
   ).length;
 
   const totalWorkedMs = sessions.reduce((acc, s) => {
@@ -233,27 +349,29 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
 
   const myEvents = events.filter((e) => e.actor_id === user?.id);
 
-  const canAccessRefunds = Boolean(
-    isAdmin ||
-      permissions.can_review_refund === true ||
-      permissions.can_handle_refund === true ||
-      permissions.can_confirm_refund === true
-  );
-  const canAccessSupport = Boolean(
-    isAdmin || permissions.can_handle_support === true
-  );
-
   const tabs: Array<{
     id: EmployeeTab;
     label: string;
-    icon: typeof ClipboardList;
+    icon: typeof ShieldCheck;
   }> = [
-    { id: 'my_orders', label: 'My Orders', icon: ClipboardList },
-    { id: 'payment_queue', label: 'Payment Queue', icon: ShieldCheck },
-    { id: 'shipping_queue', label: 'Shipping Queue', icon: Truck },
-    { id: 'new_assigned', label: 'New Assigned', icon: Briefcase },
-    { id: 'pending', label: 'Pending Orders', icon: Clock },
-    { id: 'completed', label: 'Completed', icon: CheckCircle2 },
+    ...(canAccessPayment
+      ? [
+          {
+            id: 'payment_queue' as const,
+            label: 'Payment Queue',
+            icon: ShieldCheck,
+          },
+        ]
+      : []),
+    ...(canAccessShipping
+      ? [
+          {
+            id: 'shipping_queue' as const,
+            label: 'Shipping Queue',
+            icon: Truck,
+          },
+        ]
+      : []),
     ...(canAccessRefunds
       ? [
           {
@@ -273,6 +391,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         ]
       : []),
     { id: 'performance', label: 'My Performance', icon: Award },
+    { id: 'legacy_orders', label: 'Legacy Archive', icon: Archive },
   ];
 
   return (
@@ -381,18 +500,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         })}
       </div>
 
-      {activeTab === 'my_orders' && (
-        <StoreOrdersStaffPanel
-          isAdmin={isAdmin}
-          currentUserId={user?.id}
-          permissions={permissions}
-          initialFilter="all"
-          assignedOnly={false}
-          onOrdersChanged={setOrders}
-        />
-      )}
-
-      {activeTab === 'payment_queue' && (
+      {activeTab === 'payment_queue' && canAccessPayment && (
         <PaymentVerificationQueuePanel
           isAdmin={isAdmin}
           permissions={permissions}
@@ -400,7 +508,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         />
       )}
 
-      {activeTab === 'shipping_queue' && (
+      {activeTab === 'shipping_queue' && canAccessShipping && (
         <ShippingOrdersPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
@@ -409,37 +517,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         />
       )}
 
-      {activeTab === 'new_assigned' && (
-        <StoreOrdersStaffPanel
-          isAdmin={isAdmin}
-          currentUserId={user?.id}
-          permissions={permissions}
-          initialFilter="new_payment"
-          onOrdersChanged={setOrders}
-        />
-      )}
-
-      {activeTab === 'pending' && (
-        <StoreOrdersStaffPanel
-          isAdmin={isAdmin}
-          currentUserId={user?.id}
-          permissions={permissions}
-          initialFilter="pending"
-          onOrdersChanged={setOrders}
-        />
-      )}
-
-      {activeTab === 'completed' && (
-        <StoreOrdersStaffPanel
-          isAdmin={isAdmin}
-          currentUserId={user?.id}
-          permissions={permissions}
-          initialFilter="completed"
-          onOrdersChanged={setOrders}
-        />
-      )}
-
-      {activeTab === 'refunds' && (
+      {activeTab === 'refunds' && canAccessRefunds && (
         <RefundRequestsPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
@@ -448,12 +526,23 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         />
       )}
 
-      {activeTab === 'support' && (
+      {activeTab === 'support' && canAccessSupport && (
         <SupportTicketsPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
           permissions={permissions}
           onQueueMutated={loadEmployeeData}
+        />
+      )}
+
+      {activeTab === 'legacy_orders' && (
+        <StoreOrdersStaffPanel
+          isAdmin={isAdmin}
+          currentUserId={user?.id}
+          permissions={permissions}
+          initialFilter="all"
+          assignedOnly={false}
+          onOrdersChanged={setLegacyOrders}
         />
       )}
 
@@ -474,7 +563,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
             </div>
             <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5">
               <p className="text-[11px] text-[#6B7280]">
-                Cancelled / Unverified
+                Failed / Refunded
               </p>
               <p className="font-display text-xl font-extrabold text-[#D90429] mt-1 tabular-nums">
                 {myUnsuccessfulCount}

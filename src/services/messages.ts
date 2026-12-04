@@ -212,6 +212,15 @@ export function subscribeToInboxUpdates(
   const client = supabase;
   if (!client) return () => {};
 
+  let timer: number | null = null;
+  const triggerDebounced = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      onInboxUpdate();
+    }, 300);
+  };
+
   const channel = client
     .channel(createRealtimeChannelName(`inbox:${userId}`))
     .on(
@@ -221,13 +230,15 @@ export function subscribeToInboxUpdates(
         schema: 'public',
         table: 'messages',
       },
-      () => {
-        onInboxUpdate();
-      }
+      triggerDebounced
     )
     .subscribe();
 
   return () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
     void client.removeChannel(channel);
   };
 }

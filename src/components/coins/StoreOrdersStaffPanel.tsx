@@ -259,6 +259,13 @@ export function StoreOrdersStaffPanel({
 
   return (
     <div className="space-y-3">
+      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+        <span className="font-bold">Legacy Order Archive (ORD-...):</span>{' '}
+        Historical orders only. All new Discount, Coins, and Player orders flow
+        through <span className="font-semibold">Payment Queue (PRQ)</span> and{' '}
+        <span className="font-semibold">Shipping Queue (SHP)</span>.
+      </div>
+
       {/* Filter & Search Toolbar */}
       <div className="bg-white rounded-2xl border border-black/[0.06] p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">

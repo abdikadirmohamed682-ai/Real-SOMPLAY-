@@ -11,15 +11,23 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
 import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel';
-import { uploadStoreProductImage } from '../services/storage';
+import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
+import { RefundRequestsPanel } from '../components/dashboard/RefundRequestsPanel';
+import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel';
+import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
+import { useAuth } from '../context/AuthContext';
+import {
+  removeStoreProductImageByUrl,
+  uploadStoreProductImage,
+} from '../services/storage';
 import {
   calculateDiscountPercentage,
   createStoreProduct,
   deleteStoreProduct,
   formatUsdPrice,
   getStoreProducts,
+  toReadableStoreError,
   updateStoreProduct,
   type StoreProductInput,
 } from '../services/storeProducts';
@@ -35,6 +43,7 @@ interface CoinsPacksAdminPageProps {
 
 const EMPTY_FORM = {
   name: '',
+  description: '',
   product_type: 'coins' as StoreProductType,
   platform: 'android' as StorePlatform,
   image_url: '',
@@ -49,17 +58,53 @@ const EMPTY_FORM = {
 export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
   const { user, profile, isAdmin, isEmployee, isStaffActive } = useAuth();
   const hasStaffAccess = Boolean(user) && (isAdmin || isEmployee) && isStaffActive;
+  const perms = profile?.staff_permissions;
+  const canPayment = Boolean(isAdmin || perms?.can_verify_payment === true);
+  const canShipping = Boolean(
+    isAdmin ||
+      perms?.can_handle_shipping === true ||
+      perms?.can_complete_order === true ||
+      perms?.can_verify_email === true ||
+      perms?.can_verify_code === true
+  );
+  const canRefunds = Boolean(
+    isAdmin ||
+      perms?.can_review_refund === true ||
+      perms?.can_handle_refund === true ||
+      perms?.can_confirm_refund === true
+  );
+  const canSupport = Boolean(isAdmin || perms?.can_handle_support === true);
+
   const [adminTab, setAdminTab] = useState<'orders' | 'products'>('orders');
+  const [orderQueueTab, setOrderQueueTab] = useState<
+    'payment' | 'shipping' | 'refunds' | 'support' | 'legacy'
+  >(() =>
+    canPayment
+      ? 'payment'
+      : canShipping
+        ? 'shipping'
+        : canRefunds
+          ? 'refunds'
+          : canSupport
+            ? 'support'
+            : 'legacy'
+  );
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [filterType, setFilterType] = useState<'all' | StoreProductType>('all');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [imagePreviewFailed, setImagePreviewFailed] = useState(false);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>(
+    {}
+  );
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingOriginalImageUrl, setEditingOriginalImageUrl] = useState('');
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const tempImgUrlsRef = useRef<string[]>([]);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -67,9 +112,10 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
     try {
       const data = await getStoreProducts({ includeInactive: true });
       setProducts(data);
+      setFailedThumbIds({});
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to load store products.'
+        toReadableStoreError(err, 'Unable to load store products.')
       );
     } finally {
       setLoading(false);
@@ -109,14 +155,21 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
 
   const resetForm = () => {
     setEditingId(null);
+    setEditingOriginalImageUrl('');
+    tempImgUrlsRef.current = [];
+    setImagePreviewFailed(false);
     setForm(EMPTY_FORM);
     setError(null);
   };
 
   const startEdit = (product: StoreProduct) => {
     setEditingId(product.id);
+    setEditingOriginalImageUrl(product.image_url);
+    tempImgUrlsRef.current = [];
+    setImagePreviewFailed(false);
     setForm({
       name: product.name,
+      description: product.description ?? '',
       product_type: product.product_type,
       platform: product.platform,
       image_url: product.image_url,
@@ -142,19 +195,47 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
     if (!file) return;
     setUploadingImage(true);
     setError(null);
+    setNotice(null);
+    setImagePreviewFailed(false);
     try {
       const publicUrl = await uploadStoreProductImage(user.id, file);
+      tempImgUrlsRef.current.push(publicUrl);
       setForm((prev) => ({ ...prev, image_url: publicUrl }));
-      setNotice('Product image uploaded.');
+      setNotice('Product image uploaded. Save changes to apply.');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to upload product image.'
+        toReadableStoreError(err, 'Unable to upload product image.')
       );
     } finally {
       setUploadingImage(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+    }
+  };
+
+  const handleRemoveFormImage = () => {
+    setImagePreviewFailed(false);
+    setError(null);
+    setForm((p) => ({ ...p, image_url: '' }));
+    setNotice('Product image cleared. Save changes to confirm.');
+  };
+
+  const cleanupUnusedProductImage = async (
+    imageUrl: string,
+    excludeProductId?: string
+  ): Promise<string | null> => {
+    const cleanUrl = imageUrl.trim();
+    if (!cleanUrl) return null;
+    const stillReferenced = products.some(
+      (p) => p.id !== excludeProductId && p.image_url.trim() === cleanUrl
+    );
+    if (stillReferenced) return null;
+    try {
+      await removeStoreProductImageByUrl(cleanUrl);
+      return null;
+    } catch (storageErr) {
+      return `Old product image could not be removed from Storage: ${toReadableStoreError(storageErr, 'Storage deletion failed.')}`;
     }
   };
 
@@ -165,6 +246,14 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
     setNotice(null);
 
     try {
+      const cleanName = form.name.trim();
+      if (!cleanName) {
+        throw new Error('Product name is required.');
+      }
+      if (cleanName.length > 120) {
+        throw new Error('Product name must be 120 characters or fewer.');
+      }
+
       const currentPriceNum = Number(form.current_price);
       if (!Number.isFinite(currentPriceNum) || currentPriceNum < 0) {
         throw new Error('Enter a valid current price in USD.');
@@ -190,7 +279,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
         throw new Error('Coin amount must be a positive number.');
       }
 
-      let discountPctNum: number | null =
+      const discountPctNum: number | null =
         form.discount_percentage.trim() !== ''
           ? Number(form.discount_percentage)
           : calculateDiscountPercentage(originalPriceNum, currentPriceNum);
@@ -204,15 +293,26 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
         throw new Error('Discount percentage must be between 0 and 100.');
       }
 
-      const displayOrderNum = Number.isFinite(Number(form.display_order))
-        ? Math.floor(Number(form.display_order))
-        : 0;
+      const displayOrderRaw = form.display_order.trim();
+      const displayOrderNum =
+        displayOrderRaw === '' ? 0 : Math.floor(Number(displayOrderRaw));
+      if (!Number.isFinite(displayOrderNum)) {
+        throw new Error('Display order must be a valid integer.');
+      }
+
+      const cleanImageUrl = form.image_url.trim();
+      if (cleanImageUrl && !/^(https?:\/\/|\/(?!\/))/i.test(cleanImageUrl)) {
+        throw new Error(
+          'Product image URL must start with https://, http://, or /.'
+        );
+      }
 
       const payload: StoreProductInput = {
-        name: form.name.trim(),
+        name: cleanName,
+        description: form.description.trim(),
         product_type: form.product_type,
         platform: form.platform,
-        image_url: form.image_url.trim(),
+        image_url: cleanImageUrl,
         coin_amount: coinAmountNum,
         original_price: originalPriceNum,
         current_price: currentPriceNum,
@@ -221,19 +321,44 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
         display_order: displayOrderNum,
       };
 
-      if (editingId) {
-        await updateStoreProduct(editingId, payload);
-        setNotice('Product updated.');
-      } else {
-        await createStoreProduct(user.id, payload);
-        setNotice('Product created.');
+      const wasEditingId = editingId;
+      const previousImageUrl = editingOriginalImageUrl.trim();
+      const savedProduct = wasEditingId
+        ? await updateStoreProduct(wasEditingId, payload)
+        : await createStoreProduct(user.id, payload);
+
+      const cleanupWarnings: string[] = [];
+      const urlsToCleanup = new Set<string>();
+      if (
+        wasEditingId &&
+        previousImageUrl &&
+        previousImageUrl !== savedProduct.image_url.trim()
+      ) {
+        urlsToCleanup.add(previousImageUrl);
+      }
+      for (const tempUrl of tempImgUrlsRef.current) {
+        const cleanTemp = tempUrl.trim();
+        if (cleanTemp && cleanTemp !== savedProduct.image_url.trim()) {
+          urlsToCleanup.add(cleanTemp);
+        }
+      }
+      for (const oldUrl of urlsToCleanup) {
+        const warning = await cleanupUnusedProductImage(
+          oldUrl,
+          savedProduct.id
+        );
+        if (warning) cleanupWarnings.push(warning);
       }
 
       resetForm();
       await loadProducts();
+      setNotice(wasEditingId ? 'Product updated.' : 'Product created.');
+      if (cleanupWarnings.length > 0) {
+        setError(cleanupWarnings.join(' '));
+      }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to save store product.'
+        toReadableStoreError(err, 'Unable to save store product.')
       );
     } finally {
       setSaving(false);
@@ -246,6 +371,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
     try {
       await updateStoreProduct(product.id, {
         name: product.name,
+        description: product.description,
         product_type: product.product_type,
         platform: product.platform,
         image_url: product.image_url,
@@ -257,9 +383,12 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
         display_order: product.display_order,
       });
       await loadProducts();
+      setNotice(
+        `"${product.name}" marked ${!product.is_active ? 'Active' : 'Inactive'}.`
+      );
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to update product status.'
+        toReadableStoreError(err, 'Unable to update product status.')
       );
     }
   };
@@ -270,12 +399,17 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
     try {
       await deleteStoreProduct(product.id);
       if (editingId === product.id) resetForm();
-      setNotice(`Deleted "${product.name}".`);
-      await loadProducts();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to delete product.'
+      const storageWarning = await cleanupUnusedProductImage(
+        product.image_url,
+        product.id
       );
+      await loadProducts();
+      setNotice(`Deleted "${product.name}".`);
+      if (storageWarning) {
+        setError(storageWarning);
+      }
+    } catch (err) {
+      setError(toReadableStoreError(err, 'Unable to delete product.'));
     }
   };
 
@@ -341,11 +475,108 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
       ) : null}
 
       {adminTab === 'orders' || !isAdmin ? (
-        <StoreOrdersStaffPanel
-          isAdmin={isAdmin}
-          currentUserId={user.id}
-          permissions={profile?.staff_permissions}
-        />
+        <div className="space-y-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {canPayment && (
+              <button
+                type="button"
+                onClick={() => setOrderQueueTab('payment')}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors shrink-0 ${
+                  orderQueueTab === 'payment'
+                    ? 'bg-[#D90429] text-white border-[#D90429]'
+                    : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
+                }`}
+              >
+                Payment Queue
+              </button>
+            )}
+            {canShipping && (
+              <button
+                type="button"
+                onClick={() => setOrderQueueTab('shipping')}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors shrink-0 ${
+                  orderQueueTab === 'shipping'
+                    ? 'bg-[#D90429] text-white border-[#D90429]'
+                    : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
+                }`}
+              >
+                Shipping Queue
+              </button>
+            )}
+            {canRefunds && (
+              <button
+                type="button"
+                onClick={() => setOrderQueueTab('refunds')}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors shrink-0 ${
+                  orderQueueTab === 'refunds'
+                    ? 'bg-[#D90429] text-white border-[#D90429]'
+                    : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
+                }`}
+              >
+                Refund Requests
+              </button>
+            )}
+            {canSupport && (
+              <button
+                type="button"
+                onClick={() => setOrderQueueTab('support')}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors shrink-0 ${
+                  orderQueueTab === 'support'
+                    ? 'bg-[#D90429] text-white border-[#D90429]'
+                    : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
+                }`}
+              >
+                Support Tickets
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setOrderQueueTab('legacy')}
+              className={`min-h-[36px] px-3 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors shrink-0 ${
+                orderQueueTab === 'legacy'
+                  ? 'bg-[#111827] text-white border-[#111827]'
+                  : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
+              }`}
+            >
+              Legacy Archive
+            </button>
+          </div>
+
+          {orderQueueTab === 'payment' && canPayment && (
+            <PaymentVerificationQueuePanel
+              isAdmin={isAdmin}
+              permissions={profile?.staff_permissions}
+            />
+          )}
+          {orderQueueTab === 'shipping' && canShipping && (
+            <ShippingOrdersPanel
+              isAdmin={isAdmin}
+              currentUserId={user.id}
+              permissions={profile?.staff_permissions}
+            />
+          )}
+          {orderQueueTab === 'refunds' && canRefunds && (
+            <RefundRequestsPanel
+              isAdmin={isAdmin}
+              currentUserId={user.id}
+              permissions={profile?.staff_permissions}
+            />
+          )}
+          {orderQueueTab === 'support' && canSupport && (
+            <SupportTicketsPanel
+              isAdmin={isAdmin}
+              currentUserId={user.id}
+              permissions={profile?.staff_permissions}
+            />
+          )}
+          {orderQueueTab === 'legacy' && (
+            <StoreOrdersStaffPanel
+              isAdmin={isAdmin}
+              currentUserId={user.id}
+              permissions={profile?.staff_permissions}
+            />
+          )}
+        </div>
       ) : (
         <>
 
@@ -421,7 +652,11 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                 <option value="discount">Discount</option>
                 <option value="coins">Coins</option>
                 <option value="player">Player</option>
-                <option value="packs">Packs</option>
+                {form.product_type === 'packs' && (
+                  <option value="packs" disabled>
+                    Legacy (choose Discount, Coins, or Player)
+                  </option>
+                )}
               </select>
             </div>
 
@@ -443,6 +678,21 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                 <option value="ios">iOS</option>
               </select>
             </div>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-[#374151] mb-1">
+              Description (optional)
+            </label>
+            <textarea
+              rows={2}
+              value={form.description}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, description: e.target.value }))
+              }
+              placeholder="Optional product description..."
+              className="w-full p-3 rounded-xl border border-black/[0.12] text-sm text-[#111827]"
+            />
           </div>
 
           <div>
@@ -542,12 +792,21 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
             Product Image
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            {form.image_url && (
-              <img
-                src={form.image_url}
-                alt="Product preview"
-                className="w-14 h-14 object-contain rounded-xl border border-black/[0.08] bg-[#F8F9FA] p-1"
-              />
+            {form.image_url.trim() && (
+              <div className="w-14 h-14 rounded-xl border border-black/[0.08] bg-[#F8F9FA] flex items-center justify-center overflow-hidden shrink-0">
+                {!imagePreviewFailed ? (
+                  <img
+                    src={form.image_url}
+                    alt="Product preview"
+                    onError={() => setImagePreviewFailed(true)}
+                    className="w-full h-full object-contain p-1"
+                  />
+                ) : (
+                  <span className="text-[10px] text-[#B91C1C] text-center px-1">
+                    Preview failed
+                  </span>
+                )}
+              </div>
             )}
             <input
               ref={fileInputRef}
@@ -558,21 +817,37 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
             />
             <button
               type="button"
-              disabled={uploadingImage}
+              disabled={uploadingImage || saving}
               onClick={() => fileInputRef.current?.click()}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F8F9FA] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <ImageIcon className="w-4 h-4 text-[#D90429]" />
               <span>
-                {uploadingImage ? 'Uploading...' : 'Upload Image'}
+                {uploadingImage
+                  ? 'Uploading...'
+                  : form.image_url.trim()
+                    ? 'Replace Image'
+                    : 'Upload Image'}
               </span>
             </button>
+            {form.image_url.trim() && (
+              <button
+                type="button"
+                disabled={uploadingImage || saving}
+                onClick={handleRemoveFormImage}
+                className="min-h-[40px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1 disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Remove Image</span>
+              </button>
+            )}
             <input
               type="url"
               value={form.image_url}
-              onChange={(e) =>
-                setForm((p) => ({ ...p, image_url: e.target.value }))
-              }
+              onChange={(e) => {
+                setImagePreviewFailed(false);
+                setForm((p) => ({ ...p, image_url: e.target.value }));
+              }}
               placeholder="Or paste image URL"
               className="flex-1 min-w-[180px] min-h-[40px] px-3 rounded-xl border border-black/[0.12] text-xs text-[#111827]"
             />
@@ -608,18 +883,25 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
 
       {/* Filter Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-        {(['all', 'discount', 'coins', 'player', 'packs'] as const).map((tab) => (
+        {(
+          [
+            ['all', 'All'],
+            ['discount', 'Discount'],
+            ['coins', 'Coins'],
+            ['player', 'Player'],
+          ] as Array<['all' | StoreProductType, string]>
+        ).map(([tab, label]) => (
           <button
             key={tab}
             type="button"
             onClick={() => setFilterType(tab)}
-            className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold capitalize transition-colors shrink-0 ${
+            className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
               filterType === tab
                 ? 'bg-[#111827] text-white'
                 : 'bg-white border border-black/[0.08] text-[#4B5563] hover:text-[#111827]'
             }`}
           >
-            {tab}
+            {label}
           </button>
         ))}
       </div>
@@ -642,10 +924,16 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
             >
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-12 h-12 rounded-xl bg-[#F8F9FA] border border-black/[0.06] flex items-center justify-center shrink-0 overflow-hidden">
-                  {product.image_url ? (
+                  {product.image_url && !failedThumbIds[product.id] ? (
                     <img
                       src={product.image_url}
                       alt={product.name}
+                      onError={() =>
+                        setFailedThumbIds((prev) => ({
+                          ...prev,
+                          [product.id]: true,
+                        }))
+                      }
                       className="w-full h-full object-contain p-1"
                     />
                   ) : product.product_type === 'discount' ? (

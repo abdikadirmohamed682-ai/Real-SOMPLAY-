@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { getInitials } from '../lib/formatters';
 
 interface AvatarProps {
@@ -16,8 +16,18 @@ const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
   xl: 'w-20 h-20 text-xl',
 };
 
-export function Avatar({ src, name, size = 'md', className = '' }: AvatarProps) {
+export const Avatar = memo(function Avatar({
+  src,
+  name,
+  size = 'md',
+  className = '',
+}: AvatarProps) {
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
   const showImage = Boolean(src && !hasError);
 
   return (
@@ -28,6 +38,8 @@ export function Avatar({ src, name, size = 'md', className = '' }: AvatarProps) 
         <img
           src={src!}
           alt={name}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setHasError(true)}
           className="w-full h-full object-cover"
@@ -37,4 +49,4 @@ export function Avatar({ src, name, size = 'md', className = '' }: AvatarProps) 
       )}
     </div>
   );
-}
+});

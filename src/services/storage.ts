@@ -62,6 +62,60 @@ export async function uploadAvatarImage(userId: string, file: File): Promise<str
   return data.publicUrl;
 }
 
+export const PLAYER_IMAGES_BUCKET = 'player-images';
+export const STORE_PRODUCT_IMAGES_BUCKET = 'store-product-images';
+export const PAYMENT_QR_BUCKET = 'store-payment-qr';
+
+export function extractStoragePathFromPublicUrl(
+  publicUrl: string,
+  bucket: string
+): string | null {
+  const cleanUrl = publicUrl.trim();
+  if (!cleanUrl) return null;
+
+  const marker = `/storage/v1/object/public/${bucket}/`;
+  const altMarker = `/object/public/${bucket}/`;
+
+  let rawPath = '';
+  const markerIdx = cleanUrl.indexOf(marker);
+  if (markerIdx !== -1) {
+    rawPath = cleanUrl.slice(markerIdx + marker.length);
+  } else {
+    const altIdx = cleanUrl.indexOf(altMarker);
+    if (altIdx === -1) return null;
+    rawPath = cleanUrl.slice(altIdx + altMarker.length);
+  }
+
+  const withoutQuery = rawPath.split(/[?#]/)[0] ?? '';
+  let decoded = withoutQuery;
+  try {
+    decoded = decodeURIComponent(withoutQuery);
+  } catch {
+    decoded = withoutQuery;
+  }
+
+  const trimmed = decoded.trim();
+  if (!trimmed || trimmed.startsWith('/') || trimmed.includes('..')) {
+    return null;
+  }
+  return trimmed;
+}
+
+async function removeBucketObject(
+  bucket: string,
+  storagePath: string
+): Promise<void> {
+  const clean = storagePath.trim();
+  if (!clean || clean.startsWith('/') || clean.includes('..')) {
+    return;
+  }
+  const client = requireSupabase();
+  const { error } = await client.storage.from(bucket).remove([clean]);
+  if (error && !/not found/i.test(error.message ?? '')) {
+    throw error;
+  }
+}
+
 export async function uploadTrainingPlayerImage(
   userId: string,
   file: File
@@ -70,16 +124,37 @@ export async function uploadTrainingPlayerImage(
   const client = requireSupabase();
   const path = buildStoragePath(userId, file);
 
-  const { error } = await client.storage.from('player-images').upload(path, file, {
-    contentType: file.type,
-    cacheControl: '3600',
-    upsert: false,
-  });
+  const { error } = await client.storage
+    .from(PLAYER_IMAGES_BUCKET)
+    .upload(path, file, {
+      contentType: file.type,
+      cacheControl: '3600',
+      upsert: false,
+    });
 
-  if (error) throw error;
+  if (error) {
+    const msg = error.message ?? '';
+    if (/bucket not found/i.test(msg)) {
+      throw new Error(
+        'Player images storage bucket (player-images) is not set up in Supabase yet. Run migration 005_player_training.sql first.'
+      );
+    }
+    throw error;
+  }
 
-  const { data } = client.storage.from('player-images').getPublicUrl(path);
+  const { data } = client.storage
+    .from(PLAYER_IMAGES_BUCKET)
+    .getPublicUrl(path);
   return data.publicUrl;
+}
+
+export async function removeTrainingPlayerImageByUrl(
+  publicUrl: string
+): Promise<boolean> {
+  const path = extractStoragePathFromPublicUrl(publicUrl, PLAYER_IMAGES_BUCKET);
+  if (!path) return false;
+  await removeBucketObject(PLAYER_IMAGES_BUCKET, path);
+  return true;
 }
 
 export async function uploadStoreProductImage(
@@ -91,17 +166,84 @@ export async function uploadStoreProductImage(
   const path = buildStoragePath(userId, file);
 
   const { error } = await client.storage
-    .from('store-product-images')
+    .from(STORE_PRODUCT_IMAGES_BUCKET)
     .upload(path, file, {
       contentType: file.type,
       cacheControl: '3600',
       upsert: false,
     });
 
-  if (error) throw error;
+  if (error) {
+    const msg = error.message ?? '';
+    if (/bucket not found/i.test(msg)) {
+      throw new Error(
+        'Store product images storage bucket (store-product-images) is not set up in Supabase yet. Run migration 009_coins_packs_store.sql first.'
+      );
+    }
+    throw error;
+  }
 
   const { data } = client.storage
-    .from('store-product-images')
+    .from(STORE_PRODUCT_IMAGES_BUCKET)
     .getPublicUrl(path);
   return data.publicUrl;
 }
+
+export async function removeStoreProductImageByUrl(
+  publicUrl: string
+): Promise<boolean> {
+  const path = extractStoragePathFromPublicUrl(
+    publicUrl,
+    STORE_PRODUCT_IMAGES_BUCKET
+  );
+  if (!path) return false;
+  await removeBucketObject(STORE_PRODUCT_IMAGES_BUCKET, path);
+  return true;
+}
+
+export async function uploadPaymentQrImage(
+  userId: string,
+  file: File
+): Promise<{ publicUrl: string; path: string }> {
+  validateImageFile(file);
+  const client = requireSupabase();
+  const path = `qr/${buildStoragePath(userId, file)}`;
+
+  const { error } = await client.storage
+    .from(PAYMENT_QR_BUCKET)
+    .upload(path, file, {
+      contentType: file.type,
+      cacheControl: '3600',
+      upsert: false,
+    });
+
+  if (error) {
+    const msg = error.message ?? '';
+    if (/bucket not found/i.test(msg)) {
+      throw new Error(
+        'Payment QR storage bucket (store-payment-qr) is not provisioned yet. Apply Migration 013 in Supabase first.'
+      );
+    }
+    throw error;
+  }
+
+  const { data } = client.storage.from(PAYMENT_QR_BUCKET).getPublicUrl(path);
+  return {
+    publicUrl: data.publicUrl,
+    path,
+  };
+}
+
+export async function removePaymentQrImage(storagePath: string): Promise<void> {
+  const clean = storagePath.trim();
+  if (
+    !clean ||
+    clean.startsWith('/') ||
+    clean.includes('..') ||
+    !clean.startsWith('qr/')
+  ) {
+    return;
+  }
+  await removeBucketObject(PAYMENT_QR_BUCKET, clean);
+}
+

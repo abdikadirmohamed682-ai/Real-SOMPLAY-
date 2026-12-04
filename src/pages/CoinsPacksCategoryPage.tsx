@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Coins,
-  Package,
   RefreshCw,
   Settings2,
   Tag,
   User,
 } from 'lucide-react';
 import { CustomerOrderTrackingModal } from '../components/coins/CustomerOrderTrackingModal';
+import { PaymentVerificationWaitingModal } from '../components/coins/OrderFlowSubModals';
 import { OrderResumeBar } from '../components/coins/OrderResumeBar';
 import { StoreProductCard } from '../components/coins/StoreProductCard';
 import { StorePurchaseModal } from '../components/coins/StorePurchaseModal';
@@ -16,21 +16,33 @@ import { useAuth } from '../context/AuthContext';
 import { useActiveResumableOrder } from '../hooks/useActiveResumableOrder';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
+  DEFAULT_SETTINGS_BUNDLE,
+  getStoreSettings,
+  subscribeToStoreSettings,
+} from '../services/storeManagement';
+import {
   getStoreProducts,
   subscribeToStoreProducts,
   toReadableStoreError,
 } from '../services/storeProducts';
-import type { StoreProduct, StoreProductType } from '../types/database';
+import type {
+  StorePlatform,
+  StoreProduct,
+  StoreProductType,
+  StoreSettingsBundle,
+} from '../types/database';
+
+type ActiveStoreCategory = Exclude<StoreProductType, 'packs'>;
 
 interface CoinsPacksCategoryPageProps {
-  category: StoreProductType;
+  category: ActiveStoreCategory;
   onBack: () => void;
   onOpenAdmin: () => void;
   isExternalOrderModalOpen?: boolean;
 }
 
 const CATEGORY_META: Record<
-  StoreProductType,
+  ActiveStoreCategory,
   { title: string; emptyLabel: string }
 > = {
   discount: {
@@ -45,10 +57,6 @@ const CATEGORY_META: Record<
     title: 'Player',
     emptyLabel: 'No player offers are currently available.',
   },
-  packs: {
-    title: 'Packs',
-    emptyLabel: 'No packs are currently available.',
-  },
 };
 
 export function CoinsPacksCategoryPage({
@@ -59,11 +67,19 @@ export function CoinsPacksCategoryPage({
 }: CoinsPacksCategoryPageProps) {
   const { user, isTrainingStaff } = useAuth();
   const [products, setProducts] = useState<StoreProduct[]>([]);
+  const [settings, setSettings] = useState<StoreSettingsBundle>(
+    DEFAULT_SETTINGS_BUNDLE
+  );
+  const [selectedPlatform, setSelectedPlatform] =
+    useState<StorePlatform>('android');
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [orderTrackerOpen, setOrderTrackerOpen] = useState(false);
   const [resumeOrderRef, setResumeOrderRef] = useState<string | null>(null);
+  const [waitingPaymentOrderRef, setWaitingPaymentOrderRef] = useState<
+    string | null
+  >(null);
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(
     null
   );
@@ -71,6 +87,7 @@ export function CoinsPacksCategoryPage({
   const isAnyOrderModalOpen =
     orderTrackerOpen ||
     Boolean(selectedProduct) ||
+    Boolean(waitingPaymentOrderRef) ||
     Boolean(isExternalOrderModalOpen);
 
   const { activeOrder } = useActiveResumableOrder({
@@ -86,41 +103,14 @@ export function CoinsPacksCategoryPage({
       return;
     }
 
-    const matched = products.find((p) => p.id === activeOrder.productId);
-    if (matched) {
-      setSelectedProduct(matched);
-      return;
-    }
-
-    const ord = activeOrder.order;
-    const validType: StoreProductType =
-      ord.product_type === 'discount' ||
-      ord.product_type === 'coins' ||
-      ord.product_type === 'player' ||
-      ord.product_type === 'packs'
-        ? ord.product_type
-        : 'coins';
-
-    setSelectedProduct({
-      id: ord.product_id || activeOrder.productId,
-      name: ord.product_name || 'Top-Up Order',
-      description: '',
-      product_type: validType,
-      platform: ord.platform || 'android',
-      image_url: ord.product_image_url || '',
-      coin_amount: null,
-      original_price: null,
-      current_price: ord.expected_price,
-      discount_percentage: null,
-      is_active: true,
-      display_order: 0,
-      created_by: null,
-      created_at: ord.created_at,
-      updated_at: ord.updated_at,
-    });
-  }, [activeOrder, products]);
+    setResumeOrderRef(activeOrder.order.id);
+    setOrderTrackerOpen(true);
+  }, [activeOrder]);
 
   const meta = CATEGORY_META[category];
+  const activePlatform: StorePlatform = settings.store_settings.ios_enabled
+    ? selectedPlatform
+    : 'android';
 
   const loadCategoryProducts = useCallback(
     async (silent = false) => {
@@ -136,8 +126,17 @@ export function CoinsPacksCategoryPage({
       setError(null);
 
       try {
+        const cfg = await getStoreSettings();
+        setSettings(cfg);
+        const targetPlatform: StorePlatform = cfg.store_settings.ios_enabled
+          ? selectedPlatform
+          : 'android';
+        if (!cfg.store_settings.ios_enabled && selectedPlatform !== 'android') {
+          setSelectedPlatform('android');
+        }
+
         const data = await getStoreProducts({
-          platform: 'android',
+          platform: targetPlatform,
           productType: category,
           includeInactive: false,
         });
@@ -154,7 +153,7 @@ export function CoinsPacksCategoryPage({
         setRefreshing(false);
       }
     },
-    [category, meta.title]
+    [category, meta.title, selectedPlatform]
   );
 
   useEffect(() => {
@@ -162,10 +161,16 @@ export function CoinsPacksCategoryPage({
   }, [loadCategoryProducts]);
 
   useEffect(() => {
-    const unsubscribe = subscribeToStoreProducts(() => {
+    const unsubscribeProducts = subscribeToStoreProducts(() => {
       void loadCategoryProducts(true);
     });
-    return unsubscribe;
+    const unsubscribeSettings = subscribeToStoreSettings(() => {
+      void loadCategoryProducts(true);
+    });
+    return () => {
+      unsubscribeProducts();
+      unsubscribeSettings();
+    };
   }, [loadCategoryProducts]);
 
   return (
@@ -187,10 +192,8 @@ export function CoinsPacksCategoryPage({
               <Tag className="w-4 h-4 text-[#D90429] shrink-0" />
             ) : category === 'coins' ? (
               <Coins className="w-4 h-4 text-[#D90429] shrink-0" />
-            ) : category === 'player' ? (
-              <User className="w-4 h-4 text-[#D90429] shrink-0" />
             ) : (
-              <Package className="w-4 h-4 text-[#D90429] shrink-0" />
+              <User className="w-4 h-4 text-[#D90429] shrink-0" />
             )}
             <h1 className="font-display text-base sm:text-lg font-bold text-[#111827] truncate">
               {meta.title}
@@ -199,9 +202,36 @@ export function CoinsPacksCategoryPage({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="px-2.5 py-1 rounded-lg bg-[#F3F4F6] text-[11px] font-semibold text-[#374151]">
-            Android
-          </span>
+          {settings.store_settings.ios_enabled ? (
+            <div className="inline-flex rounded-lg bg-[#F3F4F6] p-0.5 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setSelectedPlatform('android')}
+                className={`px-2 py-1 rounded-md transition-colors ${
+                  activePlatform === 'android'
+                    ? 'bg-white text-[#111827] shadow-sm'
+                    : 'text-[#6B7280]'
+                }`}
+              >
+                Android
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPlatform('ios')}
+                className={`px-2 py-1 rounded-md transition-colors ${
+                  activePlatform === 'ios'
+                    ? 'bg-white text-[#111827] shadow-sm'
+                    : 'text-[#6B7280]'
+                }`}
+              >
+                iOS
+              </button>
+            </div>
+          ) : (
+            <span className="px-2.5 py-1 rounded-lg bg-[#F3F4F6] text-[11px] font-semibold text-[#374151]">
+              Android
+            </span>
+          )}
           {isTrainingStaff && (
             <button
               type="button"
@@ -247,7 +277,7 @@ export function CoinsPacksCategoryPage({
             onClick={onBack}
             className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-semibold transition-colors"
           >
-            Back to Coins &amp; Packs
+            Back to Coins &amp; Player
           </button>
         </div>
       ) : (
@@ -257,7 +287,11 @@ export function CoinsPacksCategoryPage({
           }`}
         >
           {products.map((product) => (
-            <StoreProductCard key={product.id} product={product} />
+            <StoreProductCard
+              key={product.id}
+              product={product}
+              onSelect={setSelectedProduct}
+            />
           ))}
         </div>
       )}
@@ -270,7 +304,23 @@ export function CoinsPacksCategoryPage({
 
       <StorePurchaseModal
         product={selectedProduct}
+        settings={settings}
         onClose={() => setSelectedProduct(null)}
+        onOrderCreated={(paymentRequestId) => {
+          setSelectedProduct(null);
+          setWaitingPaymentOrderRef(paymentRequestId);
+        }}
+      />
+
+      <PaymentVerificationWaitingModal
+        open={Boolean(waitingPaymentOrderRef)}
+        orderRef={waitingPaymentOrderRef}
+        onAdvanceToOrder={(nextRef) => {
+          setWaitingPaymentOrderRef(null);
+          setResumeOrderRef(nextRef);
+          setOrderTrackerOpen(true);
+        }}
+        onClose={() => setWaitingPaymentOrderRef(null)}
       />
 
       <CustomerOrderTrackingModal
@@ -280,6 +330,7 @@ export function CoinsPacksCategoryPage({
           setResumeOrderRef(null);
         }}
         products={products}
+        settings={settings}
         initialOrderRef={resumeOrderRef}
       />
     </div>

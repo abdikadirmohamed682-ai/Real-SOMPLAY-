@@ -8,6 +8,7 @@ import {
   KeyRound,
   Lock,
   MailCheck,
+  Package,
   PackageCheck,
   RefreshCw,
   RotateCcw,
@@ -17,7 +18,11 @@ import {
   Unlock,
   XCircle,
 } from 'lucide-react';
-import { pingStaffPresence } from '../../services/paymentVerification';
+import { CopyValueButton } from './CopyValueButton';
+import {
+  listPaymentVerificationRequests,
+  pingStaffPresence,
+} from '../../services/paymentVerification';
 import {
   claimOrExitShippingOrder,
   completeShippingOrder,
@@ -39,6 +44,7 @@ import {
   TOTAL_MAX_CODE_ATTEMPTS,
   verifyCodeAttempt,
   verifyCustomerEmail,
+  type CodeAttemptVerificationResult,
   type CorrectionPhase,
   type CorrectionWindowPhase,
   type EmailVerificationStatus,
@@ -49,8 +55,14 @@ import {
   type ShippingQueueBucket,
   type ShippingQueueItem,
 } from '../../services/shippingOrders';
-import { formatUsdPrice } from '../../services/storeProducts';
-import type { EmployeeAccount, StaffPermissions } from '../../types/database';
+import { sanitizeSafeImageUrl } from '../../services/storeManagement';
+import { formatUsdPrice, getStoreProducts } from '../../services/storeProducts';
+import type {
+  EmployeeAccount,
+  StaffPermissions,
+  StoreProduct,
+  StoreProductType,
+} from '../../types/database';
 
 interface ShippingOrdersPanelProps {
   isAdmin?: boolean;
@@ -162,6 +174,28 @@ const CORRECTION_PHASE_LABELS: Record<CorrectionPhase, string> = {
   expired_awaiting_staff: 'Timer Expired · Awaiting Staff Decision',
 };
 
+const CODE_RESULT_META: Record<
+  CodeAttemptVerificationResult,
+  { label: string; textClass: string }
+> = {
+  pending_employee_review: {
+    label: 'Pending Review',
+    textClass: 'text-blue-700',
+  },
+  verified_successfully: {
+    label: 'Verified Successfully',
+    textClass: 'text-emerald-700',
+  },
+  not_verified: {
+    label: 'Not Verified',
+    textClass: 'text-[#B91C1C]',
+  },
+  rejected_expired: {
+    label: 'Rejected (Expired)',
+    textClass: 'text-[#B91C1C]',
+  },
+};
+
 const RESUME_STATUS_OPTIONS: Array<{
   value: '' | ResumeTargetShippingStatus;
   label: string;
@@ -216,6 +250,20 @@ export function ShippingOrdersPanel({
     useState<CorrectionWindowPhase>('window_1_60s');
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [prqMetaById, setPrqMetaById] = useState<
+    Record<
+      string,
+      {
+        product_type: StoreProductType;
+        wallet_name: string;
+        sender_phone_raw: string;
+        verified_sender_phone_raw: string | null;
+      }
+    >
+  >({});
+  const [productsByKey, setProductsByKey] = useState<
+    Record<string, StoreProduct>
+  >({});
 
   const inFlightOrdersRef = useRef<Set<string>>(new Set());
   const flaggedExpiryAttemptsRef = useRef<
@@ -254,10 +302,46 @@ export function ShippingOrdersPanel({
       else setRefreshing(true);
       setError(null);
       try {
-        const rows = await listShippingQueue({
-          bucket,
-          limit: 150,
-        });
+        const [rows, prqs, storeProducts] = await Promise.all([
+          listShippingQueue({
+            bucket,
+            limit: 150,
+          }),
+          caps.canViewPaymentPhone || isAdmin
+            ? listPaymentVerificationRequests({ limit: 300 }).catch(() => [])
+            : Promise.resolve([]),
+          getStoreProducts({ includeInactive: true }).catch(() =>
+            getStoreProducts().catch(() => [] as StoreProduct[])
+          ),
+        ]);
+        if (prqs.length > 0) {
+          const nextMeta: Record<
+            string,
+            {
+              product_type: StoreProductType;
+              wallet_name: string;
+              sender_phone_raw: string;
+              verified_sender_phone_raw: string | null;
+            }
+          > = {};
+          for (const prq of prqs) {
+            nextMeta[prq.id] = {
+              product_type: prq.product_type,
+              wallet_name: prq.wallet_name,
+              sender_phone_raw: prq.sender_phone_raw,
+              verified_sender_phone_raw: prq.verified_sender_phone_raw,
+            };
+          }
+          setPrqMetaById(nextMeta);
+        }
+        if (storeProducts.length > 0) {
+          const nextProducts: Record<string, StoreProduct> = {};
+          for (const product of storeProducts) {
+            const key = `${product.name.trim().toLowerCase()}::${product.platform}`;
+            nextProducts[key] = product;
+          }
+          setProductsByKey(nextProducts);
+        }
         setItems(rows);
       } catch (err) {
         setError(
@@ -268,7 +352,7 @@ export function ShippingOrdersPanel({
         setRefreshing(false);
       }
     },
-    [bucket, caps.canViewQueue]
+    [bucket, caps.canViewPaymentPhone, caps.canViewQueue, isAdmin]
   );
 
   const loadOrderDetail = useCallback(async (shippingOrderId: string) => {
@@ -741,6 +825,16 @@ export function ShippingOrdersPanel({
                       </h3>
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6B7280]">
+                        {(row.product_type ??
+                          prqMetaById[row.payment_request_id]?.product_type) && (
+                          <>
+                            <span className="px-1.5 py-0.5 rounded bg-[#F3F4F6] text-[10.5px] font-bold uppercase text-[#111827]">
+                              {row.product_type ??
+                                prqMetaById[row.payment_request_id]?.product_type}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
                         <span className="uppercase font-semibold text-[#374151]">
                           {row.platform}
                         </span>
@@ -936,56 +1030,223 @@ export function ShippingOrdersPanel({
                         >
                           {detailError}
                         </div>
-                      ) : detail ? (
+                      ) : detail ? (() => {
+                        const prqMeta = prqMetaById[row.payment_request_id];
+                        const resolvedProductName =
+                          detail.payment_summary.product_name || row.product_name;
+                        const matchedProduct =
+                          productsByKey[
+                            `${resolvedProductName.trim().toLowerCase()}::${row.platform}`
+                          ] ?? null;
+                        const safeProductImage = sanitizeSafeImageUrl(
+                          matchedProduct?.image_url ?? ''
+                        );
+                        const resolvedProductType =
+                          detail.payment_summary.product_type ??
+                          row.product_type ??
+                          prqMeta?.product_type ??
+                          matchedProduct?.product_type;
+                        const resolvedWalletName =
+                          detail.payment_summary.wallet_name ||
+                          prqMeta?.wallet_name ||
+                          '—';
+                        const latestCodeAttempt =
+                          detail.code_attempts[0] ?? null;
+                        const verifiedSenderPhone =
+                          detail.payment_summary.verified_sender_phone_raw ||
+                          prqMeta?.verified_sender_phone_raw ||
+                          null;
+                        const claimedSenderPhone =
+                          prqMeta?.sender_phone_raw || null;
+                        const primarySenderPhone =
+                          verifiedSenderPhone || claimedSenderPhone;
+
+                        return (
                         <div className="space-y-4">
-                          {/* Scoped Customer & Payment Summary */}
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-                            <div>
-                              <p className="text-[11px] text-[#6B7280]">
-                                Customer Account Email
-                              </p>
-                              <p className="font-mono font-bold text-[#111827] mt-0.5 break-all">
+                          {/* Product Info Card */}
+                          <div className="rounded-2xl border border-black/[0.08] bg-[#FAFAFB] p-3.5 flex flex-col sm:flex-row sm:items-center gap-3.5">
+                            <div className="w-16 h-16 rounded-xl border border-black/[0.08] bg-white overflow-hidden flex items-center justify-center shrink-0">
+                              {safeProductImage ? (
+                                <img
+                                  src={safeProductImage}
+                                  alt={resolvedProductName}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Package className="w-6 h-6 text-[#9CA3AF]" />
+                              )}
+                            </div>
+
+                            <div className="flex-1 min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h4 className="font-display text-sm font-bold text-[#111827]">
+                                  {resolvedProductName}
+                                </h4>
+                                {resolvedProductType && (
+                                  <span className="px-2 py-0.5 rounded bg-white border border-black/[0.08] text-[10px] font-bold uppercase text-[#D90429]">
+                                    {resolvedProductType}
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded bg-white border border-black/[0.08] text-[10px] font-bold uppercase text-[#374151]">
+                                  {row.platform}
+                                </span>
+                                {matchedProduct?.coin_amount !== null &&
+                                  matchedProduct?.coin_amount !== undefined && (
+                                    <span className="px-2 py-0.5 rounded bg-white border border-black/[0.08] text-[10px] font-bold text-[#111827] tabular-nums">
+                                      {matchedProduct.coin_amount.toLocaleString()}{' '}
+                                      Coins
+                                    </span>
+                                  )}
+                              </div>
+                              {matchedProduct?.description && (
+                                <p className="text-xs text-[#4B5563] line-clamp-2">
+                                  {matchedProduct.description}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#6B7280]">
+                                <span>
+                                  Price:{' '}
+                                  <strong className="text-[#111827] tabular-nums">
+                                    {detail.payment_summary.expected_price !== null
+                                      ? formatUsdPrice(
+                                          detail.payment_summary.expected_price
+                                        )
+                                      : row.expected_price !== null
+                                        ? formatUsdPrice(row.expected_price)
+                                        : 'Restricted'}
+                                  </strong>
+                                </span>
+                                <span>·</span>
+                                <span>
+                                  Wallet:{' '}
+                                  <strong className="text-[#111827]">
+                                    {resolvedWalletName}
+                                  </strong>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Highlighted Customer Email (Red), Player ID (Blue), Latest Code (Green), Payment Sender (Violet) */}
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                            {/* Customer Email - RED */}
+                            <div className="rounded-xl border border-red-200 bg-red-50/40 p-3 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold uppercase tracking-wide text-[#991B1B]">
+                                  Customer Email ({EMAIL_STATUS_LABELS[detail.shipping_order.email_verification_status]})
+                                </span>
+                                <CopyValueButton
+                                  value={detail.shipping_order.customer_email}
+                                  label="Customer Email"
+                                />
+                              </div>
+                              <p className="font-mono text-sm sm:text-base font-bold text-[#D90429] break-all select-all">
                                 {detail.shipping_order.customer_email ??
                                   'Not submitted by customer yet'}
                               </p>
                             </div>
 
-                            <div>
-                              <p className="text-[11px] text-[#6B7280]">
-                                Player ID
-                              </p>
-                              <p className="font-mono font-bold text-[#111827] mt-0.5 break-all">
+                            {/* Player ID - BLUE */}
+                            <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold uppercase tracking-wide text-blue-900">
+                                  Player ID
+                                </span>
+                                <CopyValueButton
+                                  value={detail.shipping_order.player_id}
+                                  label="Player ID"
+                                />
+                              </div>
+                              <p className="font-mono text-sm sm:text-base font-bold text-[#2563EB] break-all select-all">
                                 {detail.shipping_order.player_id ??
                                   'Not provided'}
                               </p>
                             </div>
 
-                            <div>
-                              <p className="text-[11px] text-[#6B7280]">
-                                Payment Wallet Summary
-                              </p>
-                              <p className="font-semibold text-[#111827] mt-0.5">
-                                {detail.payment_summary.wallet_name || '—'} ·{' '}
-                                <span className="tabular-nums">
-                                  {detail.payment_summary.expected_price !== null
-                                    ? formatUsdPrice(
-                                        detail.payment_summary.expected_price
-                                      )
-                                    : 'Restricted'}
-                                </span>
-                              </p>
-                              {caps.canViewPaymentPhone &&
-                              detail.payment_summary.verified_sender_phone_raw ? (
-                                <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                                  Verified Sender:{' '}
-                                  {
-                                    detail.payment_summary
-                                      .verified_sender_phone_raw
-                                  }
+                            {/* Latest Submitted Verification Code - GREEN (Verification Code Staff / Admin only) */}
+                            {caps.canVerifyCode && (
+                              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-900">
+                                    Latest Verification Code
+                                    {latestCodeAttempt
+                                      ? ` (#${latestCodeAttempt.global_attempt_number})`
+                                      : ''}
+                                  </span>
+                                  <CopyValueButton
+                                    value={latestCodeAttempt?.submitted_code}
+                                    label="Latest Verification Code"
+                                  />
+                                </div>
+                                <p className="font-mono text-base sm:text-lg font-extrabold tracking-wider text-[#16A34A] tabular-nums select-all">
+                                  {latestCodeAttempt
+                                    ? latestCodeAttempt.submitted_code
+                                    : 'No code submitted yet'}
                                 </p>
+                                {latestCodeAttempt && (
+                                  <p
+                                    className={`text-[11px] font-semibold ${CODE_RESULT_META[latestCodeAttempt.verification_result].textClass}`}
+                                  >
+                                    {
+                                      CODE_RESULT_META[
+                                        latestCodeAttempt.verification_result
+                                      ].label
+                                    }
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Customer Payment Sender Number - VIOLET (Strictly Payment Role / Admin only) */}
+                            <div
+                              className={`rounded-xl border p-3 space-y-1.5 ${
+                                caps.canViewPaymentPhone
+                                  ? 'border-violet-200 bg-violet-50/50'
+                                  : 'border-black/[0.08] bg-[#F9FAFB]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`text-[11px] font-bold uppercase tracking-wide ${
+                                    caps.canViewPaymentPhone
+                                      ? 'text-violet-900'
+                                      : 'text-[#6B7280]'
+                                  }`}
+                                >
+                                  Customer Payment Sender Number
+                                </span>
+                                {caps.canViewPaymentPhone && (
+                                  <CopyValueButton
+                                    value={primarySenderPhone}
+                                    label="Payment Sender Number"
+                                  />
+                                )}
+                              </div>
+                              {caps.canViewPaymentPhone ? (
+                                <>
+                                  <p className="font-mono text-sm sm:text-base font-bold text-[#7C3AED] tabular-nums select-all">
+                                    {primarySenderPhone ?? 'Not recorded'}
+                                  </p>
+                                  {claimedSenderPhone &&
+                                    verifiedSenderPhone &&
+                                    claimedSenderPhone !== verifiedSenderPhone && (
+                                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#4B5563]">
+                                        <span className="font-mono">
+                                          Claimed: {claimedSenderPhone}
+                                        </span>
+                                        <CopyValueButton
+                                          value={claimedSenderPhone}
+                                          label="Claimed Sender Number"
+                                          className="!min-h-[24px] !px-2 !text-[10px]"
+                                        />
+                                      </div>
+                                    )}
+                                </>
                               ) : (
-                                <p className="text-[11px] text-[#6B7280]">
-                                  Sender phone restricted to payment role
+                                <p className="text-xs text-[#6B7280]">
+                                  Restricted to Admin &amp; Payment Verification
+                                  role
                                 </p>
                               )}
                             </div>
@@ -1151,40 +1412,44 @@ export function ShippingOrdersPanel({
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-black/[0.05]">
-                                      {detail.code_attempts.map((attempt) => (
-                                        <tr key={attempt.id}>
-                                          <td className="py-2 pr-3 font-mono font-bold text-[#111827] tabular-nums">
-                                            #{attempt.global_attempt_number}
-                                          </td>
-                                          <td className="py-2 pr-3 font-mono text-[#374151] tabular-nums">
-                                            {attempt.attempt_number_in_round}
-                                          </td>
-                                          <td className="py-2 pr-3 font-mono font-bold text-[#111827]">
-                                            {attempt.submitted_code}
-                                          </td>
-                                          <td
-                                            className={`py-2 pr-3 font-semibold ${
-                                              attempt.verification_result ===
-                                              'verified_successfully'
-                                                ? 'text-emerald-700'
-                                                : attempt.verification_result ===
-                                                    'pending_employee_review'
-                                                  ? 'text-blue-700'
-                                                  : 'text-[#B91C1C]'
-                                            }`}
-                                          >
-                                            {attempt.verification_result.replace(
-                                              /_/g,
-                                              ' '
-                                            )}
-                                          </td>
-                                          <td className="py-2 text-[#6B7280] tabular-nums whitespace-nowrap">
-                                            {new Date(
-                                              attempt.submitted_at
-                                            ).toLocaleString()}
-                                          </td>
-                                        </tr>
-                                      ))}
+                                      {detail.code_attempts.map((attempt) => {
+                                        const resMeta =
+                                          CODE_RESULT_META[
+                                            attempt.verification_result
+                                          ];
+                                        return (
+                                          <tr key={attempt.id}>
+                                            <td className="py-2 pr-3 font-mono font-bold text-[#111827] tabular-nums">
+                                              #{attempt.global_attempt_number}
+                                            </td>
+                                            <td className="py-2 pr-3 font-mono text-[#374151] tabular-nums">
+                                              {attempt.attempt_number_in_round}
+                                            </td>
+                                            <td className="py-2 pr-3">
+                                              <div className="inline-flex items-center gap-2">
+                                                <span className="font-mono font-bold tabular-nums text-[#16A34A]">
+                                                  {attempt.submitted_code}
+                                                </span>
+                                                <CopyValueButton
+                                                  value={attempt.submitted_code}
+                                                  label={`Code #${attempt.global_attempt_number}`}
+                                                  className="!min-h-[24px] !px-2 !text-[10px]"
+                                                />
+                                              </div>
+                                            </td>
+                                            <td
+                                              className={`py-2 pr-3 font-semibold ${resMeta.textClass}`}
+                                            >
+                                              {resMeta.label}
+                                            </td>
+                                            <td className="py-2 text-[#6B7280] tabular-nums whitespace-nowrap">
+                                              {new Date(
+                                                attempt.submitted_at
+                                              ).toLocaleString()}
+                                            </td>
+                                          </tr>
+                                        );
+                                      })}
                                     </tbody>
                                   </table>
                                 </div>
@@ -1316,7 +1581,7 @@ export function ShippingOrdersPanel({
                                                   'verified_successfully',
                                                 note: actionNote,
                                               });
-                                              return `Email verified for ${row.id}. Round 1 opened (5 code attempts).`;
+                                              return `Email verified for ${row.id} (Round 1 of 3 opened with 5 code attempts).`;
                                             }
                                           )
                                         }
@@ -1811,7 +2076,8 @@ export function ShippingOrdersPanel({
                             </div>
                           )}
                         </div>
-                      ) : (
+                        );
+                      })() : (
                         <p className="text-xs text-[#6B7280]">
                           Shipping order details unavailable.
                         </p>

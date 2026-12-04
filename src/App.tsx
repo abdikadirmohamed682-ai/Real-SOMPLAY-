@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AuthPromptModal,
   type AuthPromptStep,
@@ -55,7 +55,7 @@ interface PendingAuthPrompt {
   onSuccess?: (userId: string) => void | Promise<void>;
 }
 
-function DesktopRightPanel({
+const DesktopRightPanel = memo(function DesktopRightPanel({
   onOpenProfile,
   onNavigateFriends,
 }: {
@@ -154,7 +154,7 @@ function DesktopRightPanel({
       )}
     </aside>
   );
-}
+});
 
 function getDashboardRouteFromUrl(): 'admin_dashboard' | 'employee_dashboard' | null {
   if (typeof window === 'undefined') return null;
@@ -245,6 +245,8 @@ function MainShell() {
   // Real unread badges (only fetched for authenticated users)
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+  const unreadInFlightRef = useRef<Promise<void> | null>(null);
+  const unreadDebounceTimerRef = useRef<number | null>(null);
 
   const refreshUnreadCounts = useCallback(async () => {
     if (!user) {
@@ -252,19 +254,38 @@ function MainShell() {
       setUnreadMessagesCount(0);
       return;
     }
-    try {
-      const [notifCount, convs] = await Promise.all([
-        getUnreadNotificationCount(user.id),
-        getUserConversations(user.id),
-      ]);
-      setUnreadNotificationsCount(notifCount);
-      setUnreadMessagesCount(
-        convs.reduce((total, c) => total + c.unread_count, 0)
-      );
-    } catch {
-      // Ignore silent count refresh errors
+    if (unreadInFlightRef.current) {
+      return unreadInFlightRef.current;
     }
+    const task = (async () => {
+      try {
+        const [notifCount, convs] = await Promise.all([
+          getUnreadNotificationCount(user.id),
+          getUserConversations(user.id),
+        ]);
+        setUnreadNotificationsCount(notifCount);
+        setUnreadMessagesCount(
+          convs.reduce((total, c) => total + c.unread_count, 0)
+        );
+      } catch {
+        // Ignore silent count refresh errors
+      } finally {
+        unreadInFlightRef.current = null;
+      }
+    })();
+    unreadInFlightRef.current = task;
+    return task;
   }, [user]);
+
+  const scheduleUnreadRefresh = useCallback(() => {
+    if (unreadDebounceTimerRef.current !== null) {
+      window.clearTimeout(unreadDebounceTimerRef.current);
+    }
+    unreadDebounceTimerRef.current = window.setTimeout(() => {
+      unreadDebounceTimerRef.current = null;
+      void refreshUnreadCounts();
+    }, 300);
+  }, [refreshUnreadCounts]);
 
   useEffect(() => {
     void refreshUnreadCounts();
@@ -272,17 +293,23 @@ function MainShell() {
 
   useEffect(() => {
     if (!user) return;
-    const unsubscribeNotifications = subscribeToNotifications(user.id, () => {
-      void refreshUnreadCounts();
-    });
-    const unsubscribeInbox = subscribeToInboxUpdates(user.id, () => {
-      void refreshUnreadCounts();
-    });
+    const unsubscribeNotifications = subscribeToNotifications(
+      user.id,
+      scheduleUnreadRefresh
+    );
+    const unsubscribeInbox = subscribeToInboxUpdates(
+      user.id,
+      scheduleUnreadRefresh
+    );
     return () => {
+      if (unreadDebounceTimerRef.current !== null) {
+        window.clearTimeout(unreadDebounceTimerRef.current);
+        unreadDebounceTimerRef.current = null;
+      }
       unsubscribeNotifications();
       unsubscribeInbox();
     };
-  }, [user, refreshUnreadCounts]);
+  }, [user, scheduleUnreadRefresh]);
 
   const requireAuth = useCallback(
     (
@@ -320,126 +347,144 @@ function MainShell() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const handleOpenTrainingPlayer = (playerId: string) => {
+  const handleOpenTrainingPlayer = useCallback((playerId: string) => {
     setSelectedTrainingPlayerId(playerId);
     setHomeTab('player_training');
     setRoute('player_detail');
     updatePlayerQueryParam(playerId);
     window.scrollTo({ top: 0, behavior: 'auto' });
-  };
+  }, []);
 
-  const handleExitTrainingPlayer = () => {
+  const handleExitTrainingPlayer = useCallback(() => {
     setSelectedTrainingPlayerId(null);
     setHomeTab('player_training');
     setRoute('home');
     if (getPlayerIdFromUrl()) {
       updatePlayerQueryParam(null);
     }
-  };
+  }, []);
 
-  const handleOpenTrainingAdmin = (playerId?: string) => {
-    if (!user || !isTrainingStaff) return;
-    if (getPlayerIdFromUrl()) {
-      updatePlayerQueryParam(null);
-    }
-    setAdminInitialPlayerId(playerId ?? null);
-    setRoute('player_training_admin');
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  };
+  const handleOpenTrainingAdmin = useCallback(
+    (playerId?: string) => {
+      if (!user || !isTrainingStaff) return;
+      if (getPlayerIdFromUrl()) {
+        updatePlayerQueryParam(null);
+      }
+      setAdminInitialPlayerId(playerId ?? null);
+      setRoute('player_training_admin');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    [user, isTrainingStaff]
+  );
 
-  const handleNavigate = (nextRoute: AppRoute) => {
-    if (nextRoute === 'create' && !user) {
-      requireAuth('create and publish posts', () => {
+  const handleNavigate = useCallback(
+    (nextRoute: AppRoute) => {
+      if (nextRoute === 'create' && !user) {
+        requireAuth('create and publish posts', () => {
+          setCreateFocusImage(false);
+          setRoute('create');
+        });
+        return;
+      }
+
+      if (nextRoute === 'player_training_admin' && (!user || !isTrainingStaff)) {
+        return;
+      }
+
+      if (
+        nextRoute === 'admin_dashboard' &&
+        (!user || !isAdmin || !isStaffActive)
+      ) {
+        return;
+      }
+
+      if (
+        nextRoute === 'employee_dashboard' &&
+        (!user || (!isEmployee && !isAdmin) || !isStaffActive)
+      ) {
+        return;
+      }
+
+      if (
+        nextRoute === 'coins_packs_admin' &&
+        (!user || !isAdmin || !isStaffActive)
+      ) {
+        return;
+      }
+
+      if (nextRoute !== 'player_detail' && getPlayerIdFromUrl()) {
+        updatePlayerQueryParam(null);
+      }
+
+      if (
+        nextRoute !== 'admin_dashboard' &&
+        nextRoute !== 'employee_dashboard'
+      ) {
+        clearDashboardQueryParams();
+      }
+
+      setRoute(nextRoute);
+      if (nextRoute === 'profile') {
+        setViewedProfileId(null);
+      }
+      if (nextRoute !== 'messages') {
+        setSelectedConversationId(null);
+      }
+      if (nextRoute !== 'create') {
         setCreateFocusImage(false);
-        setRoute('create');
-      });
-      return;
-    }
+      }
+    },
+    [user, isTrainingStaff, isAdmin, isEmployee, isStaffActive, requireAuth]
+  );
 
-    if (nextRoute === 'player_training_admin' && (!user || !isTrainingStaff)) {
-      return;
-    }
+  const handleOpenProfile = useCallback(
+    (userId: string) => {
+      if (getPlayerIdFromUrl()) {
+        updatePlayerQueryParam(null);
+      }
+      if (user && userId === user.id) {
+        setViewedProfileId(null);
+      } else {
+        setViewedProfileId(userId);
+      }
+      setRoute('profile');
+    },
+    [user]
+  );
 
-    if (nextRoute === 'admin_dashboard' && (!user || !isAdmin || !isStaffActive)) {
-      return;
-    }
+  const handleOpenCreate = useCallback(
+    (focusImage = false) => {
+      if (!user) {
+        requireAuth('create and publish posts', () => {
+          setCreateFocusImage(focusImage);
+          setRoute('create');
+        });
+        return;
+      }
+      setCreateFocusImage(focusImage);
+      setRoute('create');
+    },
+    [user, requireAuth]
+  );
 
-    if (
-      nextRoute === 'employee_dashboard' &&
-      (!user || (!isEmployee && !isAdmin) || !isStaffActive)
-    ) {
-      return;
-    }
+  const handleStartMessage = useCallback(
+    async (targetUser: Profile) => {
+      if (!user) {
+        requireAuth('send private messages', async () => {
+          const convId = await getOrCreateDirectConversation(targetUser.id);
+          setSelectedConversationId(convId);
+          setRoute('messages');
+        });
+        return;
+      }
+      const convId = await getOrCreateDirectConversation(targetUser.id);
+      setSelectedConversationId(convId);
+      setRoute('messages');
+    },
+    [user, requireAuth]
+  );
 
-    if (
-      nextRoute === 'coins_packs_admin' &&
-      (!user || !isAdmin || !isStaffActive)
-    ) {
-      return;
-    }
-
-    if (nextRoute !== 'player_detail' && getPlayerIdFromUrl()) {
-      updatePlayerQueryParam(null);
-    }
-
-    if (
-      nextRoute !== 'admin_dashboard' &&
-      nextRoute !== 'employee_dashboard'
-    ) {
-      clearDashboardQueryParams();
-    }
-
-    setRoute(nextRoute);
-    if (nextRoute === 'profile') {
-      setViewedProfileId(null);
-    }
-    if (nextRoute !== 'messages') {
-      setSelectedConversationId(null);
-    }
-    if (nextRoute !== 'create') {
-      setCreateFocusImage(false);
-    }
-  };
-
-  const handleOpenProfile = (userId: string) => {
-    if (getPlayerIdFromUrl()) {
-      updatePlayerQueryParam(null);
-    }
-    if (user && userId === user.id) {
-      setViewedProfileId(null);
-    } else {
-      setViewedProfileId(userId);
-    }
-    setRoute('profile');
-  };
-
-  const handleOpenCreate = (focusImage = false) => {
-    if (!user) {
-      requireAuth('create and publish posts', () => {
-        setCreateFocusImage(focusImage);
-        setRoute('create');
-      });
-      return;
-    }
-    setCreateFocusImage(focusImage);
-    setRoute('create');
-  };
-
-  const handleStartMessage = async (targetUser: Profile) => {
-    if (!user) {
-      requireAuth('send private messages', async () => {
-        const convId = await getOrCreateDirectConversation(targetUser.id);
-        setSelectedConversationId(convId);
-        setRoute('messages');
-      });
-      return;
-    }
-    const convId = await getOrCreateDirectConversation(targetUser.id);
-    setSelectedConversationId(convId);
-    setRoute('messages');
-  };
-
-  const handleOpenNotifications = () => {
+  const handleOpenNotifications = useCallback(() => {
     if (!user) {
       requireAuth('view your notifications', () => {
         setNotificationsOpen(true);
@@ -447,9 +492,9 @@ function MainShell() {
       return;
     }
     setNotificationsOpen(true);
-  };
+  }, [user, requireAuth]);
 
-  const handleOpenSettings = () => {
+  const handleOpenSettings = useCallback(() => {
     if (!user) {
       requireAuth('access account settings', () => {
         setSettingsOpen(true);
@@ -457,7 +502,53 @@ function MainShell() {
       return;
     }
     setSettingsOpen(true);
-  };
+  }, [user, requireAuth]);
+
+  const handleOpenSearch = useCallback(() => setSearchOpen(true), []);
+  const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
+  const handleOpenOrders = useCallback(() => setOrdersModalOpen(true), []);
+  const handleCloseOrders = useCallback(() => setOrdersModalOpen(false), []);
+  const handleOpenComments = useCallback(
+    (post: PostWithRelations) => setActiveCommentPost(post),
+    []
+  );
+  const handleNavigateFriends = useCallback(
+    () => handleNavigate('friends'),
+    [handleNavigate]
+  );
+  const handleOpenCoinsCategory = useCallback(
+    (category: 'discount' | 'coins' | 'player') => {
+      setHomeTab('coins_packs');
+      setRoute(
+        category === 'discount'
+          ? 'coins_packs_discount'
+          : category === 'coins'
+            ? 'coins_packs_coins'
+            : 'coins_packs_player'
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+  const handleOpenCoinsAdmin = useCallback(() => {
+    if (user && isAdmin && isStaffActive) {
+      setRoute('admin_dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else if (user && isEmployee && isStaffActive) {
+      setRoute('employee_dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [user, isAdmin, isEmployee, isStaffActive]);
+  const handleOpenEmployeeDashboard = useCallback(() => {
+    if (user && (isEmployee || isAdmin) && isStaffActive) {
+      setRoute('employee_dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [user, isEmployee, isAdmin, isStaffActive]);
+  const handleOpenTrainingAdminDefault = useCallback(
+    () => handleOpenTrainingAdmin(),
+    [handleOpenTrainingAdmin]
+  );
 
   const isInMobileConversation =
     Boolean(user) && route === 'messages' && Boolean(selectedConversationId);
@@ -474,7 +565,7 @@ function MainShell() {
     route === 'player_training_admin' ||
     route === 'coins_packs_discount' ||
     route === 'coins_packs_coins' ||
-    route === 'coins_packs_packs'
+    route === 'coins_packs_player'
       ? 'home'
       : route === 'coins_packs_admin'
         ? 'admin_dashboard'
@@ -486,10 +577,10 @@ function MainShell() {
         <DesktopSidebar
           activeRoute={navActiveRoute}
           onNavigate={handleNavigate}
-          onOpenSearch={() => setSearchOpen(true)}
+          onOpenSearch={handleOpenSearch}
           onOpenNotifications={handleOpenNotifications}
           onOpenSettings={handleOpenSettings}
-          onOpenOrders={() => setOrdersModalOpen(true)}
+          onOpenOrders={handleOpenOrders}
           onOpenAuth={openDirectAuth}
           unreadNotificationsCount={unreadNotificationsCount}
           unreadMessagesCount={unreadMessagesCount}
@@ -500,10 +591,10 @@ function MainShell() {
             <MobileTopBar
               activeRoute={navActiveRoute}
               onNavigate={handleNavigate}
-              onOpenSearch={() => setSearchOpen(true)}
+              onOpenSearch={handleOpenSearch}
               onOpenNotifications={handleOpenNotifications}
               onOpenSettings={handleOpenSettings}
-              onOpenOrders={() => setOrdersModalOpen(true)}
+              onOpenOrders={handleOpenOrders}
               unreadNotificationsCount={unreadNotificationsCount}
             />
           )}
@@ -522,36 +613,13 @@ function MainShell() {
                 activeTab={homeTab}
                 onTabChange={setHomeTab}
                 onSelectTrainingPlayer={handleOpenTrainingPlayer}
-                onOpenTrainingAdmin={() => handleOpenTrainingAdmin()}
-                onOpenCoinsCategory={(category) => {
-                  setHomeTab('coins_packs');
-                  setRoute(
-                    category === 'discount'
-                      ? 'coins_packs_discount'
-                      : category === 'coins'
-                        ? 'coins_packs_coins'
-                        : 'coins_packs_packs'
-                  );
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onOpenCoinsAdmin={() => {
-                  if (user && isAdmin && isStaffActive) {
-                    setRoute('admin_dashboard');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  } else if (user && isEmployee && isStaffActive) {
-                    setRoute('employee_dashboard');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                }}
-                onOpenEmployeeDashboard={() => {
-                  if (user && (isEmployee || isAdmin) && isStaffActive) {
-                    setRoute('employee_dashboard');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }
-                }}
+                onOpenTrainingAdmin={handleOpenTrainingAdminDefault}
+                onOpenCoinsCategory={handleOpenCoinsCategory}
+                onOpenCoinsAdmin={handleOpenCoinsAdmin}
+                onOpenEmployeeDashboard={handleOpenEmployeeDashboard}
                 onOpenCreate={handleOpenCreate}
                 onOpenProfile={handleOpenProfile}
-                onOpenComments={(post) => setActiveCommentPost(post)}
+                onOpenComments={handleOpenComments}
                 onRequireAuth={requireAuth}
                 feedRefreshKey={feedRefreshKey}
                 communityVisitKey={communityVisitKey}
@@ -561,14 +629,14 @@ function MainShell() {
 
             {(route === 'coins_packs_discount' ||
               route === 'coins_packs_coins' ||
-              route === 'coins_packs_packs') && (
+              route === 'coins_packs_player') && (
               <CoinsPacksCategoryPage
                 category={
                   route === 'coins_packs_discount'
                     ? 'discount'
                     : route === 'coins_packs_coins'
                       ? 'coins'
-                      : 'packs'
+                      : 'player'
                 }
                 onBack={() => {
                   setHomeTab('coins_packs');
@@ -660,7 +728,7 @@ function MainShell() {
                 selectedConversationId={selectedConversationId}
                 onSelectConversation={setSelectedConversationId}
                 onOpenProfile={handleOpenProfile}
-                onInboxChanged={() => void refreshUnreadCounts()}
+                onInboxChanged={scheduleUnreadRefresh}
                 onOpenAuth={openDirectAuth}
               />
             )}
@@ -677,7 +745,7 @@ function MainShell() {
                     : undefined
                 }
                 onOpenProfile={handleOpenProfile}
-                onOpenComments={(post) => setActiveCommentPost(post)}
+                onOpenComments={handleOpenComments}
                 onStartMessage={handleStartMessage}
                 onRequireAuth={requireAuth}
                 onOpenAuth={openDirectAuth}
@@ -689,7 +757,7 @@ function MainShell() {
         {route !== 'messages' && !isDashboardRoute && (
           <DesktopRightPanel
             onOpenProfile={handleOpenProfile}
-            onNavigateFriends={() => handleNavigate('friends')}
+            onNavigateFriends={handleNavigateFriends}
           />
         )}
       </div>
@@ -705,7 +773,7 @@ function MainShell() {
       {searchOpen && (
         <SearchModal
           currentUserId={user?.id ?? null}
-          onClose={() => setSearchOpen(false)}
+          onClose={handleCloseSearch}
           onOpenProfile={handleOpenProfile}
         />
       )}
@@ -716,7 +784,7 @@ function MainShell() {
           onClose={() => setNotificationsOpen(false)}
           onOpenProfile={handleOpenProfile}
           onNavigate={handleNavigate}
-          onCountsChanged={() => void refreshUnreadCounts()}
+          onCountsChanged={scheduleUnreadRefresh}
         />
       )}
 
@@ -726,7 +794,7 @@ function MainShell() {
 
       <CustomerOrderTrackingModal
         open={ordersModalOpen}
-        onClose={() => setOrdersModalOpen(false)}
+        onClose={handleCloseOrders}
       />
 
       {activeCommentPost && (

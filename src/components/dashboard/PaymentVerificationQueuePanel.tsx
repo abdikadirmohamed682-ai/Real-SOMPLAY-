@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { CopyValueButton } from './CopyValueButton';
 import {
   approvePaymentVerificationRequest,
   correctVerifiedSenderPhone,
@@ -252,8 +253,8 @@ export function PaymentVerificationQueuePanel({
       if (activeAction.type === 'approve') {
         const res = await approvePaymentVerificationRequest({
           paymentRequestId: row.id,
-          verifiedSenderPhone: phoneInput,
-          note: noteInput,
+          verifiedSenderPhone:
+            row.verified_sender_phone_raw || row.sender_phone_raw,
         });
         if (res.idempotent_replay) {
           setNotice(
@@ -525,21 +526,28 @@ export function PaymentVerificationQueuePanel({
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-2.5 pt-2 border-t border-black/[0.05] text-xs">
                     <div>
                       <p className="text-[11px] text-[#6B7280]">
-                        Payment Wallet & Receiver
+                        Payment Wallet &amp; Merchant Receiver
                       </p>
                       <p className="font-semibold text-[#111827] mt-0.5">
                         {row.wallet_name}
                       </p>
                       <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                        To: {row.receiving_number}
+                        To Merchant: {row.receiving_number}
                       </p>
                     </div>
 
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Customer Claimed Sender
-                      </p>
-                      <p className="font-mono font-bold text-[#111827] mt-0.5 tabular-nums">
+                    <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-bold text-violet-900">
+                          Customer Claimed Sender
+                        </p>
+                        <CopyValueButton
+                          value={row.sender_phone_raw}
+                          label="Customer Claimed Sender"
+                          className="!min-h-[26px] !px-2 !text-[10px]"
+                        />
+                      </div>
+                      <p className="font-mono text-sm sm:text-base font-bold text-[#7C3AED] tabular-nums select-all">
                         {row.sender_phone_raw || '—'}
                       </p>
                       {row.transfer_reference && (
@@ -549,11 +557,24 @@ export function PaymentVerificationQueuePanel({
                       )}
                     </div>
 
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Verified Original Sender
-                      </p>
-                      <p className="font-mono font-bold text-[#111827] mt-0.5 tabular-nums">
+                    <div className="rounded-xl border border-violet-200/70 bg-[#FAFAFB] p-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-bold text-[#374151]">
+                          Verified Original Sender
+                        </p>
+                        <CopyValueButton
+                          value={row.verified_sender_phone_raw}
+                          label="Verified Original Sender"
+                          className="!min-h-[26px] !px-2 !text-[10px]"
+                        />
+                      </div>
+                      <p
+                        className={`font-mono text-sm sm:text-base font-bold tabular-nums select-all ${
+                          row.verified_sender_phone_raw
+                            ? 'text-[#7C3AED]'
+                            : 'text-[#6B7280]'
+                        }`}
+                      >
                         {row.verified_sender_phone_raw ?? 'Not verified yet'}
                       </p>
                       <p className="text-[11px] text-[#6B7280]">
@@ -663,7 +684,7 @@ export function PaymentVerificationQueuePanel({
                         </p>
                         <p className="text-[11px] text-[#6B7280]">
                           {activeAction.type === 'approve' &&
-                            'Enter the actual sender phone number shown on your wallet receipt. This becomes the immutable refund destination.'}
+                            'Review the order and customer payment details below, then confirm approval to create the Shipping Order.'}
                           {activeAction.type === 'reject' &&
                             'Enter a clear reason so the customer can correct and resubmit their payment claim.'}
                           {activeAction.type === 'verify_legacy' &&
@@ -673,56 +694,93 @@ export function PaymentVerificationQueuePanel({
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {activeAction.type !== 'reject' && (
-                          <div className="space-y-1">
+                      {activeAction.type === 'approve' ? (
+                        <div className="rounded-xl border border-black/[0.08] bg-[#FAFAFB] p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                          <div>
+                            <p className="text-[11px] text-[#6B7280]">
+                              Order &amp; Product
+                            </p>
+                            <p className="font-semibold text-[#111827] mt-0.5 truncate">
+                              {row.id} · {row.product_name}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] text-[#6B7280]">
+                              Expected Amount
+                            </p>
+                            <p className="font-bold text-[#111827] mt-0.5 tabular-nums">
+                              {formatUsdPrice(row.expected_price)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] text-[#6B7280]">
+                              Payment Wallet
+                            </p>
+                            <p className="font-semibold text-[#111827] mt-0.5">
+                              {row.wallet_name}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[11px] text-[#6B7280]">
+                              Customer Sender Phone
+                            </p>
+                            <p className="font-mono font-bold text-[#7C3AED] mt-0.5 tabular-nums">
+                              {row.sender_phone_raw || '—'}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {activeAction.type !== 'reject' && (
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-semibold text-[#374151]">
+                                Verified Sender Phone (from receipt)
+                              </label>
+                              <input
+                                type="tel"
+                                required
+                                value={phoneInput}
+                                onChange={(e) => setPhoneInput(e.target.value)}
+                                placeholder="e.g. 0615XXXXXX"
+                                className="w-full min-h-[44px] px-3 rounded-xl border border-black/[0.15] text-xs font-mono text-[#111827] outline-none focus:border-[#D90429]"
+                              />
+                            </div>
+                          )}
+
+                          <div
+                            className={`space-y-1 ${
+                              activeAction.type === 'reject'
+                                ? 'sm:col-span-2'
+                                : ''
+                            }`}
+                          >
                             <label className="block text-[11px] font-semibold text-[#374151]">
-                              Verified Sender Phone (from receipt)
+                              {activeAction.type === 'reject'
+                                ? 'Rejection Reason (Required)'
+                                : activeAction.type === 'correct_sender'
+                                  ? 'Audit Reason (Required, min 5 chars)'
+                                  : 'Review Note (Optional)'}
                             </label>
                             <input
-                              type="tel"
-                              required
-                              value={phoneInput}
-                              onChange={(e) => setPhoneInput(e.target.value)}
-                              placeholder="e.g. 0615XXXXXX"
-                              className="w-full min-h-[44px] px-3 rounded-xl border border-black/[0.15] text-xs font-mono text-[#111827] outline-none focus:border-[#D90429]"
+                              type="text"
+                              required={
+                                activeAction.type === 'reject' ||
+                                activeAction.type === 'correct_sender'
+                              }
+                              value={noteInput}
+                              onChange={(e) => setNoteInput(e.target.value)}
+                              placeholder={
+                                activeAction.type === 'reject'
+                                  ? 'e.g. Transfer not found or wrong amount'
+                                  : activeAction.type === 'correct_sender'
+                                    ? 'e.g. Receipt digit typo corrected after audit'
+                                    : 'Optional receipt reference or staff note'
+                              }
+                              className="w-full min-h-[44px] px-3 rounded-xl border border-black/[0.15] text-xs text-[#111827] outline-none focus:border-[#D90429]"
                             />
                           </div>
-                        )}
-
-                        <div
-                          className={`space-y-1 ${
-                            activeAction.type === 'reject'
-                              ? 'sm:col-span-2'
-                              : ''
-                          }`}
-                        >
-                          <label className="block text-[11px] font-semibold text-[#374151]">
-                            {activeAction.type === 'reject'
-                              ? 'Rejection Reason (Required)'
-                              : activeAction.type === 'correct_sender'
-                                ? 'Audit Reason (Required, min 5 chars)'
-                                : 'Review Note (Optional)'}
-                          </label>
-                          <input
-                            type="text"
-                            required={
-                              activeAction.type === 'reject' ||
-                              activeAction.type === 'correct_sender'
-                            }
-                            value={noteInput}
-                            onChange={(e) => setNoteInput(e.target.value)}
-                            placeholder={
-                              activeAction.type === 'reject'
-                                ? 'e.g. Transfer not found or wrong amount'
-                                : activeAction.type === 'correct_sender'
-                                  ? 'e.g. Receipt digit typo corrected after audit'
-                                  : 'Optional receipt reference or staff note'
-                            }
-                            className="w-full min-h-[44px] px-3 rounded-xl border border-black/[0.15] text-xs text-[#111827] outline-none focus:border-[#D90429]"
-                          />
                         </div>
-                      </div>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-2">
                         <button

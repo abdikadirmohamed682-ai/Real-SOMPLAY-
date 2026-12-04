@@ -424,12 +424,21 @@ export function subscribeToTournamentUpdates(
   const client = supabase;
   if (!client) return () => {};
 
+  let timer: number | null = null;
+  const triggerDebounced = () => {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      onUpdate();
+    }, 300);
+  };
+
   const channel = client
     .channel(createRealtimeChannelName(`public-tournament-${tournamentId}`))
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'tournaments' },
-      () => onUpdate()
+      triggerDebounced
     )
     .on(
       'postgres_changes',
@@ -439,7 +448,7 @@ export function subscribeToTournamentUpdates(
         table: 'tournament_registrations',
         filter: `tournament_id=eq.${tournamentId}`,
       },
-      () => onUpdate()
+      triggerDebounced
     )
     .on(
       'postgres_changes',
@@ -449,11 +458,15 @@ export function subscribeToTournamentUpdates(
         table: 'tournament_matches',
         filter: `tournament_id=eq.${tournamentId}`,
       },
-      () => onUpdate()
+      triggerDebounced
     )
     .subscribe();
 
   return () => {
+    if (timer !== null) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
     void client.removeChannel(channel);
   };
 }

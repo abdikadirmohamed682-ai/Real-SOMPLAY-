@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ImagePlus,
@@ -8,6 +8,7 @@ import {
   ShieldAlert,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import { TrainingAttributeIcon } from '../components/TrainingAttributeIcon';
 import { useAuth } from '../context/AuthContext';
@@ -22,6 +23,7 @@ import {
   TRAINING_ICON_OPTIONS,
   updateTrainingPlayer,
 } from '../services/playerTraining';
+import { removeTrainingPlayerImageByUrl } from '../services/storage';
 import type {
   TrainingIconKey,
   TrainingPlayerAttribute,
@@ -114,12 +116,18 @@ export function PlayerTrainingAdminPage({
   const [deletingPlayer, setDeletingPlayer] = useState(false);
   const [confirmClearDemo, setConfirmClearDemo] = useState(false);
   const [clearingDemo, setClearingDemo] = useState(false);
+  const [editImgPreviewFailed, setEditImgPreviewFailed] = useState(false);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>(
+    {}
+  );
+  const syncedPlayerIdRef = useRef<string | null>(null);
 
   const loadPlayers = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
       const list = await getTrainingPlayersWithAttributes();
       setPlayers(list);
+      setFailedThumbIds({});
     } catch (err) {
       setError(
         toReadableTrainingError(err, 'Unable to load training players.')
@@ -148,10 +156,16 @@ export function PlayerTrainingAdminPage({
     players.find((p) => p.id === selectedPlayerId) ?? null;
 
   useEffect(() => {
-    if (selectedPlayer) {
+    if (!selectedPlayer) {
+      syncedPlayerIdRef.current = null;
+      return;
+    }
+    if (syncedPlayerIdRef.current !== selectedPlayer.id) {
+      syncedPlayerIdRef.current = selectedPlayer.id;
       setEditName(selectedPlayer.name);
       setEditValues(buildValueRecordFromAttributes(selectedPlayer.attributes));
       setConfirmDeletePlayer(false);
+      setEditImgPreviewFailed(false);
     }
   }, [selectedPlayer]);
 
@@ -202,6 +216,25 @@ export function PlayerTrainingAdminPage({
     if (editImagePreview) URL.revokeObjectURL(editImagePreview);
     setEditImageFile(file);
     setEditImagePreview(file ? URL.createObjectURL(file) : null);
+    setEditImgPreviewFailed(false);
+  };
+
+  const cleanupUnusedPlayerImage = async (
+    imageUrl: string,
+    excludePlayerId: string
+  ): Promise<string | null> => {
+    const cleanUrl = imageUrl.trim();
+    if (!cleanUrl) return null;
+    const stillReferenced = players.some(
+      (p) => p.id !== excludePlayerId && p.image_url.trim() === cleanUrl
+    );
+    if (stillReferenced) return null;
+    try {
+      await removeTrainingPlayerImageByUrl(cleanUrl);
+      return null;
+    } catch (storageErr) {
+      return `Old player image could not be removed from Storage: ${toReadableTrainingError(storageErr, 'Storage deletion failed.')}`;
+    }
   };
 
   const handleCreatePlayer = async (e: React.FormEvent) => {
@@ -233,6 +266,7 @@ export function PlayerTrainingAdminPage({
       setNewName('');
       handlePickNewImage(null);
       setNewValues({ ...DEFAULT_CREATE_VALUES });
+      syncedPlayerIdRef.current = null;
       setSelectedPlayerId(created.id);
       setMode('edit');
       setNotice(`Added ${created.name} to Player Training.`);
@@ -254,6 +288,7 @@ export function PlayerTrainingAdminPage({
       return;
     }
 
+    const previousImageUrl = selectedPlayer.image_url;
     setSavingPlayer(true);
     try {
       const updated = await updateTrainingPlayer({
@@ -263,9 +298,26 @@ export function PlayerTrainingAdminPage({
         imageFile: editImageFile,
         existingImageUrl: selectedPlayer.image_url,
       });
+
+      let storageWarning: string | null = null;
+      if (
+        editImageFile &&
+        previousImageUrl.trim() &&
+        previousImageUrl.trim() !== updated.image_url.trim()
+      ) {
+        storageWarning = await cleanupUnusedPlayerImage(
+          previousImageUrl,
+          selectedPlayer.id
+        );
+      }
+
       handlePickEditImage(null);
+      setEditName(updated.name);
       await loadPlayers(true);
       setNotice(`Updated ${updated.name}.`);
+      if (storageWarning) {
+        setError(storageWarning);
+      }
     } catch (err) {
       setError(toReadableTrainingError(err, 'Unable to update player.'));
     } finally {
@@ -306,13 +358,23 @@ export function PlayerTrainingAdminPage({
     setNotice(null);
     setDeletingPlayer(true);
     try {
+      const deletedId = selectedPlayer.id;
       const deletedName = selectedPlayer.name;
-      await deleteTrainingPlayer(selectedPlayer.id);
+      const deletedImageUrl = selectedPlayer.image_url;
+      await deleteTrainingPlayer(deletedId);
+      const storageWarning = await cleanupUnusedPlayerImage(
+        deletedImageUrl,
+        deletedId
+      );
+      syncedPlayerIdRef.current = null;
       setSelectedPlayerId(null);
       setMode('create');
       setConfirmDeletePlayer(false);
       await loadPlayers(true);
       setNotice(`Deleted ${deletedName}.`);
+      if (storageWarning) {
+        setError(storageWarning);
+      }
     } catch (err) {
       setError(toReadableTrainingError(err, 'Unable to delete player.'));
     } finally {
@@ -458,11 +520,17 @@ export function PlayerTrainingAdminPage({
                       </span>
                     )}
                     <div className="w-full aspect-[3/4] rounded-xl overflow-hidden bg-[#F3F4F6]">
-                      {p.image_url ? (
+                      {p.image_url && !failedThumbIds[p.id] ? (
                         <img
                           src={p.image_url}
                           alt={p.name}
                           referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedThumbIds((prev) => ({
+                              ...prev,
+                              [p.id]: true,
+                            }))
+                          }
                           className="w-full h-full object-cover object-top"
                         />
                       ) : (
@@ -525,18 +593,30 @@ export function PlayerTrainingAdminPage({
                     <User className="w-7 h-7 text-[#9CA3AF]" />
                   )}
                 </div>
-                <label className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F8F9FA] text-sm font-semibold text-[#111827] inline-flex items-center gap-2 cursor-pointer">
-                  <ImagePlus className="w-4 h-4 text-[#D90429]" />
-                  <span>{newImageFile ? 'Change Image' : 'Upload Image'}</span>
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
-                    className="sr-only"
-                    onChange={(e) =>
-                      handlePickNewImage(e.target.files?.[0] ?? null)
-                    }
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F8F9FA] text-sm font-semibold text-[#111827] inline-flex items-center gap-2 cursor-pointer">
+                    <ImagePlus className="w-4 h-4 text-[#D90429]" />
+                    <span>{newImageFile ? 'Change Image' : 'Upload Image'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="sr-only"
+                      onChange={(e) =>
+                        handlePickNewImage(e.target.files?.[0] ?? null)
+                      }
+                    />
+                  </label>
+                  {newImageFile && (
+                    <button
+                      type="button"
+                      onClick={() => handlePickNewImage(null)}
+                      className="min-h-[44px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Clear Selected</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -641,27 +721,45 @@ export function PlayerTrainingAdminPage({
                 </span>
                 <div className="flex items-center gap-4">
                   <div className="w-24 aspect-[3/4] rounded-2xl overflow-hidden bg-[#F8F9FA] border border-black/[0.08] shrink-0 flex items-center justify-center">
-                    <img
-                      src={editImagePreview || selectedPlayer.image_url}
-                      alt={selectedPlayer.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover object-top"
-                    />
+                    {(editImagePreview || selectedPlayer.image_url) &&
+                    !editImgPreviewFailed ? (
+                      <img
+                        src={editImagePreview || selectedPlayer.image_url}
+                        alt={selectedPlayer.name}
+                        referrerPolicy="no-referrer"
+                        onError={() => setEditImgPreviewFailed(true)}
+                        className="w-full h-full object-cover object-top"
+                      />
+                    ) : (
+                      <User className="w-7 h-7 text-[#9CA3AF]" />
+                    )}
                   </div>
-                  <label className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F8F9FA] text-sm font-semibold text-[#111827] inline-flex items-center gap-2 cursor-pointer">
-                    <ImagePlus className="w-4 h-4 text-[#D90429]" />
-                    <span>
-                      {editImageFile ? 'Selected New Image' : 'Change Image'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="sr-only"
-                      onChange={(e) =>
-                        handlePickEditImage(e.target.files?.[0] ?? null)
-                      }
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F8F9FA] text-sm font-semibold text-[#111827] inline-flex items-center gap-2 cursor-pointer">
+                      <ImagePlus className="w-4 h-4 text-[#D90429]" />
+                      <span>
+                        {editImageFile ? 'Selected New Image' : 'Replace Image'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="sr-only"
+                        onChange={(e) =>
+                          handlePickEditImage(e.target.files?.[0] ?? null)
+                        }
+                      />
+                    </label>
+                    {editImageFile && (
+                      <button
+                        type="button"
+                        onClick={() => handlePickEditImage(null)}
+                        className="min-h-[44px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Cancel New Image</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 

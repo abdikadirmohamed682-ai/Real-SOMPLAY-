@@ -22,23 +22,29 @@ export const STORE_WALLETS: WalletOption[] = [
   {
     id: 'golis_sahal',
     name: 'Golis Sahal',
-    receivingNumber: '0610560702',
-    buildUssd: (amount, receivingNumber) =>
-      `*883*${receivingNumber?.trim() || '0610560702'}*${amount}#`,
+    receivingNumber: '',
+    buildUssd: (amount, receivingNumber) => {
+      const clean = receivingNumber?.trim() || '';
+      return clean ? `*883*${clean}*${amount}#` : '';
+    },
   },
   {
     id: 'hormuud_evc',
     name: 'Hormuud EVC Plus',
-    receivingNumber: '610560702',
-    buildUssd: (amount, receivingNumber) =>
-      `*712*${receivingNumber?.trim() || '610560702'}*${amount}#`,
+    receivingNumber: '',
+    buildUssd: (amount, receivingNumber) => {
+      const clean = receivingNumber?.trim() || '';
+      return clean ? `*712*${clean}*${amount}#` : '';
+    },
   },
   {
     id: 'zaad_dollar',
     name: 'ZAAD Dollar',
-    receivingNumber: '610560702',
-    buildUssd: (amount, receivingNumber) =>
-      `*880*${receivingNumber?.trim() || '610560702'}*${amount}#`,
+    receivingNumber: '',
+    buildUssd: (amount, receivingNumber) => {
+      const clean = receivingNumber?.trim() || '';
+      return clean ? `*880*${clean}*${amount}#` : '';
+    },
   },
 ];
 
@@ -215,34 +221,6 @@ export function toReadableOrderError(err: unknown, fallback: string): string {
     return err.message;
   }
   return fallback;
-}
-
-export async function createStoreOrder(input: {
-  product: StoreProduct;
-  walletId: WalletId;
-  walletName?: string;
-  receivingNumber?: string;
-  senderPhone: string;
-  idempotencyKey?: string;
-}): Promise<StoreOrder> {
-  const client = requireSupabase();
-  const wallet = getWalletById(input.walletId);
-
-  const { data, error } = await client.rpc('create_store_order', {
-    p_product_id: input.product.id,
-    p_wallet_id: wallet.id,
-    p_wallet_name: input.walletName ?? wallet.name,
-    p_receiving_number: input.receivingNumber ?? wallet.receivingNumber,
-    p_sender_phone: input.senderPhone.trim(),
-    p_idempotency_key: input.idempotencyKey ?? null,
-  });
-
-  if (error) throw error;
-  const order = normalizeOrder(data as Record<string, unknown>);
-  if (order.access_token && input.product.id) {
-    saveCustomerOrderToken(input.product.id, order.id, order.access_token);
-  }
-  return order;
 }
 
 export async function fetchCustomerStoreOrder(
