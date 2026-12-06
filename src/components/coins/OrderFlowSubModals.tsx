@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, HelpCircle, KeyRound, Loader2, Mail, RotateCcw, Send, ShieldAlert, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, HelpCircle, KeyRound, Loader2, Mail, RotateCcw, Send, ShieldAlert, X } from 'lucide-react';
 import {
   computeCustomerCorrectionTimer,
   getCustomerOrderBundle,
@@ -9,8 +9,8 @@ import {
   type CustomerShippingOrder,
   type SupportSourceContext,
 } from '../../services/customerOrders';
+import { buildWhatsAppSupportHref } from '../../services/storeManagement';
 import { STORE_WALLETS, type WalletId } from '../../services/storeOrders';
-import { formatUsdPrice } from '../../services/storeProducts';
 import type { StoreSettingsBundle } from '../../types/database';
 import { CenteredOrderModal } from './CenteredOrderModal';
 
@@ -32,18 +32,36 @@ export function CorrectionTimerBadge({
   className?: string;
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const expiresAtMs = shippingOrder?.correction_phase_expires_at
+    ? new Date(shippingOrder.correction_phase_expires_at).getTime()
+    : NaN;
   const shouldTick = Boolean(
     shippingOrder &&
-      (shippingOrder.correction_phase !== 'none' ||
-        shippingOrder.correction_phase_expires_at)
+      Number.isFinite(expiresAtMs) &&
+      shippingOrder.correction_phase !== 'none' &&
+      shippingOrder.correction_phase !== 'expired_awaiting_staff' &&
+      !shippingOrder.timer_expired_flag
   );
 
   useEffect(() => {
-    if (!shouldTick) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const now = Date.now();
+    setNowMs(now);
+    if (!shouldTick || now >= expiresAtMs) return;
+
+    const id = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= expiresAtMs) {
+        window.clearInterval(id);
+      }
+    }, 1000);
     return () => window.clearInterval(id);
-  }, [shouldTick, shippingOrder?.correction_phase_expires_at]);
+  }, [
+    shouldTick,
+    expiresAtMs,
+    shippingOrder?.correction_phase,
+    shippingOrder?.timer_expired_flag,
+  ]);
 
   const timerState = computeCustomerCorrectionTimer(shippingOrder, nowMs);
 
@@ -132,8 +150,12 @@ export function PaymentVerificationWaitingModal({
   onViewOrder,
   onAdvanceToOrder,
 }: PaymentVerificationWaitingModalProps) {
+  const onAdvanceToOrderRef = useRef(onAdvanceToOrder);
+  onAdvanceToOrderRef.current = onAdvanceToOrder;
+  const hasAdvanceHandler = Boolean(onAdvanceToOrder);
+
   useEffect(() => {
-    if (!open || !orderRef || !onAdvanceToOrder) return;
+    if (!open || !orderRef || !hasAdvanceHandler) return;
     const saved = getSavedCustomerOrder(orderRef);
     const accessToken = saved?.accessToken ?? null;
 
@@ -151,7 +173,7 @@ export function PaymentVerificationWaitingModal({
               (bundle.payment_request.status !== 'pending_verification' &&
                 bundle.payment_request.status !== 'resubmitted');
             if (advanced) {
-              onAdvanceToOrder(
+              onAdvanceToOrderRef.current?.(
                 bundle.shipping_order?.id ?? bundle.payment_request.id
               );
             }
@@ -159,7 +181,7 @@ export function PaymentVerificationWaitingModal({
           .catch(() => {});
       },
     });
-  }, [open, orderRef, onAdvanceToOrder]);
+  }, [open, orderRef, hasAdvanceHandler]);
 
   return (
     <CenteredOrderModal
@@ -324,241 +346,180 @@ export function QueueNumberModal({
 }
 
 /* -------------------------------------------------------------------------- */
-/* 2. Refund 3-Step Centered Flow Modals                                      */
+/* 2. Refund Confirmation & Submitted Modals (with WhatsApp Support Link)     */
 /* -------------------------------------------------------------------------- */
 
-export type RefundFlowStep = 'confirm' | 'amount' | 'waiting' | null;
+export function WhatsAppIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.26-1.38c1.45.79 3.08 1.21 4.78 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2Zm5.78 13.97c-.24.68-1.41 1.3-1.95 1.38-.5.07-1.13.1-1.83-.12-.42-.14-.97-.32-1.66-.62-2.92-1.26-4.82-4.21-4.96-4.4-.15-.19-1.18-1.57-1.18-3 0-1.43.75-2.14 1.01-2.43.26-.29.58-.36.77-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.83 2.02.9 2.16.07.15.12.32.02.51-.1.19-.15.32-.29.49-.15.17-.31.38-.44.51-.15.15-.3.31-.13.61.17.29.77 1.27 1.66 2.06 1.14 1.02 2.1 1.33 2.39 1.48.29.15.46.12.63-.07.17-.19.73-.85.92-1.14.19-.29.39-.24.66-.15.27.1 1.71.81 2 .95.29.15.49.22.56.34.07.12.07.7-.17 1.38Z" />
+    </svg>
+  );
+}
 
-interface RefundFlowModalsProps {
-  step: RefundFlowStep;
-  expectedPrice: number;
+interface RefundConfirmModalProps {
+  open: boolean;
   submitting: boolean;
   error: string | null;
   onCancel: () => void;
-  onConfirmStep: () => void;
-  onSubmitAmount: (amountText: string) => void;
+  onConfirm: () => void;
 }
 
-export function RefundFlowModals({
-  step,
-  expectedPrice,
+export function RefundConfirmModal({
+  open,
   submitting,
   error,
   onCancel,
-  onConfirmStep,
-  onSubmitAmount,
-}: RefundFlowModalsProps) {
-  const [transferAmount, setTransferAmount] = useState('');
-  const [localError, setLocalError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (step === 'confirm' || step === null) {
-      setTransferAmount('');
-      setLocalError(null);
-    } else if (step === 'amount') {
-      setLocalError(null);
-    }
-  }, [step]);
-
-  const handleAmountSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    setLocalError(null);
-    const cleaned = transferAmount.trim();
-    const parsed = Number(cleaned);
-    if (!cleaned || !Number.isFinite(parsed) || parsed <= 0) {
-      setLocalError('Please enter a valid transfer amount greater than 0.');
-      return;
-    }
-    onSubmitAmount(cleaned);
-  };
-
-  const displayError = localError || error;
-
+  onConfirm,
+}: RefundConfirmModalProps) {
   return (
-    <>
-      {/* Step 1: Confirm Refund Modal */}
-      <CenteredOrderModal
-        open={step === 'confirm'}
-        onClose={onCancel}
-        zIndexClass="z-[60]"
-        maxWidthClass="max-w-sm"
-        backdropClassName="bg-black/55"
-        panelClassName="p-5 sm:p-6 space-y-4"
-        ariaLabel="Confirm Refund"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-full bg-red-50 border border-[#D90429]/15 flex items-center justify-center shrink-0">
-              <RotateCcw className="w-4 h-4 text-[#D90429]" />
-            </div>
-            <h3 className="font-display text-base font-bold text-[#111827]">
-              Confirm Refund
-            </h3>
+    <CenteredOrderModal
+      open={open}
+      onClose={submitting ? undefined : onCancel}
+      closeOnBackdrop={!submitting}
+      closeOnEscape={!submitting}
+      zIndexClass="z-[60]"
+      maxWidthClass="max-w-sm"
+      backdropClassName="bg-black/55"
+      panelClassName="p-5 sm:p-6 space-y-4"
+      ariaLabel="Request a Refund?"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5 text-[#D97706]" />
           </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="Close"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <p className="text-xs sm:text-sm text-[#4B5563] leading-relaxed">
-          Are you sure you want to request a refund? The applicable fee will be
-          deducted, and the remaining amount will be refunded to you.
-        </p>
-
-        <div className="rounded-xl bg-[#F8F9FA] border border-black/[0.06] p-3.5 space-y-2 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[#6B7280]">Order Amount</span>
-            <span className="font-semibold text-[#111827] tabular-nums">
-              {formatUsdPrice(expectedPrice)}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[#6B7280]">Applicable Fee</span>
-            <span className="font-semibold text-[#111827] tabular-nums">
-              $0.00
-            </span>
-          </div>
-          <div className="pt-2 border-t border-black/[0.06] flex items-center justify-between gap-2">
-            <span className="font-semibold text-[#111827]">Refund Amount</span>
-            <span className="font-display text-sm font-extrabold text-[#D90429] tabular-nums">
-              {formatUsdPrice(expectedPrice)}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 pt-1">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="flex-1 min-h-[42px] rounded-full border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#374151] transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirmStep}
-            className="flex-[1.4] min-h-[42px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-xs sm:text-sm shadow-[0_2px_8px_rgba(217,4,41,0.22)] transition-colors"
-          >
-            Confirm Refund
-          </button>
-        </div>
-      </CenteredOrderModal>
-
-      {/* Step 2: Enter Transfer Amount Modal (Single input field ONLY) */}
-      <CenteredOrderModal
-        open={step === 'amount'}
-        onClose={submitting ? undefined : onCancel}
-        closeOnBackdrop={!submitting}
-        closeOnEscape={!submitting}
-        zIndexClass="z-[60]"
-        maxWidthClass="max-w-sm"
-        backdropClassName="bg-black/55"
-        panelClassName="p-5 sm:p-6 space-y-4"
-        ariaLabel="Enter Transfer Amount"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="font-display text-base font-bold text-[#111827]">
-            Enter Transfer Amount
+          <h3 className="font-display text-base sm:text-lg font-bold text-[#111827]">
+            Request a Refund?
           </h3>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onCancel}
-            aria-label="Close"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-50 transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
-
-        <form onSubmit={handleAmountSubmit} className="space-y-4">
-          <label className="block space-y-1.5">
-            <span className="block text-xs font-medium text-[#374151]">
-              Enter the amount you transferred
-            </span>
-            <input
-              type="number"
-              inputMode="decimal"
-              step="any"
-              min="0.01"
-              required
-              autoFocus
-              value={transferAmount}
-              onChange={(e) => {
-                setTransferAmount(e.target.value);
-                setLocalError(null);
-              }}
-              placeholder="0.00"
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
-            />
-          </label>
-
-          {displayError && (
-            <p role="alert" className="text-xs text-[#B91C1C] font-medium">
-              {displayError}
-            </p>
-          )}
-
-          <div className="flex items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={onCancel}
-              className="flex-1 min-h-[42px] rounded-full border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#374151] disabled:opacity-50 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex-[1.4] min-h-[42px] rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white font-display font-bold text-sm shadow-[0_2px_8px_rgba(217,4,41,0.22)] inline-flex items-center justify-center gap-2 transition-colors"
-            >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>OK</span>
-            </button>
-          </div>
-        </form>
-      </CenteredOrderModal>
-
-      {/* Step 3: Waiting for Verification Modal (No additional inputs) */}
-      <CenteredOrderModal
-        open={step === 'waiting'}
-        onClose={onCancel}
-        zIndexClass="z-[60]"
-        maxWidthClass="max-w-sm"
-        backdropClassName="bg-black/55"
-        panelClassName="p-6 text-center space-y-4"
-        ariaLabel="Please Wait"
-      >
-        <div className="w-12 h-12 rounded-full bg-red-50 border border-[#D90429]/15 flex items-center justify-center mx-auto">
-          <Loader2 className="w-6 h-6 text-[#D90429] animate-spin" />
-        </div>
-
-        <div className="space-y-1.5">
-          <h3 className="font-display text-lg font-bold text-[#111827]">
-            Please Wait
-          </h3>
-          <p className="text-xs sm:text-sm text-[#4B5563] leading-relaxed">
-            Your refund request is being verified. Your refund will be processed
-            as soon as possible.
-          </p>
-        </div>
-
         <button
           type="button"
+          disabled={submitting}
           onClick={onCancel}
-          className="w-full min-h-[42px] rounded-full border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#374151] transition-colors"
+          aria-label="Close"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-50 transition-colors shrink-0"
         >
-          Back to Order
+          <X className="w-4 h-4" />
         </button>
-      </CenteredOrderModal>
-    </>
+      </div>
+
+      <p className="text-xs sm:text-sm text-[#374151] leading-relaxed">
+        Are you sure you want to request a refund? Your payment provider or
+        wallet may deduct a transfer fee when the money is returned. SOMPLAY
+        cannot determine the exact fee in advance.
+      </p>
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl border border-[#DC2626]/25 bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C] font-medium"
+        >
+          {error}
+        </p>
+      )}
+
+      <div className="flex items-center gap-2.5 pt-1">
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={onCancel}
+          className="flex-1 min-h-[44px] rounded-full border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#374151] disabled:opacity-50 transition-colors"
+        >
+          I&apos;m Not Sure
+        </button>
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={onConfirm}
+          className="flex-[1.2] min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white font-display font-bold text-xs sm:text-sm shadow-[0_2px_8px_rgba(217,4,41,0.22)] inline-flex items-center justify-center gap-2 transition-colors"
+        >
+          {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+          <span>I&apos;m Sure</span>
+        </button>
+      </div>
+    </CenteredOrderModal>
+  );
+}
+
+interface RefundSubmittedModalProps {
+  open: boolean;
+  whatsappSupportUrl?: string | null;
+  onClose: () => void;
+}
+
+export function RefundSubmittedModal({
+  open,
+  whatsappSupportUrl,
+  onClose,
+}: RefundSubmittedModalProps) {
+  const supportHref = buildWhatsAppSupportHref(whatsappSupportUrl);
+
+  return (
+    <CenteredOrderModal
+      open={open}
+      onClose={onClose}
+      zIndexClass="z-[60]"
+      maxWidthClass="max-w-sm"
+      backdropClassName="bg-black/55"
+      panelClassName="p-6 text-center space-y-5"
+      ariaLabel="Refund Request Submitted"
+    >
+      <div className="flex items-center justify-end -mt-2 -mr-2">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="-mt-3 flex flex-col items-center space-y-3">
+        <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+          <CheckCircle2 className="w-6 h-6 text-[#16A34A]" />
+        </div>
+
+        <div className="space-y-2.5">
+          <h3 className="font-display text-lg font-bold text-[#111827]">
+            Refund Request Submitted
+          </h3>
+          <p className="text-xs sm:text-sm text-[#374151] leading-relaxed">
+            We&rsquo;re working to return your money. Your refund should be
+            processed within 24 hours.
+          </p>
+          <p className="text-xs sm:text-sm text-[#4B5563] leading-relaxed">
+            If your refund is delayed or you experience any issue, please
+            contact our support team.
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-2.5 pt-1">
+        <a
+          href={supportHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full min-h-[46px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm shadow-[0_2px_10px_rgba(217,4,41,0.28)] inline-flex items-center justify-center gap-2 transition-colors"
+        >
+          <WhatsAppIcon className="w-4 h-4 shrink-0" />
+          <span>Contact Customer Support</span>
+        </a>
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full min-h-[40px] rounded-full border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#6B7280] hover:text-[#111827] transition-colors"
+        >
+          Close
+        </button>
+      </div>
+    </CenteredOrderModal>
   );
 }
 

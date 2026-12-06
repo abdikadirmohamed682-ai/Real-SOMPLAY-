@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import React, { useEffect, useState } from 'react';
+
+const MODAL_TRANSITION_MS = 180;
 
 interface CenteredOrderModalProps {
   open: boolean;
@@ -30,6 +31,31 @@ export function CenteredOrderModal({
   ariaLabelledBy,
   children,
 }: CenteredOrderModalProps) {
+  const [shouldRender, setShouldRender] = useState(open);
+  const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setShouldRender(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setIsVisible(true);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }
+
+    setIsVisible(false);
+    const timer = window.setTimeout(() => {
+      setShouldRender(false);
+    }, MODAL_TRANSITION_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
   useEffect(() => {
     if (!open || !closeOnEscape || !onClose) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -42,41 +68,35 @@ export function CenteredOrderModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, closeOnEscape, onClose]);
 
-  return (
-    <MotionConfig reducedMotion="user">
-      <AnimatePresence>
-        {open && (
-          <div
-            className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-3 sm:p-4`}
-            role="dialog"
-            aria-modal="true"
-            aria-label={ariaLabel}
-            aria-labelledby={ariaLabelledBy}
-          >
-            <motion.div
-              aria-hidden="true"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
-              onClick={closeOnBackdrop && onClose ? onClose : undefined}
-              className={`absolute inset-0 ${backdropClassName}`}
-            />
+  if (!shouldRender) return null;
 
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              style={panelStyle}
-              onClick={(e) => e.stopPropagation()}
-              className={`relative w-full ${maxWidthClass} bg-white rounded-2xl border border-black/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.18)] flex flex-col max-h-[90dvh] overflow-hidden ${panelClassName}`}
-            >
-              {children}
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-    </MotionConfig>
+  return (
+    <div
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-3 sm:p-4`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+    >
+      <div
+        aria-hidden="true"
+        onClick={closeOnBackdrop && onClose ? onClose : undefined}
+        className={`absolute inset-0 ${backdropClassName} transition-opacity duration-[180ms] ease-out ${
+          isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+      />
+
+      <div
+        style={panelStyle}
+        onClick={(e) => e.stopPropagation()}
+        className={`relative w-full ${maxWidthClass} bg-white rounded-2xl border border-black/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.18)] flex flex-col max-h-[90dvh] overflow-hidden transition-[opacity,transform] duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          isVisible
+            ? 'opacity-100 scale-100'
+            : 'opacity-0 scale-95 pointer-events-none'
+        } ${panelClassName}`}
+      >
+        {children}
+      </div>
+    </div>
   );
 }

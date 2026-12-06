@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -22,6 +22,7 @@ import { CopyValueButton } from './CopyValueButton';
 import {
   listPaymentVerificationRequests,
   pingStaffPresence,
+  type PaymentVerificationRequest,
 } from '../../services/paymentVerification';
 import {
   claimOrExitShippingOrder,
@@ -34,6 +35,7 @@ import {
   getNextCorrectionWindowPhase,
   getShippingCapabilities,
   getShippingOrderDetail,
+  isCorrectionWaitingStatus,
   listShippingQueue,
   manageShippingQueue,
   openNextCodeRound,
@@ -69,6 +71,10 @@ interface ShippingOrdersPanelProps {
   currentUserId?: string;
   permissions?: StaffPermissions;
   employees?: EmployeeAccount[];
+  externalProducts?: StoreProduct[];
+  externalPaymentRequests?: PaymentVerificationRequest[];
+  initialAllItems?: ShippingQueueItem[];
+  hasExternalInitialItems?: boolean;
   onQueueMutated?: () => void | Promise<void>;
 }
 
@@ -148,6 +154,10 @@ const STATUS_META: Record<
     label: 'Refunded',
     textClass: 'text-[#6B7280]',
   },
+  refund_rejected: {
+    label: 'Refund Rejected',
+    textClass: 'text-[#B91C1C]',
+  },
 };
 
 const EMAIL_STATUS_LABELS: Record<EmailVerificationStatus, string> = {
@@ -216,11 +226,115 @@ const FOCUS_FILTERS: Array<{ id: QueueFocusFilter; label: string }> = [
   { id: 'mine', label: 'Locked by Me' },
 ];
 
+interface StaffCorrectionTimerTextProps {
+  status: ShippingOrderStatus;
+  queueBucket: ShippingQueueBucket;
+  correctionPhase: CorrectionPhase;
+  correctionPhaseExpiresAt: string | null;
+  timerExpiredFlag: boolean;
+  variant: 'summary' | 'cycle';
+}
+
+const StaffCorrectionTimerText = memo(function StaffCorrectionTimerText({
+  status,
+  queueBucket,
+  correctionPhase,
+  correctionPhaseExpiresAt,
+  timerExpiredFlag,
+  variant,
+}: StaffCorrectionTimerTextProps) {
+  const [tickNowMs, setTickNowMs] = useState(() => Date.now());
+
+  const expiresAtMs = correctionPhaseExpiresAt
+    ? new Date(correctionPhaseExpiresAt).getTime()
+    : NaN;
+  const shouldTick =
+    Number.isFinite(expiresAtMs) &&
+    queueBucket === 'active' &&
+    isCorrectionWaitingStatus(status) &&
+    correctionPhase !== 'none' &&
+    correctionPhase !== 'expired_awaiting_staff' &&
+    !timerExpiredFlag;
+
+  useEffect(() => {
+    const now = Date.now();
+    setTickNowMs(now);
+    if (!shouldTick || now >= expiresAtMs) return;
+
+    const ticker = window.setInterval(() => {
+      const current = Date.now();
+      setTickNowMs(current);
+      if (current >= expiresAtMs) {
+        window.clearInterval(ticker);
+      }
+    }, 1000);
+    return () => window.clearInterval(ticker);
+  }, [
+    shouldTick,
+    expiresAtMs,
+    correctionPhase,
+    correctionPhaseExpiresAt,
+    status,
+    queueBucket,
+    timerExpiredFlag,
+  ]);
+
+  const timerState = computeCorrectionTimerState(
+    {
+      status,
+      queue_bucket: queueBucket,
+      correction_phase: correctionPhase,
+      correction_phase_expires_at: correctionPhaseExpiresAt,
+      timer_expired_flag: timerExpiredFlag,
+    },
+    tickNowMs
+  );
+
+  if (variant === 'summary') {
+    if (!timerState.hasTimerContext) return null;
+    return (
+      <p
+        className={`text-[11px] tabular-nums ${
+          timerState.isExpired
+            ? 'text-[#B91C1C] font-bold'
+            : timerState.isWaitingForCustomer
+              ? 'text-amber-700 font-semibold'
+              : 'text-[#6B7280]'
+        }`}
+      >
+        {CORRECTION_PHASE_LABELS[timerState.phase]}
+        {timerState.isWaitingForCustomer &&
+          timerState.remainingSeconds !== null &&
+          !timerState.isExpired &&
+          ` · ${timerState.remainingSeconds}s left`}
+        {timerState.isExpired && ' · EXPIRED'}
+      </p>
+    );
+  }
+
+  return (
+    <p className="text-[11px] text-[#6B7280] tabular-nums">
+      {timerState.phase === 'none'
+        ? 'No active correction timer'
+        : CORRECTION_PHASE_LABELS[timerState.phase]}
+      {timerState.isWaitingForCustomer &&
+        timerState.remainingSeconds !== null &&
+        !timerState.isExpired &&
+        ` · ${timerState.remainingSeconds}s / ${timerState.phaseDurationSeconds ?? ''}s left`}
+      {timerState.isExpired && ' · Synced Expired'}
+    </p>
+  );
+});
+
 export function ShippingOrdersPanel({
   isAdmin = false,
   currentUserId,
   permissions,
   employees = [],
+  externalProducts,
+  externalPaymentRequests,
+  initialAllItems,
+  hasExternalInitialItems = false,
   onQueueMutated,
 }: ShippingOrdersPanelProps) {
   const caps = useMemo(
@@ -230,9 +344,15 @@ export function ShippingOrdersPanel({
 
   const [bucket, setBucket] = useState<ShippingQueueBucket>('active');
   const [focusFilter, setFocusFilter] = useState<QueueFocusFilter>('all');
-  const [items, setItems] = useState<ShippingQueueItem[]>([]);
+  const [items, setItems] = useState<ShippingQueueItem[]>(() =>
+    hasExternalInitialItems
+      ? (initialAllItems ?? [])
+          .filter((r) => r.queue_bucket === 'active')
+          .slice(0, 150)
+      : []
+  );
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasExternalInitialItems);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -267,8 +387,49 @@ export function ShippingOrdersPanel({
 
   const inFlightOrdersRef = useRef<Set<string>>(new Set());
   const flaggedExpiryAttemptsRef = useRef<
-    Map<string, { confirmed: boolean; lastAttemptAt: number }>
+    Map<string, { confirmed: boolean; lastAttemptAt: number; attempts: number }>
   >(new Map());
+  const selectedOrderIdRef = useRef<string | null>(selectedOrderId);
+  selectedOrderIdRef.current = selectedOrderId;
+  const productsMetadataLoadedRef = useRef(false);
+  const paymentsMetadataLoadedRef = useRef(false);
+  const skipInitialQueueRpcRef = useRef(hasExternalInitialItems);
+  const hasExternalProducts = externalProducts !== undefined;
+  const hasExternalPayments = externalPaymentRequests !== undefined;
+
+  useEffect(() => {
+    if (!externalProducts) return;
+    const nextProducts: Record<string, StoreProduct> = {};
+    for (const product of externalProducts) {
+      const key = `${product.name.trim().toLowerCase()}::${product.platform}`;
+      nextProducts[key] = product;
+    }
+    setProductsByKey(nextProducts);
+    productsMetadataLoadedRef.current = true;
+  }, [externalProducts]);
+
+  useEffect(() => {
+    if (!externalPaymentRequests) return;
+    const nextMeta: Record<
+      string,
+      {
+        product_type: StoreProductType;
+        wallet_name: string;
+        sender_phone_raw: string;
+        verified_sender_phone_raw: string | null;
+      }
+    > = {};
+    for (const prq of externalPaymentRequests) {
+      nextMeta[prq.id] = {
+        product_type: prq.product_type,
+        wallet_name: prq.wallet_name,
+        sender_phone_raw: prq.sender_phone_raw,
+        verified_sender_phone_raw: prq.verified_sender_phone_raw,
+      };
+    }
+    setPrqMetaById(nextMeta);
+    paymentsMetadataLoadedRef.current = true;
+  }, [externalPaymentRequests]);
 
   const employeeNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -302,47 +463,71 @@ export function ShippingOrdersPanel({
       else setRefreshing(true);
       setError(null);
       try {
+        const skipQueueRpc =
+          skipInitialQueueRpcRef.current && !silent && bucket === 'active';
+        if (skipQueueRpc) {
+          skipInitialQueueRpcRef.current = false;
+        }
+        const shouldFetchPayments =
+          (caps.canViewPaymentPhone || isAdmin) &&
+          !hasExternalPayments &&
+          (!silent || !paymentsMetadataLoadedRef.current);
+        const shouldFetchProducts =
+          !hasExternalProducts && (!silent || !productsMetadataLoadedRef.current);
+
         const [rows, prqs, storeProducts] = await Promise.all([
-          listShippingQueue({
-            bucket,
-            limit: 150,
-          }),
-          caps.canViewPaymentPhone || isAdmin
+          skipQueueRpc
+            ? Promise.resolve(null)
+            : listShippingQueue({
+                bucket,
+                limit: 150,
+              }),
+          shouldFetchPayments
             ? listPaymentVerificationRequests({ limit: 300 }).catch(() => [])
-            : Promise.resolve([]),
-          getStoreProducts({ includeInactive: true }).catch(() =>
-            getStoreProducts().catch(() => [] as StoreProduct[])
-          ),
+            : Promise.resolve(null),
+          shouldFetchProducts
+            ? getStoreProducts({ includeInactive: true }).catch(() =>
+                getStoreProducts().catch(() => [] as StoreProduct[])
+              )
+            : Promise.resolve(null),
         ]);
-        if (prqs.length > 0) {
-          const nextMeta: Record<
-            string,
-            {
-              product_type: StoreProductType;
-              wallet_name: string;
-              sender_phone_raw: string;
-              verified_sender_phone_raw: string | null;
+        if (prqs) {
+          paymentsMetadataLoadedRef.current = true;
+          if (prqs.length > 0) {
+            const nextMeta: Record<
+              string,
+              {
+                product_type: StoreProductType;
+                wallet_name: string;
+                sender_phone_raw: string;
+                verified_sender_phone_raw: string | null;
+              }
+            > = {};
+            for (const prq of prqs) {
+              nextMeta[prq.id] = {
+                product_type: prq.product_type,
+                wallet_name: prq.wallet_name,
+                sender_phone_raw: prq.sender_phone_raw,
+                verified_sender_phone_raw: prq.verified_sender_phone_raw,
+              };
             }
-          > = {};
-          for (const prq of prqs) {
-            nextMeta[prq.id] = {
-              product_type: prq.product_type,
-              wallet_name: prq.wallet_name,
-              sender_phone_raw: prq.sender_phone_raw,
-              verified_sender_phone_raw: prq.verified_sender_phone_raw,
-            };
+            setPrqMetaById(nextMeta);
           }
-          setPrqMetaById(nextMeta);
         }
-        if (storeProducts.length > 0) {
-          const nextProducts: Record<string, StoreProduct> = {};
-          for (const product of storeProducts) {
-            const key = `${product.name.trim().toLowerCase()}::${product.platform}`;
-            nextProducts[key] = product;
+        if (storeProducts) {
+          productsMetadataLoadedRef.current = true;
+          if (storeProducts.length > 0) {
+            const nextProducts: Record<string, StoreProduct> = {};
+            for (const product of storeProducts) {
+              const key = `${product.name.trim().toLowerCase()}::${product.platform}`;
+              nextProducts[key] = product;
+            }
+            setProductsByKey(nextProducts);
           }
-          setProductsByKey(nextProducts);
         }
-        setItems(rows);
+        if (rows) {
+          setItems(rows);
+        }
       } catch (err) {
         setError(
           toReadableShippingError(err, 'Unable to load Shipping Orders queue.')
@@ -352,7 +537,14 @@ export function ShippingOrdersPanel({
         setRefreshing(false);
       }
     },
-    [bucket, caps.canViewPaymentPhone, caps.canViewQueue, isAdmin]
+    [
+      bucket,
+      caps.canViewPaymentPhone,
+      caps.canViewQueue,
+      hasExternalPayments,
+      hasExternalProducts,
+      isAdmin,
+    ]
   );
 
   const loadOrderDetail = useCallback(async (shippingOrderId: string) => {
@@ -381,6 +573,11 @@ export function ShippingOrdersPanel({
     void loadQueue(false);
   }, [loadQueue]);
 
+  const loadQueueRef = useRef(loadQueue);
+  loadQueueRef.current = loadQueue;
+  const loadOrderDetailRef = useRef(loadOrderDetail);
+  loadOrderDetailRef.current = loadOrderDetail;
+
   useEffect(() => {
     if (!caps.canViewQueue) return;
     void pingStaffPresence();
@@ -388,52 +585,125 @@ export function ShippingOrdersPanel({
       void pingStaffPresence();
     }, 15_000);
     const unsubSignals = subscribeToShippingSyncSignals(() => {
-      void loadQueue(true);
-      if (selectedOrderId) {
-        void loadOrderDetail(selectedOrderId);
+      void loadQueueRef.current(true);
+      const currentOrderId = selectedOrderIdRef.current;
+      if (currentOrderId) {
+        void loadOrderDetailRef.current(currentOrderId);
       }
     });
     return () => {
       window.clearInterval(heartbeatId);
       unsubSignals();
     };
-  }, [caps.canViewQueue, loadOrderDetail, loadQueue, selectedOrderId]);
+  }, [caps.canViewQueue]);
 
+  // Exact-deadline wake-up so panel expiry flags/banners update once at the earliest deadline without 1s full-panel re-renders
   useEffect(() => {
-    const hasActiveTimer = items.some(
-      (item) =>
-        item.correction_phase !== 'none' &&
-        Boolean(item.correction_phase_expires_at)
+    const now = Date.now();
+    setNowMs(now);
+
+    let earliestNextExpiryMs: number | null = null;
+    for (const item of items) {
+      if (
+        item.queue_bucket !== 'active' ||
+        !isCorrectionWaitingStatus(item.status) ||
+        item.timer_expired_flag ||
+        item.correction_phase === 'none' ||
+        item.correction_phase === 'expired_awaiting_staff' ||
+        !item.correction_phase_expires_at
+      ) {
+        continue;
+      }
+      const expiresMs = new Date(item.correction_phase_expires_at).getTime();
+      if (
+        Number.isFinite(expiresMs) &&
+        expiresMs > now &&
+        (earliestNextExpiryMs === null || expiresMs < earliestNextExpiryMs)
+      ) {
+        earliestNextExpiryMs = expiresMs;
+      }
+    }
+
+    if (earliestNextExpiryMs === null) return;
+
+    const delayMs = Math.min(
+      Math.max(50, earliestNextExpiryMs - now + 50),
+      2_147_483_647
     );
-    if (!hasActiveTimer) return;
-    const ticker = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(ticker);
+    const timerId = window.setTimeout(() => {
+      setNowMs(Date.now());
+    }, delayMs);
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        earliestNextExpiryMs !== null &&
+        Date.now() >= earliestNextExpiryMs
+      ) {
+        setNowMs(Date.now());
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [items]);
 
   // Non-autonomous DB timer expiry flagging: marks timer_expired_flag ONLY without moving status/queue
   useEffect(() => {
     if (!caps.canViewQueue) return;
-    const expiredToFlag = items.filter((item) => {
+
+    const expiredToFlag: ShippingQueueItem[] = [];
+    let earliestCooldownMs: number | null = null;
+
+    for (const item of items) {
       const timer = computeCorrectionTimerState(item, nowMs);
       if (!timer.needsServerExpiryFlag || !item.correction_phase_expires_at) {
-        return false;
+        continue;
       }
       const key = `${item.id}:${item.correction_phase_expires_at}`;
       const attempt = flaggedExpiryAttemptsRef.current.get(key);
-      if (attempt?.confirmed) return false;
-      if (attempt && nowMs - attempt.lastAttemptAt < 3000) return false;
-      return true;
-    });
-    if (expiredToFlag.length === 0) return;
+      if (attempt?.confirmed || (attempt?.attempts ?? 0) >= 10) {
+        continue;
+      }
+      if (attempt && nowMs - attempt.lastAttemptAt < 3000) {
+        const remainingWait = 3000 - (nowMs - attempt.lastAttemptAt);
+        earliestCooldownMs =
+          earliestCooldownMs === null
+            ? remainingWait
+            : Math.min(earliestCooldownMs, remainingWait);
+        continue;
+      }
+      expiredToFlag.push(item);
+    }
+
+    let retryTimer: number | null = null;
+    if (expiredToFlag.length === 0) {
+      if (earliestCooldownMs !== null) {
+        retryTimer = window.setTimeout(() => {
+          setNowMs(Date.now());
+        }, Math.max(50, earliestCooldownMs));
+      }
+      return () => {
+        if (retryTimer !== null) window.clearTimeout(retryTimer);
+      };
+    }
 
     let cancelled = false;
     void (async () => {
       let flaggedAny = false;
+      let shouldScheduleRetry = false;
       for (const item of expiredToFlag) {
         const key = `${item.id}:${item.correction_phase_expires_at}`;
+        const prevAttempts =
+          flaggedExpiryAttemptsRef.current.get(key)?.attempts ?? 0;
+        const nextAttempts = prevAttempts + 1;
         flaggedExpiryAttemptsRef.current.set(key, {
           confirmed: false,
           lastAttemptAt: Date.now(),
+          attempts: nextAttempts,
         });
         try {
           const res = await flagExpiredCorrectionTimer(item.id);
@@ -441,25 +711,38 @@ export function ShippingOrdersPanel({
             flaggedExpiryAttemptsRef.current.set(key, {
               confirmed: true,
               lastAttemptAt: Date.now(),
+              attempts: nextAttempts,
             });
             flaggedAny = true;
+          } else if (nextAttempts < 10) {
+            shouldScheduleRetry = true;
           }
         } catch {
           // Non-blocking: retry cooldown applies and manual Sync Expired Flag button remains available
+          if (nextAttempts < 10) {
+            shouldScheduleRetry = true;
+          }
         }
       }
-      if (!cancelled && flaggedAny) {
-        await loadQueue(true);
-        if (selectedOrderId) {
-          await loadOrderDetail(selectedOrderId);
+      if (cancelled) return;
+      if (flaggedAny) {
+        await loadQueueRef.current(true);
+        const currentOrderId = selectedOrderIdRef.current;
+        if (currentOrderId) {
+          await loadOrderDetailRef.current(currentOrderId);
         }
+      } else if (shouldScheduleRetry) {
+        retryTimer = window.setTimeout(() => {
+          setNowMs(Date.now());
+        }, 3000);
       }
     })();
 
     return () => {
       cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
     };
-  }, [caps.canViewQueue, items, loadOrderDetail, loadQueue, nowMs, selectedOrderId]);
+  }, [caps.canViewQueue, items, nowMs]);
 
   const selectedRowPhase = useMemo(
     () => items.find((i) => i.id === selectedOrderId)?.correction_phase ?? null,
@@ -916,24 +1199,14 @@ export function ShippingOrdersPanel({
                           ? `${PASS_STATUS_LABELS[row.queue_pass_status]} (${row.queue_pass_count}x)`
                           : 'No Queue Pass'}
                       </p>
-                      {timerState.hasTimerContext && (
-                        <p
-                          className={`text-[11px] tabular-nums ${
-                            timerState.isExpired
-                              ? 'text-[#B91C1C] font-bold'
-                              : timerState.isWaitingForCustomer
-                                ? 'text-amber-700 font-semibold'
-                                : 'text-[#6B7280]'
-                          }`}
-                        >
-                          {CORRECTION_PHASE_LABELS[timerState.phase]}
-                          {timerState.isWaitingForCustomer &&
-                            timerState.remainingSeconds !== null &&
-                            !timerState.isExpired &&
-                            ` · ${timerState.remainingSeconds}s left`}
-                          {timerState.isExpired && ' · EXPIRED'}
-                        </p>
-                      )}
+                      <StaffCorrectionTimerText
+                        status={row.status}
+                        queueBucket={row.queue_bucket}
+                        correctionPhase={row.correction_phase}
+                        correctionPhaseExpiresAt={row.correction_phase_expires_at}
+                        timerExpiredFlag={row.timer_expired_flag}
+                        variant="summary"
+                      />
                     </div>
                   </div>
 
@@ -1270,16 +1543,14 @@ export function ShippingOrdersPanel({
                                 <p className="text-xs font-bold text-[#111827]">
                                   Correction Cycle ({TOTAL_CORRECTION_CYCLE_SECONDS}s Total)
                                 </p>
-                                <p className="text-[11px] text-[#6B7280] tabular-nums">
-                                  {timerState.phase === 'none'
-                                    ? 'No active correction timer'
-                                    : CORRECTION_PHASE_LABELS[timerState.phase]}
-                                  {timerState.isWaitingForCustomer &&
-                                    timerState.remainingSeconds !== null &&
-                                    !timerState.isExpired &&
-                                    ` · ${timerState.remainingSeconds}s / ${timerState.phaseDurationSeconds ?? ''}s left`}
-                                  {timerState.isExpired && ' · Synced Expired'}
-                                </p>
+                                <StaffCorrectionTimerText
+                                  status={row.status}
+                                  queueBucket={row.queue_bucket}
+                                  correctionPhase={row.correction_phase}
+                                  correctionPhaseExpiresAt={row.correction_phase_expires_at}
+                                  timerExpiredFlag={row.timer_expired_flag}
+                                  variant="cycle"
+                                />
                               </div>
 
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">

@@ -264,27 +264,56 @@ export async function pingStaffPresence(): Promise<void> {
   }
 }
 
+const paymentSyncListeners = new Set<() => void>();
+let paymentSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
+  null;
+let paymentSyncDebounceTimer: number | null = null;
+
 export function subscribeToPaymentSyncSignals(
   onSignal: () => void
 ): () => void {
   const client = supabase;
   if (!client) return () => {};
 
-  const channel = client
-    .channel(createRealtimeChannelName('payment-sync-signals'))
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'order_sync_signals',
-        filter: 'domain=eq.payment',
-      },
-      () => onSignal()
-    )
-    .subscribe();
+  paymentSyncListeners.add(onSignal);
+
+  if (!paymentSyncChannel) {
+    paymentSyncChannel = client
+      .channel(createRealtimeChannelName('payment-sync-signals'))
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'order_sync_signals',
+          filter: 'domain=eq.payment',
+        },
+        () => {
+          if (paymentSyncDebounceTimer !== null) {
+            window.clearTimeout(paymentSyncDebounceTimer);
+          }
+          paymentSyncDebounceTimer = window.setTimeout(() => {
+            paymentSyncDebounceTimer = null;
+            for (const listener of Array.from(paymentSyncListeners)) {
+              listener();
+            }
+          }, 250);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    void client.removeChannel(channel);
+    paymentSyncListeners.delete(onSignal);
+    if (paymentSyncListeners.size === 0) {
+      if (paymentSyncDebounceTimer !== null) {
+        window.clearTimeout(paymentSyncDebounceTimer);
+        paymentSyncDebounceTimer = null;
+      }
+      if (paymentSyncChannel) {
+        void client.removeChannel(paymentSyncChannel);
+        paymentSyncChannel = null;
+      }
+    }
   };
 }

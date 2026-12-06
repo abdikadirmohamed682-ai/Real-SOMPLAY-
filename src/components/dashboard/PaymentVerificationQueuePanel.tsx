@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Loader2,
@@ -39,7 +39,10 @@ interface PaymentVerificationQueuePanelProps {
   isAdmin?: boolean;
   permissions?: StaffPermissions;
   employees?: EmployeeAccount[];
+  initialRequests?: PaymentVerificationRequest[];
+  hasExternalInitialRequests?: boolean;
   onQueueMutated?: () => void | Promise<void>;
+  onRequestsLoaded?: (rows: PaymentVerificationRequest[]) => void;
 }
 
 const STATUS_META: Record<
@@ -89,7 +92,10 @@ export function PaymentVerificationQueuePanel({
   isAdmin = false,
   permissions,
   employees = [],
+  initialRequests,
+  hasExternalInitialRequests = false,
   onQueueMutated,
+  onRequestsLoaded,
 }: PaymentVerificationQueuePanelProps) {
   const canVerifyPayment = Boolean(
     isAdmin || permissions?.can_verify_payment === true
@@ -98,10 +104,12 @@ export function PaymentVerificationQueuePanel({
     isAdmin || permissions?.can_correct_verified_sender === true
   );
 
-  const [requests, setRequests] = useState<PaymentVerificationRequest[]>([]);
+  const [requests, setRequests] = useState<PaymentVerificationRequest[]>(() =>
+    hasExternalInitialRequests ? (initialRequests ?? []) : []
+  );
   const [filterTab, setFilterTab] = useState<FilterTab>('needs_review');
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasExternalInitialRequests);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -119,6 +127,9 @@ export function PaymentVerificationQueuePanel({
     return map;
   }, [employees]);
 
+  const onRequestsLoadedRef = useRef(onRequestsLoaded);
+  onRequestsLoadedRef.current = onRequestsLoaded;
+
   const loadQueue = useCallback(
     async (silent = false) => {
       if (!canVerifyPayment) {
@@ -135,6 +146,7 @@ export function PaymentVerificationQueuePanel({
           limit: 200,
         });
         setRequests(rows);
+        onRequestsLoadedRef.current?.(rows);
       } catch (err) {
         setError(
           toReadablePaymentError(
@@ -150,7 +162,13 @@ export function PaymentVerificationQueuePanel({
     [canVerifyPayment]
   );
 
+  const skippedInitialFetchRef = useRef(hasExternalInitialRequests);
+
   useEffect(() => {
+    if (skippedInitialFetchRef.current) {
+      skippedInitialFetchRef.current = false;
+      return;
+    }
     void loadQueue(false);
   }, [loadQueue]);
 

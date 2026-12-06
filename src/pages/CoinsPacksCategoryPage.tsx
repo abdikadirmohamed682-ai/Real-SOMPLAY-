@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Coins,
@@ -7,11 +7,25 @@ import {
   Tag,
   User,
 } from 'lucide-react';
-import { CustomerOrderTrackingModal } from '../components/coins/CustomerOrderTrackingModal';
-import { PaymentVerificationWaitingModal } from '../components/coins/OrderFlowSubModals';
+import { ModalLoadingFallback } from '../components/LoadingFallback';
 import { OrderResumeBar } from '../components/coins/OrderResumeBar';
 import { StoreProductCard } from '../components/coins/StoreProductCard';
-import { StorePurchaseModal } from '../components/coins/StorePurchaseModal';
+
+const CustomerOrderTrackingModal = lazy(() =>
+  import('../components/coins/CustomerOrderTrackingModal').then((m) => ({
+    default: m.CustomerOrderTrackingModal,
+  }))
+);
+const PaymentVerificationWaitingModal = lazy(() =>
+  import('../components/coins/OrderFlowSubModals').then((m) => ({
+    default: m.PaymentVerificationWaitingModal,
+  }))
+);
+const StorePurchaseModal = lazy(() =>
+  import('../components/coins/StorePurchaseModal').then((m) => ({
+    default: m.StorePurchaseModal,
+  }))
+);
 import { useAuth } from '../context/AuthContext';
 import { useActiveResumableOrder } from '../hooks/useActiveResumableOrder';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -83,6 +97,21 @@ export function CoinsPacksCategoryPage({
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(
     null
   );
+  const [hasOpenedPurchaseModal, setHasOpenedPurchaseModal] = useState(false);
+  const [hasOpenedWaitingModal, setHasOpenedWaitingModal] = useState(false);
+  const [hasOpenedOrderTracker, setHasOpenedOrderTracker] = useState(false);
+
+  useEffect(() => {
+    if (selectedProduct) setHasOpenedPurchaseModal(true);
+  }, [selectedProduct]);
+
+  useEffect(() => {
+    if (waitingPaymentOrderRef) setHasOpenedWaitingModal(true);
+  }, [waitingPaymentOrderRef]);
+
+  useEffect(() => {
+    if (orderTrackerOpen) setHasOpenedOrderTracker(true);
+  }, [orderTrackerOpen]);
 
   const isAnyOrderModalOpen =
     orderTrackerOpen ||
@@ -165,13 +194,20 @@ export function CoinsPacksCategoryPage({
       void loadCategoryProducts(true);
     });
     const unsubscribeSettings = subscribeToStoreSettings(() => {
-      void loadCategoryProducts(true);
+      void getStoreSettings()
+        .then((cfg) => {
+          setSettings(cfg);
+          if (!cfg.store_settings.ios_enabled && selectedPlatform !== 'android') {
+            setSelectedPlatform('android');
+          }
+        })
+        .catch(() => {});
     });
     return () => {
       unsubscribeProducts();
       unsubscribeSettings();
     };
-  }, [loadCategoryProducts]);
+  }, [loadCategoryProducts, selectedPlatform]);
 
   return (
     <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4">
@@ -302,37 +338,49 @@ export function CoinsPacksCategoryPage({
         onResume={handleResumeActiveOrder}
       />
 
-      <StorePurchaseModal
-        product={selectedProduct}
-        settings={settings}
-        onClose={() => setSelectedProduct(null)}
-        onOrderCreated={(paymentRequestId) => {
-          setSelectedProduct(null);
-          setWaitingPaymentOrderRef(paymentRequestId);
-        }}
-      />
+      {(hasOpenedPurchaseModal ||
+        hasOpenedWaitingModal ||
+        hasOpenedOrderTracker) && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          {hasOpenedPurchaseModal && (
+            <StorePurchaseModal
+              product={selectedProduct}
+              settings={settings}
+              onClose={() => setSelectedProduct(null)}
+              onOrderCreated={(paymentRequestId) => {
+                setSelectedProduct(null);
+                setWaitingPaymentOrderRef(paymentRequestId);
+              }}
+            />
+          )}
 
-      <PaymentVerificationWaitingModal
-        open={Boolean(waitingPaymentOrderRef)}
-        orderRef={waitingPaymentOrderRef}
-        onAdvanceToOrder={(nextRef) => {
-          setWaitingPaymentOrderRef(null);
-          setResumeOrderRef(nextRef);
-          setOrderTrackerOpen(true);
-        }}
-        onClose={() => setWaitingPaymentOrderRef(null)}
-      />
+          {hasOpenedWaitingModal && (
+            <PaymentVerificationWaitingModal
+              open={Boolean(waitingPaymentOrderRef)}
+              orderRef={waitingPaymentOrderRef}
+              onAdvanceToOrder={(nextRef) => {
+                setWaitingPaymentOrderRef(null);
+                setResumeOrderRef(nextRef);
+                setOrderTrackerOpen(true);
+              }}
+              onClose={() => setWaitingPaymentOrderRef(null)}
+            />
+          )}
 
-      <CustomerOrderTrackingModal
-        open={orderTrackerOpen}
-        onClose={() => {
-          setOrderTrackerOpen(false);
-          setResumeOrderRef(null);
-        }}
-        products={products}
-        settings={settings}
-        initialOrderRef={resumeOrderRef}
-      />
+          {hasOpenedOrderTracker && (
+            <CustomerOrderTrackingModal
+              open={orderTrackerOpen}
+              onClose={() => {
+                setOrderTrackerOpen(false);
+                setResumeOrderRef(null);
+              }}
+              products={products}
+              settings={settings}
+              initialOrderRef={resumeOrderRef}
+            />
+          )}
+        </Suspense>
+      )}
     </div>
   );
 }

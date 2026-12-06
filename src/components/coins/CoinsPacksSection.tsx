@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Briefcase,
   Coins,
@@ -8,6 +8,7 @@ import {
   Tag,
   User,
 } from 'lucide-react';
+import { ModalLoadingFallback } from '../LoadingFallback';
 import { useAuth } from '../../context/AuthContext';
 import { useActiveResumableOrder } from '../../hooks/useActiveResumableOrder';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -27,17 +28,33 @@ import type {
   StoreProduct,
   StoreSettingsBundle,
 } from '../../types/database';
-import { CustomerOrderTrackingModal } from './CustomerOrderTrackingModal';
-import { PaymentVerificationWaitingModal } from './OrderFlowSubModals';
 import { OrderResumeBar } from './OrderResumeBar';
 import { StoreProductCard } from './StoreProductCard';
-import { StorePurchaseModal } from './StorePurchaseModal';
+
+const CustomerOrderTrackingModal = lazy(() =>
+  import('./CustomerOrderTrackingModal').then((m) => ({
+    default: m.CustomerOrderTrackingModal,
+  }))
+);
+const PaymentVerificationWaitingModal = lazy(() =>
+  import('./OrderFlowSubModals').then((m) => ({
+    default: m.PaymentVerificationWaitingModal,
+  }))
+);
+const StorePurchaseModal = lazy(() =>
+  import('./StorePurchaseModal').then((m) => ({
+    default: m.StorePurchaseModal,
+  }))
+);
 
 interface CoinsPacksSectionProps {
   onOpenCategory?: (category: 'discount' | 'coins' | 'player') => void;
   onOpenAdmin: () => void;
   onOpenEmployeeDashboard?: () => void;
   isExternalOrderModalOpen?: boolean;
+  externalSettings?: StoreSettingsBundle;
+  onRefreshSettings?: () => Promise<StoreSettingsBundle | null | void>;
+  isActive?: boolean;
 }
 
 function AndroidLogo({ className = 'w-4 h-4' }: { className?: string }) {
@@ -71,12 +88,17 @@ export function CoinsPacksSection({
   onOpenAdmin,
   onOpenEmployeeDashboard,
   isExternalOrderModalOpen = false,
+  externalSettings,
+  onRefreshSettings,
+  isActive = true,
 }: CoinsPacksSectionProps) {
   const { user, isAdmin, isEmployee } = useAuth();
   const [products, setProducts] = useState<StoreProduct[]>([]);
-  const [settings, setSettings] = useState<StoreSettingsBundle>(
+  const [internalSettings, setInternalSettings] = useState<StoreSettingsBundle>(
     DEFAULT_SETTINGS_BUNDLE
   );
+  const hasExternalSettings = externalSettings !== undefined;
+  const settings = externalSettings ?? internalSettings;
   const [selectedPlatform, setSelectedPlatform] =
     useState<StorePlatform>('android');
   const userChosePlatformRef = useRef(false);
@@ -91,7 +113,26 @@ export function CoinsPacksSection({
   const [waitingPaymentOrderRef, setWaitingPaymentOrderRef] = useState<
     string | null
   >(null);
+  const [hasOpenedPurchaseModal, setHasOpenedPurchaseModal] = useState(false);
+  const [hasOpenedWaitingModal, setHasOpenedWaitingModal] = useState(false);
+  const [hasOpenedOrderTracker, setHasOpenedOrderTracker] = useState(false);
   const lastFocusRefreshRef = useRef<number>(0);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const productsDirtyRef = useRef(false);
+  const settingsDirtyRef = useRef(false);
+
+  useEffect(() => {
+    if (selectedProduct) setHasOpenedPurchaseModal(true);
+  }, [selectedProduct]);
+
+  useEffect(() => {
+    if (waitingPaymentOrderRef) setHasOpenedWaitingModal(true);
+  }, [waitingPaymentOrderRef]);
+
+  useEffect(() => {
+    if (orderTrackerOpen) setHasOpenedOrderTracker(true);
+  }, [orderTrackerOpen]);
 
   const isAnyOrderModalOpen =
     orderTrackerOpen ||
@@ -102,6 +143,7 @@ export function CoinsPacksSection({
   const { activeOrder } = useActiveResumableOrder({
     userId: user?.id ?? null,
     isModalOpen: isAnyOrderModalOpen,
+    enabled: isActive,
   });
 
   const handleResumeActiveOrder = useCallback(() => {
@@ -116,8 +158,7 @@ export function CoinsPacksSection({
     setOrderTrackerOpen(true);
   }, [activeOrder]);
 
-  const applySettings = useCallback((cfg: StoreSettingsBundle) => {
-    setSettings(cfg);
+  const applyPlatformFromSettings = useCallback((cfg: StoreSettingsBundle) => {
     if (!cfg.store_settings.ios_enabled) {
       setSelectedPlatform('android');
       userChosePlatformRef.current = false;
@@ -125,6 +166,20 @@ export function CoinsPacksSection({
       setSelectedPlatform(cfg.store_settings.default_platform);
     }
   }, []);
+
+  const applySettings = useCallback(
+    (cfg: StoreSettingsBundle) => {
+      setInternalSettings(cfg);
+      applyPlatformFromSettings(cfg);
+    },
+    [applyPlatformFromSettings]
+  );
+
+  useEffect(() => {
+    if (externalSettings) {
+      applyPlatformFromSettings(externalSettings);
+    }
+  }, [externalSettings, applyPlatformFromSettings]);
 
   const loadProducts = useCallback(
     async (silent = false) => {
@@ -140,14 +195,21 @@ export function CoinsPacksSection({
       setError(null);
 
       try {
-        const [data, cfg] = await Promise.all([
-          getStoreProducts({
+        if (hasExternalSettings) {
+          const data = await getStoreProducts({
             includeInactive: false,
-          }),
-          getStoreSettings(),
-        ]);
-        setProducts(data);
-        applySettings(cfg);
+          });
+          setProducts(data);
+        } else {
+          const [data, cfg] = await Promise.all([
+            getStoreProducts({
+              includeInactive: false,
+            }),
+            getStoreSettings(),
+          ]);
+          setProducts(data);
+          applySettings(cfg);
+        }
       } catch (err) {
         setError(
           toReadableStoreError(err, 'Unable to load Coins & Player products.')
@@ -157,7 +219,7 @@ export function CoinsPacksSection({
         setRefreshing(false);
       }
     },
-    [applySettings]
+    [applySettings, hasExternalSettings]
   );
 
   useEffect(() => {
@@ -167,24 +229,51 @@ export function CoinsPacksSection({
 
   useEffect(() => {
     const unsubProducts = subscribeToStoreProducts(() => {
+      if (!isActiveRef.current) {
+        productsDirtyRef.current = true;
+        return;
+      }
       void loadProducts(true);
     });
-    const unsubSettings = subscribeToStoreSettings(() => {
-      void getStoreSettings().then(applySettings);
-    });
+    const unsubSettings = hasExternalSettings
+      ? null
+      : subscribeToStoreSettings(() => {
+          if (!isActiveRef.current) {
+            settingsDirtyRef.current = true;
+            return;
+          }
+          void getStoreSettings().then(applySettings);
+        });
     const handleFocus = () => {
+      if (!isActiveRef.current) return;
       const now = Date.now();
       if (now - lastFocusRefreshRef.current < 10_000) return;
       lastFocusRefreshRef.current = now;
-      void getStoreSettings().then(applySettings);
+      if (onRefreshSettings) {
+        void onRefreshSettings();
+      } else {
+        void getStoreSettings().then(applySettings);
+      }
     };
     window.addEventListener('focus', handleFocus);
     return () => {
       unsubProducts();
-      unsubSettings();
+      unsubSettings?.();
       window.removeEventListener('focus', handleFocus);
     };
-  }, [loadProducts, applySettings]);
+  }, [loadProducts, applySettings, hasExternalSettings, onRefreshSettings]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    if (productsDirtyRef.current) {
+      productsDirtyRef.current = false;
+      void loadProducts(true);
+    }
+    if (!hasExternalSettings && settingsDirtyRef.current) {
+      settingsDirtyRef.current = false;
+      void getStoreSettings().then(applySettings);
+    }
+  }, [isActive, hasExternalSettings, loadProducts, applySettings]);
 
   const webCopy = settings.website_content;
   const storeCfg = settings.store_settings;
@@ -485,38 +574,50 @@ export function CoinsPacksSection({
       />
 
       {/* Unified PRQ -> SHP Checkout Modal */}
-      <StorePurchaseModal
-        product={selectedProduct}
-        settings={settings}
-        onClose={() => setSelectedProduct(null)}
-        onOrderCreated={(paymentRequestId) => {
-          setSelectedProduct(null);
-          setWaitingPaymentOrderRef(paymentRequestId);
-        }}
-      />
+      {hasOpenedPurchaseModal && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <StorePurchaseModal
+            product={selectedProduct}
+            settings={settings}
+            onClose={() => setSelectedProduct(null)}
+            onOrderCreated={(paymentRequestId) => {
+              setSelectedProduct(null);
+              setWaitingPaymentOrderRef(paymentRequestId);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <PaymentVerificationWaitingModal
-        open={Boolean(waitingPaymentOrderRef)}
-        orderRef={waitingPaymentOrderRef}
-        onAdvanceToOrder={(nextRef) => {
-          setWaitingPaymentOrderRef(null);
-          setResumeOrderRef(nextRef);
-          setOrderTrackerOpen(true);
-        }}
-        onClose={() => setWaitingPaymentOrderRef(null)}
-      />
+      {hasOpenedWaitingModal && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <PaymentVerificationWaitingModal
+            open={Boolean(waitingPaymentOrderRef)}
+            orderRef={waitingPaymentOrderRef}
+            onAdvanceToOrder={(nextRef) => {
+              setWaitingPaymentOrderRef(null);
+              setResumeOrderRef(nextRef);
+              setOrderTrackerOpen(true);
+            }}
+            onClose={() => setWaitingPaymentOrderRef(null)}
+          />
+        </Suspense>
+      )}
 
       {/* Canonical Customer Order Tracking & Queue Flow */}
-      <CustomerOrderTrackingModal
-        open={orderTrackerOpen}
-        onClose={() => {
-          setOrderTrackerOpen(false);
-          setResumeOrderRef(null);
-        }}
-        products={products}
-        settings={settings}
-        initialOrderRef={resumeOrderRef}
-      />
+      {hasOpenedOrderTracker && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <CustomerOrderTrackingModal
+            open={orderTrackerOpen}
+            onClose={() => {
+              setOrderTrackerOpen(false);
+              setResumeOrderRef(null);
+            }}
+            products={products}
+            settings={settings}
+            initialOrderRef={resumeOrderRef}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

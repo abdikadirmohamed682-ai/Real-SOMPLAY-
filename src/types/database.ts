@@ -142,6 +142,7 @@ export interface PaymentConfigSettings {
 export interface StoreConfigSettings {
   store_name: string;
   support_note: string;
+  whatsapp_support_url: string;
   default_platform: StorePlatform;
   ios_coming_soon_label: string;
   ios_enabled: boolean;

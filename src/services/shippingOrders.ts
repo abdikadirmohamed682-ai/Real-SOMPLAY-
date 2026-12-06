@@ -31,7 +31,8 @@ export type ShippingOrderStatus =
   | 'incomplete_order'
   | 'escalated_to_support'
   | 'refund_pending'
-  | 'refunded';
+  | 'refunded'
+  | 'refund_rejected';
 
 export type EmailVerificationStatus =
   | 'not_submitted'
@@ -797,27 +798,56 @@ export async function completeShippingOrder(params: {
   return data as { shipping_order_id: string; status: string };
 }
 
+const shippingSyncListeners = new Set<() => void>();
+let shippingSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
+  null;
+let shippingSyncDebounceTimer: number | null = null;
+
 export function subscribeToShippingSyncSignals(
   onSignal: () => void
 ): () => void {
   const client = supabase;
   if (!client) return () => {};
 
-  const channel = client
-    .channel(createRealtimeChannelName('shipping-sync-signals'))
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'order_sync_signals',
-        filter: 'domain=eq.shipping',
-      },
-      () => onSignal()
-    )
-    .subscribe();
+  shippingSyncListeners.add(onSignal);
+
+  if (!shippingSyncChannel) {
+    shippingSyncChannel = client
+      .channel(createRealtimeChannelName('shipping-sync-signals'))
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'order_sync_signals',
+          filter: 'domain=eq.shipping',
+        },
+        () => {
+          if (shippingSyncDebounceTimer !== null) {
+            window.clearTimeout(shippingSyncDebounceTimer);
+          }
+          shippingSyncDebounceTimer = window.setTimeout(() => {
+            shippingSyncDebounceTimer = null;
+            for (const listener of Array.from(shippingSyncListeners)) {
+              listener();
+            }
+          }, 250);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    void client.removeChannel(channel);
+    shippingSyncListeners.delete(onSignal);
+    if (shippingSyncListeners.size === 0) {
+      if (shippingSyncDebounceTimer !== null) {
+        window.clearTimeout(shippingSyncDebounceTimer);
+        shippingSyncDebounceTimer = null;
+      }
+      if (shippingSyncChannel) {
+        void client.removeChannel(shippingSyncChannel);
+        shippingSyncChannel = null;
+      }
+    }
   };
 }

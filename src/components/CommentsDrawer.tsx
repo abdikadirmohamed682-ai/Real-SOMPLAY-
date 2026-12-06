@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Send, Trash2, X } from 'lucide-react';
 import { formatRelativeTime } from '../lib/formatters';
 import {
   addPostComment,
   deletePostComment,
-  getPostComments,
+  getPostCommentsPage,
+  type PostCursor,
 } from '../services/posts';
 import type { PostComment, PostWithRelations } from '../types/database';
 import { Avatar } from './Avatar';
@@ -18,6 +19,8 @@ interface CommentsDrawerProps {
   onRequireAuth: (reason: string) => void;
 }
 
+const COMMENTS_PAGE_SIZE = 20;
+
 export function CommentsDrawer({
   post,
   currentUserId,
@@ -27,19 +30,39 @@ export function CommentsDrawer({
   onRequireAuth,
 }: CommentsDrawerProps) {
   const [comments, setComments] = useState<PostComment[]>([]);
+  const [hasOlderComments, setHasOlderComments] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [content, setContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const oldestCursorRef = useRef<PostCursor | null>(null);
+  const loadingOlderRef = useRef(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const commentsEndRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
+    commentsEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+  }, []);
 
   useEffect(() => {
     let active = true;
+    oldestCursorRef.current = null;
+    loadingOlderRef.current = false;
+    setHasOlderComments(false);
+
     const load = async () => {
       setLoading(true);
       setError(null);
       try {
-        const list = await getPostComments(post.id);
-        if (active) setComments(list);
+        const page = await getPostCommentsPage(post.id, {
+          limit: COMMENTS_PAGE_SIZE,
+        });
+        if (!active) return;
+        setComments(page.comments);
+        setHasOlderComments(page.hasMore);
+        oldestCursorRef.current = page.oldestCursor;
+        window.requestAnimationFrame(() => scrollToBottom('auto'));
       } catch (err) {
         if (active) {
           setError(
@@ -54,7 +77,49 @@ export function CommentsDrawer({
     return () => {
       active = false;
     };
-  }, [post.id]);
+  }, [post.id, scrollToBottom]);
+
+  const handleLoadOlderComments = useCallback(async () => {
+    if (
+      loadingOlderRef.current ||
+      !hasOlderComments ||
+      !oldestCursorRef.current
+    ) {
+      return;
+    }
+    const container = scrollContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    const prevScrollTop = container?.scrollTop ?? 0;
+
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    setError(null);
+    try {
+      const page = await getPostCommentsPage(post.id, {
+        limit: COMMENTS_PAGE_SIZE,
+        beforeCursor: oldestCursorRef.current,
+      });
+      oldestCursorRef.current = page.oldestCursor;
+      setHasOlderComments(page.hasMore);
+      setComments((prev) => {
+        const seen = new Set(prev.map((c) => c.id));
+        const uniqueOlder = page.comments.filter((c) => !seen.has(c.id));
+        return [...uniqueOlder, ...prev];
+      });
+      window.requestAnimationFrame(() => {
+        if (!container) return;
+        const delta = container.scrollHeight - prevScrollHeight;
+        container.scrollTop = prevScrollTop + delta;
+      });
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to load older comments.'
+      );
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [hasOlderComments, post.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,6 +139,7 @@ export function CommentsDrawer({
       setComments((prev) => [...prev, created]);
       setContent('');
       onCommentCountChange(post.id, 1);
+      window.requestAnimationFrame(() => scrollToBottom('smooth'));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to post comment.');
     } finally {
@@ -121,71 +187,106 @@ export function CommentsDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div
+          ref={scrollContainerRef}
+          onScroll={(e) => {
+            if (
+              !loading &&
+              !loadingOlderRef.current &&
+              hasOlderComments &&
+              e.currentTarget.scrollTop <= 60
+            ) {
+              void handleLoadOlderComments();
+            }
+          }}
+          className="flex-1 overflow-y-auto px-5 py-4 space-y-4"
+        >
           {loading ? (
             <p className="text-sm text-[#6B7280] py-6 text-center">
               Loading comments...
             </p>
-          ) : error ? (
+          ) : error && comments.length === 0 ? (
             <p className="text-sm text-[#D90429] py-4 text-center">{error}</p>
           ) : comments.length === 0 ? (
             <p className="text-sm text-[#6B7280] py-8 text-center">
               No comments yet. Start the discussion.
             </p>
           ) : (
-            comments.map((comment) => (
-              <div key={comment.id} className="flex items-start gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenProfile(comment.author.id);
-                  }}
-                  className="shrink-0"
-                >
-                  <Avatar
-                    src={comment.author.avatar_url}
-                    name={comment.author.username}
-                    size="xs"
-                  />
-                </button>
+            <>
+              {error && (
+                <p className="text-xs text-[#D90429] text-center">{error}</p>
+              )}
 
-                <div className="flex-1 min-w-0 bg-[#F8F9FA] rounded-2xl px-3.5 py-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenProfile(comment.author.id);
-                        }}
-                        className="font-display text-xs font-bold text-[#111827] truncate hover:underline"
-                      >
-                        {comment.author.username}
-                      </button>
-                      <span className="text-[11px] text-[#6B7280] tabular-nums shrink-0">
-                        {formatRelativeTime(comment.created_at)}
-                      </span>
-                    </div>
-
-                    {comment.author_id === currentUserId && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteComment(comment.id)}
-                        aria-label="Delete comment"
-                        className="text-[#6B7280] hover:text-[#D90429] p-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                  <p className="mt-1 text-sm text-[#111827] break-words whitespace-pre-wrap">
-                    {comment.content}
-                  </p>
+              {hasOlderComments && (
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadOlderComments()}
+                    disabled={loadingOlder}
+                    className="min-h-[34px] px-3.5 rounded-full border border-black/[0.1] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] disabled:opacity-50"
+                  >
+                    {loadingOlder
+                      ? 'Loading older comments...'
+                      : 'Load older comments'}
+                  </button>
                 </div>
-              </div>
-            ))
+              )}
+
+              {comments.map((comment) => (
+                <div key={comment.id} className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenProfile(comment.author.id);
+                    }}
+                    className="shrink-0"
+                  >
+                    <Avatar
+                      src={comment.author.avatar_url}
+                      name={comment.author.username}
+                      size="xs"
+                    />
+                  </button>
+
+                  <div className="flex-1 min-w-0 bg-[#F8F9FA] rounded-2xl px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenProfile(comment.author.id);
+                          }}
+                          className="font-display text-xs font-bold text-[#111827] truncate hover:underline"
+                        >
+                          {comment.author.username}
+                        </button>
+                        <span className="text-[11px] text-[#6B7280] tabular-nums shrink-0">
+                          {formatRelativeTime(comment.created_at)}
+                        </span>
+                      </div>
+
+                      {comment.author_id === currentUserId && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteComment(comment.id)}
+                          aria-label="Delete comment"
+                          className="text-[#6B7280] hover:text-[#D90429] p-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="mt-1 text-sm text-[#111827] break-words whitespace-pre-wrap">
+                      {comment.content}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </>
           )}
+          <div ref={commentsEndRef} />
         </div>
 
         {currentUserId ? (

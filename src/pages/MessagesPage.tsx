@@ -8,12 +8,14 @@ import {
   formatPresenceLabel,
 } from '../lib/formatters';
 import {
-  getConversationMessages,
-  getUserConversations,
+  getConversationMessagesPage,
+  getUnreadMessagesCount,
+  getUserConversationsPage,
   markConversationRead,
   sendDirectMessage,
   subscribeToConversationMessages,
-  subscribeToInboxUpdates,
+  type InboxUpdateMeta,
+  type MessageCursor,
 } from '../services/messages';
 import type { ConversationSummary, DirectMessage } from '../types/database';
 
@@ -21,7 +23,8 @@ interface MessagesPageProps {
   selectedConversationId: string | null;
   onSelectConversation: (conversationId: string | null) => void;
   onOpenProfile: (userId: string) => void;
-  onInboxChanged: () => void;
+  onUnreadCountChange: (count: number) => void;
+  inboxSyncSignal?: { seq: number; meta?: InboxUpdateMeta };
   onOpenAuth: (step: 'login' | 'signup') => void;
 }
 
@@ -29,17 +32,22 @@ export function MessagesPage({
   selectedConversationId,
   onSelectConversation,
   onOpenProfile,
-  onInboxChanged,
+  onUnreadCountChange,
+  inboxSyncSignal,
   onOpenAuth,
 }: MessagesPageProps) {
   const { user } = useAuth();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [hasMoreConversations, setHasMoreConversations] = useState(false);
+  const [loadingMoreConversations, setLoadingMoreConversations] = useState(false);
   const [loadingInbox, setLoadingInbox] = useState(Boolean(user));
   const [inboxError, setInboxError] = useState<string | null>(null);
 
   // Active thread state
   const [messages, setMessages] = useState<DirectMessage[]>([]);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
   const [threadError, setThreadError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -48,15 +56,31 @@ export function MessagesPage({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const inboxInFlightRef = useRef<Promise<void> | null>(null);
+  const lastSyncSeqRef = useRef<number>(inboxSyncSignal?.seq ?? 0);
+  const selectedConversationIdRef = useRef(selectedConversationId);
+  selectedConversationIdRef.current = selectedConversationId;
+  const globalUnreadRef = useRef(0);
+  const hasMoreConversationsRef = useRef(false);
+  hasMoreConversationsRef.current = hasMoreConversations;
+  const conversationsRef = useRef<ConversationSummary[]>(conversations);
+  conversationsRef.current = conversations;
+  const oldestCursorRef = useRef<MessageCursor | null>(null);
+  const loadingOlderRef = useRef(false);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
   }, []);
 
+  const CONVERSATION_PAGE_SIZE = 25;
+  const MESSAGE_PAGE_SIZE = 50;
+
   const loadInbox = useCallback(
     async (silent = false) => {
       if (!user) {
         setConversations([]);
+        setHasMoreConversations(false);
+        globalUnreadRef.current = 0;
+        onUnreadCountChange(0);
         setLoadingInbox(false);
         return;
       }
@@ -67,8 +91,23 @@ export function MessagesPage({
       setInboxError(null);
       const task = (async () => {
         try {
-          const list = await getUserConversations(user.id);
+          const { conversations: list, hasMore } =
+            await getUserConversationsPage(user.id, {
+              limit: CONVERSATION_PAGE_SIZE,
+              offset: 0,
+              unreadOnly: filter === 'unread',
+            });
           setConversations(list);
+          setHasMoreConversations(hasMore);
+          if (!hasMore && filter === 'all') {
+            const total = list.reduce((sum, c) => sum + c.unread_count, 0);
+            globalUnreadRef.current = total;
+            onUnreadCountChange(total);
+          } else {
+            const total = await getUnreadMessagesCount(user.id);
+            globalUnreadRef.current = total;
+            onUnreadCountChange(total);
+          }
         } catch (err) {
           setInboxError(
             err instanceof Error ? err.message : 'Unable to load conversations.'
@@ -81,44 +120,120 @@ export function MessagesPage({
       inboxInFlightRef.current = task;
       return task;
     },
-    [user]
+    [user, filter, onUnreadCountChange]
   );
+
+  const handleLoadMoreConversations = useCallback(async () => {
+    if (!user || loadingMoreConversations || !hasMoreConversations) return;
+    setLoadingMoreConversations(true);
+    try {
+      const { conversations: nextList, hasMore } =
+        await getUserConversationsPage(user.id, {
+          limit: CONVERSATION_PAGE_SIZE,
+          offset: conversations.length,
+          unreadOnly: filter === 'unread',
+        });
+      setConversations((prev) => {
+        const seen = new Set(prev.map((c) => c.id));
+        const merged = [...prev];
+        for (const item of nextList) {
+          if (!seen.has(item.id)) merged.push(item);
+        }
+        return merged;
+      });
+      setHasMoreConversations(hasMore);
+    } catch (err) {
+      setInboxError(
+        err instanceof Error ? err.message : 'Unable to load more conversations.'
+      );
+    } finally {
+      setLoadingMoreConversations(false);
+    }
+  }, [user, loadingMoreConversations, hasMoreConversations, conversations.length, filter]);
 
   useEffect(() => {
     void loadInbox(false);
   }, [loadInbox]);
 
   useEffect(() => {
-    if (!user) return;
-    const unsubscribe = subscribeToInboxUpdates(user.id, () => {
-      void loadInbox(true);
-      onInboxChanged();
-    });
-    return unsubscribe;
-  }, [user, loadInbox, onInboxChanged]);
+    if (!user || !inboxSyncSignal || inboxSyncSignal.seq === lastSyncSeqRef.current) {
+      return;
+    }
+    lastSyncSeqRef.current = inboxSyncSignal.seq;
+    const meta = inboxSyncSignal.meta;
+    // Active thread updates are already handled by subscribeToConversationMessages
+    if (
+      meta?.conversationId &&
+      meta.conversationId === selectedConversationIdRef.current
+    ) {
+      return;
+    }
+    void loadInbox(true);
+  }, [user, inboxSyncSignal, loadInbox]);
 
   // Load selected conversation messages & subscribe to real-time updates
   useEffect(() => {
     if (!selectedConversationId || !user) {
       setMessages([]);
+      setHasOlderMessages(false);
+      oldestCursorRef.current = null;
+      loadingOlderRef.current = false;
       return;
     }
 
     let active = true;
+    oldestCursorRef.current = null;
+    loadingOlderRef.current = false;
+
+    const clearConversationUnread = (
+      convId: string,
+      incomingMessage?: DirectMessage
+    ) => {
+      const prevList = conversationsRef.current;
+      let clearedCount = 0;
+      const updated = prevList.map((c) => {
+        if (c.id !== convId) return c;
+        clearedCount = c.unread_count;
+        return incomingMessage
+          ? {
+              ...c,
+              last_message: incomingMessage,
+              updated_at: incomingMessage.created_at,
+              unread_count: 0,
+            }
+          : { ...c, unread_count: 0 };
+      });
+      const reordered = incomingMessage
+        ? [
+            ...updated.filter((c) => c.id === convId),
+            ...updated.filter((c) => c.id !== convId),
+          ]
+        : updated;
+      conversationsRef.current = reordered;
+      setConversations(reordered);
+
+      const nextTotal = hasMoreConversationsRef.current
+        ? Math.max(0, globalUnreadRef.current - clearedCount)
+        : reordered.reduce((total, c) => total + c.unread_count, 0);
+      globalUnreadRef.current = nextTotal;
+      onUnreadCountChange(nextTotal);
+    };
+
     const loadThread = async () => {
       setLoadingThread(true);
       setThreadError(null);
       try {
-        const list = await getConversationMessages(selectedConversationId);
+        const { messages: list, hasMore, nextCursor } =
+          await getConversationMessagesPage(selectedConversationId, {
+            limit: MESSAGE_PAGE_SIZE,
+          });
         if (!active) return;
         setMessages(list);
+        setHasOlderMessages(hasMore);
+        oldestCursorRef.current = nextCursor;
         await markConversationRead(selectedConversationId, user.id);
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === selectedConversationId ? { ...c, unread_count: 0 } : c
-          )
-        );
-        onInboxChanged();
+        if (!active) return;
+        clearConversationUnread(selectedConversationId);
         window.requestAnimationFrame(() => scrollToBottom('auto'));
       } catch (err) {
         if (active) {
@@ -142,7 +257,23 @@ export function MessagesPage({
         });
         if (incoming.sender_id !== user.id) {
           void markConversationRead(selectedConversationId, user.id);
-          onInboxChanged();
+          clearConversationUnread(selectedConversationId, incoming);
+        } else {
+          setConversations((prev) => {
+            const updated = prev.map((c) =>
+              c.id === selectedConversationId
+                ? {
+                    ...c,
+                    last_message: incoming,
+                    updated_at: incoming.created_at,
+                  }
+                : c
+            );
+            return [
+              ...updated.filter((c) => c.id === selectedConversationId),
+              ...updated.filter((c) => c.id !== selectedConversationId),
+            ];
+          });
         }
         window.requestAnimationFrame(() => scrollToBottom('smooth'));
       }
@@ -152,7 +283,55 @@ export function MessagesPage({
       active = false;
       unsubscribe();
     };
-  }, [selectedConversationId, user, onInboxChanged, scrollToBottom]);
+  }, [selectedConversationId, user, onUnreadCountChange, scrollToBottom]);
+
+  const handleLoadOlderMessages = useCallback(async () => {
+    const cursor = oldestCursorRef.current;
+    if (
+      !selectedConversationId ||
+      loadingOlderRef.current ||
+      loadingOlderMessages ||
+      !hasOlderMessages ||
+      !cursor
+    ) {
+      return;
+    }
+    const container = scrollContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    const prevScrollTop = container?.scrollTop ?? 0;
+
+    loadingOlderRef.current = true;
+    setLoadingOlderMessages(true);
+    try {
+      const {
+        messages: older,
+        hasMore,
+        nextCursor,
+      } = await getConversationMessagesPage(selectedConversationId, {
+        limit: MESSAGE_PAGE_SIZE,
+        cursor,
+      });
+      oldestCursorRef.current = nextCursor;
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const uniqueOlder = older.filter((m) => !seen.has(m.id));
+        return [...uniqueOlder, ...prev];
+      });
+      setHasOlderMessages(hasMore);
+      window.requestAnimationFrame(() => {
+        if (!container) return;
+        const delta = container.scrollHeight - prevScrollHeight;
+        container.scrollTop = prevScrollTop + delta;
+      });
+    } catch (err) {
+      setThreadError(
+        err instanceof Error ? err.message : 'Unable to load older messages.'
+      );
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlderMessages(false);
+    }
+  }, [selectedConversationId, loadingOlderMessages, hasOlderMessages]);
 
   // Keep latest message visible when mobile soft keyboard resizes visualViewport
   useEffect(() => {
@@ -185,13 +364,17 @@ export function MessagesPage({
         if (prev.some((m) => m.id === sent.id)) return prev;
         return [...prev, sent];
       });
-      setConversations((prev) =>
-        prev.map((c) =>
+      setConversations((prev) => {
+        const updated = prev.map((c) =>
           c.id === selectedConversationId
             ? { ...c, last_message: sent, updated_at: sent.created_at }
             : c
-        )
-      );
+        );
+        return [
+          ...updated.filter((c) => c.id === selectedConversationId),
+          ...updated.filter((c) => c.id !== selectedConversationId),
+        ];
+      });
       setDraft('');
       window.requestAnimationFrame(() => scrollToBottom('smooth'));
     } catch (err) {
@@ -385,62 +568,79 @@ export function MessagesPage({
               </p>
             </div>
           ) : (
-            filteredConversations.map((conv) => {
-              const isSelected = conv.id === selectedConversationId;
-              return (
-                <button
-                  key={conv.id}
-                  type="button"
-                  onClick={() => onSelectConversation(conv.id)}
-                  className={`w-full px-4 py-3.5 flex items-center gap-3 text-left transition-colors ${
-                    isSelected
-                      ? 'bg-[#D90429]/[0.05]'
-                      : 'hover:bg-[#F8F9FA]'
-                  }`}
-                >
-                  <Avatar
-                    src={conv.other_user.avatar_url}
-                    name={conv.other_user.username}
-                    size="md"
-                  />
+            <>
+              {filteredConversations.map((conv) => {
+                const isSelected = conv.id === selectedConversationId;
+                return (
+                  <button
+                    key={conv.id}
+                    type="button"
+                    onClick={() => onSelectConversation(conv.id)}
+                    className={`w-full px-4 py-3.5 flex items-center gap-3 text-left transition-colors ${
+                      isSelected
+                        ? 'bg-[#D90429]/[0.05]'
+                        : 'hover:bg-[#F8F9FA]'
+                    }`}
+                  >
+                    <Avatar
+                      src={conv.other_user.avatar_url}
+                      name={conv.other_user.username}
+                      size="md"
+                    />
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-[15px] font-bold text-[#111827] truncate">
-                        {conv.other_user.username}
-                      </span>
-                      <span className="text-xs text-[#6B7280] tabular-nums shrink-0">
-                        {conv.last_message
-                          ? formatMessageTimestamp(conv.last_message.created_at)
-                          : formatMessageTimestamp(conv.updated_at)}
-                      </span>
-                    </div>
-
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <p
-                        className={`text-xs truncate ${
-                          conv.unread_count > 0
-                            ? 'font-semibold text-[#111827]'
-                            : 'text-[#6B7280]'
-                        }`}
-                      >
-                        {conv.last_message
-                          ? conv.last_message.sender_id === user?.id
-                            ? `You: ${conv.last_message.content}`
-                            : conv.last_message.content
-                          : 'Start the conversation'}
-                      </p>
-
-                      {conv.unread_count > 0 && (
-                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#D90429] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shrink-0">
-                          {conv.unread_count}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-[15px] font-bold text-[#111827] truncate">
+                          {conv.other_user.username}
                         </span>
-                      )}
+                        <span className="text-xs text-[#6B7280] tabular-nums shrink-0">
+                          {conv.last_message
+                            ? formatMessageTimestamp(conv.last_message.created_at)
+                            : formatMessageTimestamp(conv.updated_at)}
+                        </span>
+                      </div>
+
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <p
+                          className={`text-xs truncate ${
+                            conv.unread_count > 0
+                              ? 'font-semibold text-[#111827]'
+                              : 'text-[#6B7280]'
+                          }`}
+                        >
+                          {conv.last_message
+                            ? conv.last_message.sender_id === user?.id
+                              ? `You: ${conv.last_message.content}`
+                              : conv.last_message.content
+                            : 'Start the conversation'}
+                        </p>
+
+                        {conv.unread_count > 0 && (
+                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#D90429] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shrink-0">
+                            {conv.unread_count}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                </button>
-              );
-            })
+                  </button>
+                );
+              })}
+
+              {hasMoreConversations && (
+                <div className="p-3 text-center">
+                  <button
+                    type="button"
+                    onClick={() => void handleLoadMoreConversations()}
+                    disabled={loadingMoreConversations}
+                    className="min-h-[38px] px-4 rounded-xl border border-black/[0.1] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] disabled:opacity-50"
+                  >
+                    {loadingMoreConversations
+                      ? 'Loading...'
+                      : 'Load more conversations'}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -496,6 +696,16 @@ export function MessagesPage({
           {/* Scrollable Message Area */}
           <div
             ref={scrollContainerRef}
+            onScroll={(e) => {
+              if (
+                !loadingThread &&
+                !loadingOlderRef.current &&
+                hasOlderMessages &&
+                e.currentTarget.scrollTop <= 100
+              ) {
+                void handleLoadOlderMessages();
+              }
+            }}
             className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-2.5"
           >
             {threadError && (
@@ -519,34 +729,51 @@ export function MessagesPage({
                 </p>
               </div>
             ) : (
-              messages.map((msg) => {
-                const isMine = msg.sender_id === user?.id;
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
-                  >
-                    <div
-                      className={`max-w-[78%] sm:max-w-[68%] rounded-2xl px-3.5 py-2.5 ${
-                        isMine
-                          ? 'bg-[#D90429] text-white rounded-br-md'
-                          : 'bg-white border border-black/[0.06] text-[#111827] rounded-bl-md'
-                      }`}
+              <>
+                {hasOlderMessages && (
+                  <div className="pb-2 text-center">
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadOlderMessages()}
+                      disabled={loadingOlderMessages}
+                      className="min-h-[34px] px-3.5 rounded-full border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] disabled:opacity-50"
                     >
-                      <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-                        {msg.content}
-                      </p>
-                      <p
-                        className={`mt-1 text-[10px] tabular-nums text-right ${
-                          isMine ? 'text-white/80' : 'text-[#6B7280]'
+                      {loadingOlderMessages
+                        ? 'Loading older messages...'
+                        : 'Load older messages'}
+                    </button>
+                  </div>
+                )}
+
+                {messages.map((msg) => {
+                  const isMine = msg.sender_id === user?.id;
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                    >
+                      <div
+                        className={`max-w-[78%] sm:max-w-[68%] rounded-2xl px-3.5 py-2.5 ${
+                          isMine
+                            ? 'bg-[#D90429] text-white rounded-br-md'
+                            : 'bg-white border border-black/[0.06] text-[#111827] rounded-bl-md'
                         }`}
                       >
-                        {formatChatBubbleTime(msg.created_at)}
-                      </p>
+                        <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                          {msg.content}
+                        </p>
+                        <p
+                          className={`mt-1 text-[10px] tabular-nums text-right ${
+                            isMine ? 'text-white/80' : 'text-[#6B7280]'
+                          }`}
+                        >
+                          {formatChatBubbleTime(msg.created_at)}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                );
-              })
+                  );
+                })}
+              </>
             )}
             <div ref={messagesEndRef} />
           </div>

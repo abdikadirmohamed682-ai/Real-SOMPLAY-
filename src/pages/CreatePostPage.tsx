@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   BarChart2,
   ChevronLeft,
@@ -8,13 +8,16 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
-import {
-  PostImageCropModal,
-  type CropConfirmResult,
-  type CropState,
-} from '../components/PostImageCropModal';
+import { ModalLoadingFallback } from '../components/LoadingFallback';
+import type { CropConfirmResult, CropState } from '../components/PostImageCropModal';
 import { useAuth } from '../context/AuthContext';
 import { createPost } from '../services/posts';
+
+const PostImageCropModal = lazy(() =>
+  import('../components/PostImageCropModal').then((m) => ({
+    default: m.PostImageCropModal,
+  }))
+);
 
 interface CreatePostPageProps {
   onCancel: () => void;
@@ -370,13 +373,17 @@ export function CreatePostPage({
         </form>
       </div>
 
-      <PostImageCropModal
-        open={cropModalOpen}
-        sourceFile={cropTargetFile}
-        initialState={cropInitialState}
-        onCancel={handleCancelCrop}
-        onConfirm={handleConfirmCrop}
-      />
+      {cropModalOpen && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <PostImageCropModal
+            open={cropModalOpen}
+            sourceFile={cropTargetFile}
+            initialState={cropInitialState}
+            onCancel={handleCancelCrop}
+            onConfirm={handleConfirmCrop}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

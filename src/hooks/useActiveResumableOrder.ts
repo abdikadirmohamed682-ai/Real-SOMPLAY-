@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRealtimeChannelName, isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   getCustomerOrderBundle,
+  isCustomerOrderResumable,
   isCustomerOrderSummaryEnded,
-  isCustomerOrderTerminal,
   listMyCustomerOrders,
   listSavedCustomerOrders,
   type CustomerOrderBundle,
@@ -158,25 +158,48 @@ function formatStoreOrderResumeLabel(status: StoreOrderStatus): string {
   }
 }
 
+const RELEVANT_ORDER_STORAGE_KEYS = new Set([
+  'somplay_v2_customer_orders_v1',
+  'somplay_active_customer_orders_v1',
+]);
+
 export function useActiveResumableOrder(params: {
   userId: string | null;
   isModalOpen: boolean;
+  enabled?: boolean;
 }): {
   activeOrder: ActiveResumableOrder | null;
   refreshActiveOrder: () => Promise<void>;
 } {
-  const { userId, isModalOpen } = params;
+  const { userId, isModalOpen, enabled = true } = params;
   const [activeOrder, setActiveOrder] = useState<ActiveResumableOrder | null>(
     null
   );
+  const isModalOpenRef = useRef(isModalOpen);
+  isModalOpenRef.current = isModalOpen;
   const wasModalOpenRef = useRef(isModalOpen);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const wasEnabledRef = useRef(enabled);
+  const needsRefreshOnEnableRef = useRef(false);
   const inFlightRef = useRef<Promise<void> | null>(null);
   const lastFetchedAtRef = useRef(0);
+  const trackedEntityIdsRef = useRef<Set<string>>(new Set());
+  const hasWaitingQueueOrderRef = useRef(false);
 
   const runRefresh = useCallback(
     async (force = false) => {
       if (!isSupabaseConfigured) {
         setActiveOrder((prev) => (prev === null ? prev : null));
+        trackedEntityIdsRef.current = new Set();
+        hasWaitingQueueOrderRef.current = false;
+        return;
+      }
+
+      if (!enabledRef.current) {
+        if (force) {
+          needsRefreshOnEnableRef.current = true;
+        }
         return;
       }
 
@@ -194,6 +217,8 @@ export function useActiveResumableOrder(params: {
           lastFetchedAtRef.current = Date.now();
           const candidates: ActiveResumableOrder[] = [];
           const seenRefs = new Set<string>();
+          const nextTrackedIds = new Set<string>();
+          let hasWaitingQueue = false;
 
           // 1. Signed-in customer's queue orders (Migration 011/012)
           if (userId) {
@@ -203,6 +228,15 @@ export function useActiveResumableOrder(params: {
             for (const ord of myOrders) {
               seenRefs.add(ord.payment_request_id);
               if (ord.shipping_order_id) seenRefs.add(ord.shipping_order_id);
+              if (!isCustomerOrderSummaryEnded(ord)) {
+                nextTrackedIds.add(ord.payment_request_id);
+                if (ord.shipping_order_id) {
+                  nextTrackedIds.add(ord.shipping_order_id);
+                }
+                if (ord.queue_position !== null && ord.queue_position > 1) {
+                  hasWaitingQueue = true;
+                }
+              }
             }
             const activeAccountOrder = myOrders.find(
               (ord) => !isCustomerOrderSummaryEnded(ord)
@@ -238,7 +272,24 @@ export function useActiveResumableOrder(params: {
               )
             );
             for (const bundle of bundles) {
-              if (!bundle || isCustomerOrderTerminal(bundle)) continue;
+              if (!bundle || !isCustomerOrderResumable(bundle)) continue;
+              nextTrackedIds.add(bundle.payment_request.id);
+              if (bundle.shipping_order?.id) {
+                nextTrackedIds.add(bundle.shipping_order.id);
+                if (
+                  bundle.shipping_order.queue_bucket === 'active' &&
+                  bundle.shipping_order.queue_position !== null &&
+                  bundle.shipping_order.queue_position > 1
+                ) {
+                  hasWaitingQueue = true;
+                }
+              }
+              for (const r of bundle.refund_requests) {
+                if (r.id) nextTrackedIds.add(r.id);
+              }
+              for (const t of bundle.support_tickets) {
+                if (t.id) nextTrackedIds.add(t.id);
+              }
               candidates.push({
                 kind: 'queue',
                 orderRef:
@@ -272,6 +323,7 @@ export function useActiveResumableOrder(params: {
                 clearSavedCustomerOrderToken(tok.productId);
                 continue;
               }
+              nextTrackedIds.add(found.id);
               candidates.push({
                 kind: 'store',
                 productId: found.product_id || tok.productId,
@@ -281,6 +333,9 @@ export function useActiveResumableOrder(params: {
               });
             }
           }
+
+          trackedEntityIdsRef.current = nextTrackedIds;
+          hasWaitingQueueOrderRef.current = hasWaitingQueue;
 
           if (candidates.length === 0) {
             setActiveOrder((prev) => (prev === null ? prev : null));
@@ -333,24 +388,55 @@ export function useActiveResumableOrder(params: {
     void runRefresh(true);
   }, [runRefresh]);
 
+  // Catch up quietly when re-enabled after tab inactivity
+  useEffect(() => {
+    const wasEnabled = wasEnabledRef.current;
+    wasEnabledRef.current = enabled;
+    if (!wasEnabled && enabled && !isModalOpenRef.current) {
+      const shouldForce = needsRefreshOnEnableRef.current;
+      needsRefreshOnEnableRef.current = false;
+      void runRefresh(shouldForce);
+    }
+  }, [enabled, runRefresh]);
+
   // Refresh immediately when an order modal closes so completed/updated orders reflect right away
   useEffect(() => {
     const wasOpen = wasModalOpenRef.current;
     wasModalOpenRef.current = isModalOpen;
     if (wasOpen && !isModalOpen) {
-      void runRefresh(true);
+      if (enabledRef.current) {
+        void runRefresh(true);
+      } else {
+        needsRefreshOnEnableRef.current = true;
+      }
     }
   }, [isModalOpen, runRefresh]);
 
-  // Focus, tab visibility, and local storage changes (throttled to coalesce double events)
+  // Focus, tab visibility, and relevant order localStorage changes
   useEffect(() => {
     const handleRefresh = () => {
-      if (document.visibilityState !== 'hidden' && !isModalOpen) {
+      if (
+        enabledRef.current &&
+        document.visibilityState !== 'hidden' &&
+        !isModalOpenRef.current
+      ) {
         void runRefresh(false);
       }
     };
-    const handleStorage = () => {
-      void runRefresh(true);
+    const handleStorage = (event: StorageEvent) => {
+      if (
+        event.key !== null &&
+        !RELEVANT_ORDER_STORAGE_KEYS.has(event.key)
+      ) {
+        return;
+      }
+      if (!enabledRef.current) {
+        needsRefreshOnEnableRef.current = true;
+        return;
+      }
+      if (!isModalOpenRef.current) {
+        void runRefresh(true);
+      }
     };
     window.addEventListener('focus', handleRefresh);
     window.addEventListener('storage', handleStorage);
@@ -360,12 +446,23 @@ export function useActiveResumableOrder(params: {
       window.removeEventListener('storage', handleStorage);
       document.removeEventListener('visibilitychange', handleRefresh);
     };
-  }, [isModalOpen, runRefresh]);
+  }, [runRefresh]);
 
-  // Realtime sync while an active order exists and modal is closed
+  // Realtime sync while an active order exists, modal is closed, and host section is active
   const hasActiveOrder = Boolean(activeOrder);
   useEffect(() => {
-    if (!isSupabaseConfigured || !hasActiveOrder || isModalOpen) return;
+    if (!isSupabaseConfigured || !hasActiveOrder || isModalOpen || !enabled) {
+      return;
+    }
+
+    let signalTimer: number | null = null;
+    const scheduleRefresh = () => {
+      if (signalTimer !== null) window.clearTimeout(signalTimer);
+      signalTimer = window.setTimeout(() => {
+        signalTimer = null;
+        void runRefresh(true);
+      }, 250);
+    };
 
     const client = supabase;
     const channel = client
@@ -374,8 +471,19 @@ export function useActiveResumableOrder(params: {
           .on(
             'postgres_changes',
             { event: 'INSERT', schema: 'public', table: 'order_sync_signals' },
-            () => {
-              void runRefresh(false);
+            (payload) => {
+              const row = (payload.new ?? null) as
+                | { domain?: string; entity_id?: string }
+                | null;
+              const entityId = row?.entity_id ? String(row.entity_id) : '';
+              const domain = row?.domain ? String(row.domain) : '';
+              if (entityId && trackedEntityIdsRef.current.has(entityId)) {
+                scheduleRefresh();
+                return;
+              }
+              if (hasWaitingQueueOrderRef.current && domain === 'shipping') {
+                scheduleRefresh();
+              }
             }
           )
           .subscribe()
@@ -388,12 +496,13 @@ export function useActiveResumableOrder(params: {
     }, 20_000);
 
     return () => {
+      if (signalTimer !== null) window.clearTimeout(signalTimer);
       window.clearInterval(interval);
       if (client && channel) {
         void client.removeChannel(channel);
       }
     };
-  }, [hasActiveOrder, isModalOpen, runRefresh]);
+  }, [hasActiveOrder, isModalOpen, enabled, runRefresh]);
 
   return { activeOrder, refreshActiveOrder };
 }

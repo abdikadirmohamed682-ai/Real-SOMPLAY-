@@ -106,7 +106,12 @@ export function buildUnifiedOrderMetrics(params: {
     ) {
       bucket = 'refund_completed';
     } else if (
-      (refund && refund.status !== 'rejected') ||
+      refund?.status === 'rejected' ||
+      shp?.status === 'refund_rejected'
+    ) {
+      bucket = 'cancelled';
+    } else if (
+      (refund && refund.status !== 'refund_failed') ||
       shp?.status === 'refund_pending'
     ) {
       bucket = 'refund_requested';
@@ -178,7 +183,12 @@ export function buildUnifiedOrderMetrics(params: {
     ) {
       bucket = 'refund_completed';
     } else if (
-      (refund && refund.status !== 'rejected') ||
+      refund?.status === 'rejected' ||
+      shp.status === 'refund_rejected'
+    ) {
+      bucket = 'cancelled';
+    } else if (
+      (refund && refund.status !== 'refund_failed') ||
       shp.status === 'refund_pending'
     ) {
       bucket = 'refund_requested';

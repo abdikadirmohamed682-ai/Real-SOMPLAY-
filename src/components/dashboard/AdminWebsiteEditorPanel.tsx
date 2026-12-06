@@ -18,7 +18,9 @@ import {
   uploadStoreProductImage,
 } from '../../services/storage';
 import {
+  DEFAULT_WHATSAPP_SUPPORT_URL,
   getAdminStoreSettings,
+  isValidWhatsAppSupportUrl,
   saveStoreSettings,
   toReadableStoreSettingsError,
 } from '../../services/storeManagement';
@@ -223,6 +225,10 @@ export function AdminWebsiteEditorPanel({
     const bannerUrl = draft.website_content.banner_image_url.trim();
     if (bannerUrl && !/^(https?:\/\/|\/(?!\/))/i.test(bannerUrl)) {
       return 'Banner Image URL must start with https://, http://, or /.';
+    }
+    const whatsappUrl = (draft.store_settings.whatsapp_support_url ?? '').trim();
+    if (whatsappUrl && !isValidWhatsAppSupportUrl(whatsappUrl)) {
+      return 'Customer Support WhatsApp Link must be a valid https:// WhatsApp URL (wa.me, api.whatsapp.com, chat.whatsapp.com, or web.whatsapp.com).';
     }
     return null;
   };
@@ -915,6 +921,31 @@ export function AdminWebsiteEditorPanel({
                 <p className="text-[11px] text-[#6B7280]">
                   Shown to customers on the storefront and checkout/tracking
                   modals. Leave blank to hide.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Customer Support WhatsApp Link
+                </label>
+                <input
+                  type="url"
+                  value={draft.store_settings.whatsapp_support_url}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      store_settings: {
+                        ...prev.store_settings,
+                        whatsapp_support_url: e.target.value,
+                      },
+                    }))
+                  }
+                  placeholder={DEFAULT_WHATSAPP_SUPPORT_URL}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] font-mono"
+                />
+                <p className="text-[11px] text-[#6B7280]">
+                  Opened by the &ldquo;Contact Customer Support&rdquo; button on
+                  submitted, pending, and rejected refund screens. Leave blank
+                  to use {DEFAULT_WHATSAPP_SUPPORT_URL}.
                 </p>
               </div>
             </div>

@@ -366,29 +366,51 @@ export async function deleteStoreProduct(productId: string): Promise<void> {
   invalidateStoreProductsCache();
 }
 
+const storeProductsListeners = new Set<() => void>();
+let storeProductsSharedChannel: ReturnType<
+  NonNullable<typeof supabase>['channel']
+> | null = null;
+let storeProductsDebounceTimer: number | null = null;
+
 export function subscribeToStoreProducts(onUpdate: () => void): () => void {
   const client = supabase;
   if (!client) return () => {};
 
-  let debounceTimer: number | null = null;
-  const channel = client
-    .channel(createRealtimeChannelName('public-store-products'))
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'store_products' },
-      () => {
-        invalidateStoreProductsCache();
-        if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-        debounceTimer = window.setTimeout(() => {
-          debounceTimer = null;
-          onUpdate();
-        }, 200);
-      }
-    )
-    .subscribe();
+  storeProductsListeners.add(onUpdate);
+
+  if (!storeProductsSharedChannel) {
+    storeProductsSharedChannel = client
+      .channel(createRealtimeChannelName('public-store-products'))
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'store_products' },
+        () => {
+          invalidateStoreProductsCache();
+          if (storeProductsDebounceTimer !== null) {
+            window.clearTimeout(storeProductsDebounceTimer);
+          }
+          storeProductsDebounceTimer = window.setTimeout(() => {
+            storeProductsDebounceTimer = null;
+            for (const listener of Array.from(storeProductsListeners)) {
+              listener();
+            }
+          }, 200);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-    void client.removeChannel(channel);
+    storeProductsListeners.delete(onUpdate);
+    if (storeProductsListeners.size === 0) {
+      if (storeProductsDebounceTimer !== null) {
+        window.clearTimeout(storeProductsDebounceTimer);
+        storeProductsDebounceTimer = null;
+      }
+      if (storeProductsSharedChannel) {
+        void client.removeChannel(storeProductsSharedChannel);
+        storeProductsSharedChannel = null;
+      }
+    }
   };
 }

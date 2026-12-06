@@ -23,6 +23,8 @@ interface RawPostRow {
   created_at: string;
   updated_at: string;
   author: Profile;
+  post_likes?: Array<{ count: number }> | { count: number } | null;
+  post_comments?: Array<{ count: number }> | { count: number } | null;
   polls: Array<{
     id: string;
     post_id: string;
@@ -37,6 +39,17 @@ interface RawPostRow {
   }>;
 }
 
+function extractEmbeddedCount(value: unknown): number {
+  if (Array.isArray(value)) {
+    const first = value[0] as { count?: unknown } | undefined;
+    return Number(first?.count ?? 0) || 0;
+  }
+  if (value && typeof value === 'object') {
+    return Number((value as { count?: unknown }).count ?? 0) || 0;
+  }
+  return 0;
+}
+
 async function hydratePosts(
   rawPosts: RawPostRow[],
   currentUserId: string | null
@@ -48,15 +61,14 @@ async function hydratePosts(
     .flatMap((p) => p.polls ?? [])
     .map((poll) => poll.id);
 
-  const [likesRes, commentsRes, savesRes, pollResultsRes] = await Promise.all([
-    client
-      .from('post_likes')
-      .select('post_id, user_id')
-      .in('post_id', postIds),
-    client
-      .from('post_comments')
-      .select('post_id')
-      .in('post_id', postIds),
+  const [myLikesRes, savesRes, pollResultsRes] = await Promise.all([
+    currentUserId
+      ? client
+          .from('post_likes')
+          .select('post_id')
+          .eq('user_id', currentUserId)
+          .in('post_id', postIds)
+      : Promise.resolve({ data: [], error: null }),
     currentUserId
       ? client
           .from('saved_posts')
@@ -69,24 +81,13 @@ async function hydratePosts(
       : Promise.resolve({ data: [], error: null }),
   ]);
 
-  if (likesRes.error) throw likesRes.error;
-  if (commentsRes.error) throw commentsRes.error;
+  if (myLikesRes.error) throw myLikesRes.error;
   if (savesRes.error) throw savesRes.error;
   if (pollResultsRes.error) throw pollResultsRes.error;
 
-  const likesByPost = new Map<string, Set<string>>();
-  for (const row of likesRes.data ?? []) {
-    if (!likesByPost.has(row.post_id)) likesByPost.set(row.post_id, new Set());
-    likesByPost.get(row.post_id)!.add(row.user_id);
-  }
-
-  const commentsCountByPost = new Map<string, number>();
-  for (const row of commentsRes.data ?? []) {
-    commentsCountByPost.set(
-      row.post_id,
-      (commentsCountByPost.get(row.post_id) ?? 0) + 1
-    );
-  }
+  const likedSet = new Set<string>(
+    (myLikesRes.data ?? []).map((row: { post_id: string }) => row.post_id)
+  );
 
   const savedSet = new Set<string>(
     (savesRes.data ?? []).map((s: { post_id: string }) => s.post_id)
@@ -119,7 +120,6 @@ async function hydratePosts(
   }
 
   return rawPosts.map((post) => {
-    const likers = likesByPost.get(post.id);
     const rawPoll = post.polls?.[0] ?? null;
     let poll: PollWithDetails | null = null;
 
@@ -153,9 +153,9 @@ async function hydratePosts(
       created_at: post.created_at,
       updated_at: post.updated_at,
       author: post.author,
-      likes_count: likers?.size ?? 0,
-      comments_count: commentsCountByPost.get(post.id) ?? 0,
-      is_liked: currentUserId ? (likers?.has(currentUserId) ?? false) : false,
+      likes_count: extractEmbeddedCount(post.post_likes),
+      comments_count: extractEmbeddedCount(post.post_comments),
+      is_liked: currentUserId ? likedSet.has(post.id) : false,
       is_saved: savedSet.has(post.id),
       poll,
     };
@@ -165,6 +165,8 @@ async function hydratePosts(
 const POST_SELECT = `
   *,
   author:profiles!posts_author_id_fkey(${PUBLIC_PROFILE_COLUMNS}),
+  post_likes(count),
+  post_comments(count),
   polls(
     id,
     post_id,
@@ -179,19 +181,62 @@ const POST_SELECT = `
   )
 `;
 
-export async function getFeedPosts(
+export interface PostCursor {
+  createdAt: string;
+  id: string;
+}
+
+export interface PostsPageResult {
+  posts: PostWithRelations[];
+  hasMore: boolean;
+  nextCursor?: PostCursor | null;
+}
+
+function buildCompositeLtFilter(cursor: PostCursor): string {
+  return `created_at.lt."${cursor.createdAt}",and(created_at.eq."${cursor.createdAt}",id.lt.${cursor.id})`;
+}
+
+export async function getFeedPostsPage(
   currentUserId: string | null,
-  limit = 30
-): Promise<PostWithRelations[]> {
+  options?: { limit?: number; cursor?: PostCursor; beforeCreatedAt?: string }
+): Promise<PostsPageResult> {
   const client = requireSupabase();
-  const { data, error } = await client
+  const limit = Math.max(1, options?.limit ?? 12);
+
+  let query = client
     .from('posts')
     .select(POST_SELECT)
     .order('created_at', { ascending: false })
-    .limit(limit);
+    .order('id', { ascending: false })
+    .limit(limit + 1);
 
+  if (options?.cursor) {
+    query = query.or(buildCompositeLtFilter(options.cursor));
+  } else if (options?.beforeCreatedAt) {
+    query = query.lt('created_at', options.beforeCreatedAt);
+  }
+
+  const { data, error } = await query;
   if (error) throw error;
-  return hydratePosts((data ?? []) as unknown as RawPostRow[], currentUserId);
+
+  const rows = (data ?? []) as unknown as RawPostRow[];
+  const hasMore = rows.length > limit;
+  const pageRows = rows.slice(0, limit);
+  const lastRow = pageRows[pageRows.length - 1];
+  const posts = await hydratePosts(pageRows, currentUserId);
+  return {
+    posts,
+    hasMore,
+    nextCursor: hasMore && lastRow ? { createdAt: lastRow.created_at, id: lastRow.id } : null,
+  };
+}
+
+export async function getFeedPosts(
+  currentUserId: string | null,
+  limit = 12
+): Promise<PostWithRelations[]> {
+  const { posts } = await getFeedPostsPage(currentUserId, { limit });
+  return posts;
 }
 
 export async function getPostById(
@@ -214,95 +259,277 @@ export async function getPostById(
   return hydrated[0] ?? null;
 }
 
+export async function getPostsByIds(
+  postIds: string[],
+  currentUserId: string | null
+): Promise<PostWithRelations[]> {
+  const uniqueIds = Array.from(new Set(postIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return [];
+  return fetchHydratedPostsInIdOrder(uniqueIds, currentUserId);
+}
+
+export async function getUserPostsPage(
+  targetUserId: string,
+  currentUserId: string | null,
+  options?: { limit?: number; cursor?: PostCursor; beforeCreatedAt?: string }
+): Promise<PostsPageResult> {
+  const client = requireSupabase();
+  const limit = Math.max(1, options?.limit ?? 12);
+
+  let query = client
+    .from('posts')
+    .select(POST_SELECT)
+    .eq('author_id', targetUserId)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit + 1);
+
+  if (options?.cursor) {
+    query = query.or(buildCompositeLtFilter(options.cursor));
+  } else if (options?.beforeCreatedAt) {
+    query = query.lt('created_at', options.beforeCreatedAt);
+  }
+
+  const { data, error } = await query;
+  if (error) throw error;
+
+  const rows = (data ?? []) as unknown as RawPostRow[];
+  const hasMore = rows.length > limit;
+  const pageRows = rows.slice(0, limit);
+  const lastRow = pageRows[pageRows.length - 1];
+  const posts = await hydratePosts(pageRows, currentUserId);
+  return {
+    posts,
+    hasMore,
+    nextCursor: hasMore && lastRow ? { createdAt: lastRow.created_at, id: lastRow.id } : null,
+  };
+}
+
 export async function getUserPosts(
   targetUserId: string,
   currentUserId: string | null
 ): Promise<PostWithRelations[]> {
+  const { posts } = await getUserPostsPage(targetUserId, currentUserId, {
+    limit: 12,
+  });
+  return posts;
+}
+
+async function fetchHydratedPostsInIdOrder(
+  postIds: string[],
+  currentUserId: string | null
+): Promise<PostWithRelations[]> {
+  if (postIds.length === 0) return [];
   const client = requireSupabase();
   const { data, error } = await client
     .from('posts')
     .select(POST_SELECT)
-    .eq('author_id', targetUserId)
-    .order('created_at', { ascending: false });
+    .in('id', postIds);
 
   if (error) throw error;
-  return hydratePosts((data ?? []) as unknown as RawPostRow[], currentUserId);
+  const hydrated = await hydratePosts(
+    (data ?? []) as unknown as RawPostRow[],
+    currentUserId
+  );
+  const byId = new Map(hydrated.map((p) => [p.id, p]));
+  const ordered: PostWithRelations[] = [];
+  for (const id of postIds) {
+    const item = byId.get(id);
+    if (item) ordered.push(item);
+  }
+  return ordered;
+}
+
+export async function getUserLikedPostsPage(
+  targetUserId: string,
+  currentUserId: string | null,
+  options?: { limit?: number; cursor?: PostCursor }
+): Promise<PostsPageResult> {
+  const client = requireSupabase();
+  const limit = Math.max(1, options?.limit ?? 12);
+
+  let query = client
+    .from('post_likes')
+    .select('id, post_id, created_at')
+    .eq('user_id', targetUserId)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit + 1);
+
+  if (options?.cursor) {
+    query = query.or(buildCompositeLtFilter(options.cursor));
+  }
+
+  const { data: likedRows, error: likedErr } = await query;
+  if (likedErr) throw likedErr;
+  const rows = (likedRows ?? []) as Array<{
+    id: string;
+    post_id: string;
+    created_at: string;
+  }>;
+  const hasMore = rows.length > limit;
+  const pageRows = rows.slice(0, limit);
+  const lastRow = pageRows[pageRows.length - 1];
+  const postIds = pageRows.map((r) => r.post_id);
+  const posts = await fetchHydratedPostsInIdOrder(postIds, currentUserId);
+
+  return {
+    posts,
+    hasMore,
+    nextCursor: hasMore && lastRow ? { createdAt: lastRow.created_at, id: lastRow.id } : null,
+  };
 }
 
 export async function getUserLikedPosts(
   targetUserId: string,
   currentUserId: string | null
 ): Promise<PostWithRelations[]> {
+  const { posts } = await getUserLikedPostsPage(targetUserId, currentUserId, {
+    limit: 12,
+  });
+  return posts;
+}
+
+export async function getUserRepliedPostsPage(
+  targetUserId: string,
+  currentUserId: string | null,
+  options?: {
+    limit?: number;
+    cursor?: PostCursor;
+    excludePostIds?: Set<string>;
+  }
+): Promise<PostsPageResult> {
   const client = requireSupabase();
-  const { data: likedRows, error: likedErr } = await client
-    .from('post_likes')
-    .select('post_id')
-    .eq('user_id', targetUserId)
-    .order('created_at', { ascending: false });
+  const limit = Math.max(1, options?.limit ?? 12);
+  let scanCursor: PostCursor | undefined = options?.cursor;
+  const batchSize = Math.max(limit * 3, 30);
 
-  if (likedErr) throw likedErr;
-  const postIds = (likedRows ?? []).map((r: { post_id: string }) => r.post_id);
-  if (postIds.length === 0) return [];
+  const seenOnPage = new Set<string>();
+  const collectedIds: string[] = [];
+  let hasMore = false;
+  let nextCursor: PostCursor | null = null;
 
-  const { data, error } = await client
-    .from('posts')
-    .select(POST_SELECT)
-    .in('id', postIds)
-    .order('created_at', { ascending: false });
+  while (true) {
+    let query = client
+      .from('post_comments')
+      .select('id, post_id, created_at')
+      .eq('author_id', targetUserId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(batchSize);
 
-  if (error) throw error;
-  return hydratePosts((data ?? []) as unknown as RawPostRow[], currentUserId);
+    if (scanCursor) {
+      query = query.or(buildCompositeLtFilter(scanCursor));
+    }
+
+    const { data: commentRows, error: commentErr } = await query;
+    if (commentErr) throw commentErr;
+
+    const rows = (commentRows ?? []) as Array<{
+      id: string;
+      post_id: string;
+      created_at: string;
+    }>;
+    if (rows.length === 0) {
+      hasMore = false;
+      nextCursor = null;
+      break;
+    }
+
+    let stoppedEarly = false;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (options?.excludePostIds?.has(row.post_id) || seenOnPage.has(row.post_id)) {
+        nextCursor = { createdAt: row.created_at, id: row.id };
+        continue;
+      }
+      if (collectedIds.length >= limit) {
+        hasMore = true;
+        stoppedEarly = true;
+        break;
+      }
+      seenOnPage.add(row.post_id);
+      collectedIds.push(row.post_id);
+      nextCursor = { createdAt: row.created_at, id: row.id };
+    }
+
+    if (stoppedEarly) break;
+
+    const lastScanned = rows[rows.length - 1];
+    scanCursor = { createdAt: lastScanned.created_at, id: lastScanned.id };
+    nextCursor = scanCursor;
+
+    if (rows.length < batchSize) {
+      hasMore = false;
+      nextCursor = null;
+      break;
+    }
+  }
+
+  const posts = await fetchHydratedPostsInIdOrder(collectedIds, currentUserId);
+  return {
+    posts,
+    hasMore,
+    nextCursor: hasMore ? nextCursor : null,
+  };
 }
 
 export async function getUserRepliedPosts(
   targetUserId: string,
   currentUserId: string | null
 ): Promise<PostWithRelations[]> {
+  const { posts } = await getUserRepliedPostsPage(targetUserId, currentUserId, {
+    limit: 12,
+  });
+  return posts;
+}
+
+export async function getSavedPostsPage(
+  currentUserId: string,
+  options?: { limit?: number; cursor?: PostCursor }
+): Promise<PostsPageResult> {
   const client = requireSupabase();
-  const { data: commentRows, error: commentErr } = await client
-    .from('post_comments')
-    .select('post_id')
-    .eq('author_id', targetUserId)
-    .order('created_at', { ascending: false });
+  const limit = Math.max(1, options?.limit ?? 12);
 
-  if (commentErr) throw commentErr;
-  const postIds = Array.from(
-    new Set((commentRows ?? []).map((r: { post_id: string }) => r.post_id))
-  );
-  if (postIds.length === 0) return [];
+  let query = client
+    .from('saved_posts')
+    .select('id, post_id, created_at')
+    .eq('user_id', currentUserId)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit + 1);
 
-  const { data, error } = await client
-    .from('posts')
-    .select(POST_SELECT)
-    .in('id', postIds)
-    .order('created_at', { ascending: false });
+  if (options?.cursor) {
+    query = query.or(buildCompositeLtFilter(options.cursor));
+  }
 
-  if (error) throw error;
-  return hydratePosts((data ?? []) as unknown as RawPostRow[], currentUserId);
+  const { data: savedRows, error: savedErr } = await query;
+  if (savedErr) throw savedErr;
+  const rows = (savedRows ?? []) as Array<{
+    id: string;
+    post_id: string;
+    created_at: string;
+  }>;
+  const hasMore = rows.length > limit;
+  const pageRows = rows.slice(0, limit);
+  const lastRow = pageRows[pageRows.length - 1];
+  const postIds = pageRows.map((r) => r.post_id);
+  const posts = await fetchHydratedPostsInIdOrder(postIds, currentUserId);
+
+  return {
+    posts,
+    hasMore,
+    nextCursor: hasMore && lastRow ? { createdAt: lastRow.created_at, id: lastRow.id } : null,
+  };
 }
 
 export async function getSavedPosts(
   currentUserId: string
 ): Promise<PostWithRelations[]> {
-  const client = requireSupabase();
-  const { data: savedRows, error: savedErr } = await client
-    .from('saved_posts')
-    .select('post_id')
-    .eq('user_id', currentUserId)
-    .order('created_at', { ascending: false });
-
-  if (savedErr) throw savedErr;
-  const postIds = (savedRows ?? []).map((r: { post_id: string }) => r.post_id);
-  if (postIds.length === 0) return [];
-
-  const { data, error } = await client
-    .from('posts')
-    .select(POST_SELECT)
-    .in('id', postIds)
-    .order('created_at', { ascending: false });
-
-  if (error) throw error;
-  return hydratePosts((data ?? []) as unknown as RawPostRow[], currentUserId);
+  const { posts } = await getSavedPostsPage(currentUserId, {
+    limit: 12,
+  });
+  return posts;
 }
 
 export async function searchPosts(
@@ -468,9 +695,20 @@ export async function voteOnPoll(
   if (error) throw error;
 }
 
-export async function getPostComments(postId: string): Promise<PostComment[]> {
+export interface CommentsPageResult {
+  comments: PostComment[];
+  hasMore: boolean;
+  oldestCursor: PostCursor | null;
+}
+
+export async function getPostCommentsPage(
+  postId: string,
+  options?: { limit?: number; beforeCursor?: PostCursor }
+): Promise<CommentsPageResult> {
   const client = requireSupabase();
-  const { data, error } = await client
+  const limit = Math.max(1, options?.limit ?? 20);
+
+  let query = client
     .from('post_comments')
     .select(
       `
@@ -479,10 +717,33 @@ export async function getPostComments(postId: string): Promise<PostComment[]> {
     `
     )
     .eq('post_id', postId)
-    .order('created_at', { ascending: true });
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(limit + 1);
 
+  if (options?.beforeCursor) {
+    query = query.or(buildCompositeLtFilter(options.beforeCursor));
+  }
+
+  const { data, error } = await query;
   if (error) throw error;
-  return (data ?? []) as unknown as PostComment[];
+
+  const rows = (data ?? []) as unknown as PostComment[];
+  const hasMore = rows.length > limit;
+  const pageDesc = rows.slice(0, limit);
+  const oldest = pageDesc[pageDesc.length - 1];
+
+  return {
+    comments: pageDesc.reverse(),
+    hasMore,
+    oldestCursor:
+      hasMore && oldest ? { createdAt: oldest.created_at, id: oldest.id } : null,
+  };
+}
+
+export async function getPostComments(postId: string): Promise<PostComment[]> {
+  const { comments } = await getPostCommentsPage(postId, { limit: 50 });
+  return comments;
 }
 
 export async function addPostComment(params: {
@@ -524,38 +785,122 @@ export async function deletePostComment(commentId: string): Promise<void> {
   if (error) throw error;
 }
 
-export function subscribeToFeedUpdates(onUpdate: () => void): () => void {
+export interface PollVoteTotals {
+  optionCounts: Map<string, number>;
+  totalVotes: number;
+  userVotedOptionId: string | null;
+}
+
+export async function getSinglePollTotals(
+  pollId: string,
+  currentUserId: string | null
+): Promise<PollVoteTotals> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('get_poll_results', {
+    p_poll_ids: [pollId],
+  });
+  if (error) throw error;
+
+  const optionCounts = new Map<string, number>();
+  let totalVotes = 0;
+  let userVotedOptionId: string | null = null;
+
+  for (const row of (data ?? []) as Array<{
+    poll_id: string;
+    option_id: string;
+    votes_count: number | string;
+    user_voted: boolean;
+  }>) {
+    if (row.poll_id !== pollId) continue;
+    const count = Number(row.votes_count) || 0;
+    optionCounts.set(row.option_id, count);
+    totalVotes += count;
+    if (currentUserId && row.user_voted) {
+      userVotedOptionId = row.option_id;
+    }
+  }
+
+  return { optionCounts, totalVotes, userVotedOptionId };
+}
+
+export interface PostChangeEvent {
+  eventType: 'INSERT' | 'UPDATE' | 'DELETE';
+  postId: string | null;
+  authorId: string | null;
+}
+
+export interface FeedSubscriptionHandlers {
+  onPostsChange?: () => void;
+  onPostEvents?: (events: PostChangeEvent[]) => void;
+  onPollVote?: (info: { pollId: string | null; userId: string | null }) => void;
+}
+
+export function subscribeToFeedUpdates(
+  handlers: (() => void) | FeedSubscriptionHandlers
+): () => void {
   const client = supabase;
   if (!client) return () => {};
 
-  let timer: number | null = null;
-  const triggerDebounced = () => {
-    if (timer !== null) window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      timer = null;
-      onUpdate();
-    }, 400);
+  const resolved: FeedSubscriptionHandlers =
+    typeof handlers === 'function' ? { onPostsChange: handlers } : handlers;
+
+  let postsTimer: number | null = null;
+  let queuedEvents: PostChangeEvent[] = [];
+
+  const flushEvents = () => {
+    postsTimer = null;
+    const batch = queuedEvents;
+    queuedEvents = [];
+    if (batch.length > 0) {
+      resolved.onPostEvents?.(batch);
+    }
+    resolved.onPostsChange?.();
   };
 
-  const channel = client
+  let channel = client
     .channel(createRealtimeChannelName('public-feed-changes'))
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'posts' },
-      triggerDebounced
-    )
-    .on(
+      (payload) => {
+        const eventType = payload.eventType as 'INSERT' | 'UPDATE' | 'DELETE';
+        const row = (payload.new ?? payload.old ?? null) as
+          | { id?: string; author_id?: string }
+          | null;
+        queuedEvents.push({
+          eventType,
+          postId: row?.id ? String(row.id) : null,
+          authorId: row?.author_id ? String(row.author_id) : null,
+        });
+        if (postsTimer !== null) window.clearTimeout(postsTimer);
+        postsTimer = window.setTimeout(flushEvents, 300);
+      }
+    );
+
+  if (resolved.onPollVote) {
+    channel = channel.on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'poll_votes' },
-      triggerDebounced
-    )
-    .subscribe();
+      (payload) => {
+        const row = (payload.new ?? payload.old ?? null) as
+          | { poll_id?: string; user_id?: string }
+          | null;
+        resolved.onPollVote?.({
+          pollId: row?.poll_id ?? null,
+          userId: row?.user_id ?? null,
+        });
+      }
+    );
+  }
+
+  channel.subscribe();
 
   return () => {
-    if (timer !== null) {
-      window.clearTimeout(timer);
-      timer = null;
+    if (postsTimer !== null) {
+      window.clearTimeout(postsTimer);
+      postsTimer = null;
     }
+    queuedEvents = [];
     void client.removeChannel(channel);
   };
 }

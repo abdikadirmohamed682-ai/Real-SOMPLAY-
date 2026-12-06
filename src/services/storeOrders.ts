@@ -343,22 +343,52 @@ export async function adminAssignStoreOrder(
   return normalizeOrder(data as Record<string, unknown>);
 }
 
+const storeOrdersListeners = new Set<() => void>();
+let storeOrdersSharedChannel: ReturnType<
+  NonNullable<typeof supabase>['channel']
+> | null = null;
+let storeOrdersDebounceTimer: number | null = null;
+
 export function subscribeToStoreOrdersRealtime(
   onChange: () => void
 ): () => void {
   const client = supabase;
   if (!client) return () => {};
 
-  const channel = client
-    .channel(createRealtimeChannelName('public-store-orders-realtime'))
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'store_order_events' },
-      () => onChange()
-    )
-    .subscribe();
+  storeOrdersListeners.add(onChange);
+
+  if (!storeOrdersSharedChannel) {
+    storeOrdersSharedChannel = client
+      .channel(createRealtimeChannelName('public-store-orders-realtime'))
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'store_order_events' },
+        () => {
+          if (storeOrdersDebounceTimer !== null) {
+            window.clearTimeout(storeOrdersDebounceTimer);
+          }
+          storeOrdersDebounceTimer = window.setTimeout(() => {
+            storeOrdersDebounceTimer = null;
+            for (const listener of Array.from(storeOrdersListeners)) {
+              listener();
+            }
+          }, 250);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    void client.removeChannel(channel);
+    storeOrdersListeners.delete(onChange);
+    if (storeOrdersListeners.size === 0) {
+      if (storeOrdersDebounceTimer !== null) {
+        window.clearTimeout(storeOrdersDebounceTimer);
+        storeOrdersDebounceTimer = null;
+      }
+      if (storeOrdersSharedChannel) {
+        void client.removeChannel(storeOrdersSharedChannel);
+        storeOrdersSharedChannel = null;
+      }
+    }
   };
 }

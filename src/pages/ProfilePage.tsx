@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   ChevronLeft,
@@ -8,9 +8,12 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
+import { LazyImage } from '../components/LazyImage';
 import { PostCard } from '../components/PostCard';
+import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
 import { formatCompactCount } from '../lib/formatters';
+import { getFeedPostThumbnailUrl } from '../lib/imageUtils';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   getRelationshipWithUser,
@@ -20,10 +23,12 @@ import {
 } from '../services/friends';
 import {
   deletePost,
-  getSavedPosts,
-  getUserLikedPosts,
-  getUserPosts,
-  getUserRepliedPosts,
+  getSavedPostsPage,
+  getUserLikedPostsPage,
+  getUserPostsPage,
+  getUserRepliedPostsPage,
+  type PostCursor,
+  type PostsPageResult,
   togglePostLike,
   toggleSavePost,
   voteOnPoll,
@@ -52,6 +57,7 @@ interface ProfilePageProps {
     onSuccess?: (userId: string) => void
   ) => void;
   onOpenAuth: (step: 'login' | 'signup') => void;
+  commentCountDelta?: { postId: string; delta: number; seq: number } | null;
 }
 
 type ProfileTab = 'posts' | 'replies' | 'likes' | 'saved';
@@ -64,6 +70,7 @@ export function ProfilePage({
   onStartMessage,
   onRequireAuth,
   onOpenAuth,
+  commentCountDelta = null,
 }: ProfilePageProps) {
   const { user, profile: ownProfile, refreshProfile } = useAuth();
   const isOwner = Boolean(user && targetUserId && user.id === targetUserId);
@@ -76,10 +83,13 @@ export function ProfilePage({
   });
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [posts, setPosts] = useState<PostWithRelations[]>([]);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false);
   const [isFollowing, setIsFollowing] = useState(false);
   const [friendship, setFriendship] = useState<FriendshipRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingPosts, setLoadingPosts] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
 
@@ -92,6 +102,18 @@ export function ProfilePage({
   const [savingProfile, setSavingProfile] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const lastCommentDeltaSeqRef = useRef(0);
+  const paginationCursorRef = useRef<{
+    cursor: PostCursor | null;
+    repliedIds: Set<string>;
+  }>({ cursor: null, repliedIds: new Set() });
+  const postsRequestSeqRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
+  const PROFILE_PAGE_SIZE = 12;
 
   const loadProfileHeader = useCallback(async () => {
     if (!targetUserId || !isSupabaseConfigured) {
@@ -128,6 +150,12 @@ export function ProfilePage({
 
   const loadTabPosts = useCallback(
     async (tab: ProfileTab) => {
+      const requestSeq = ++postsRequestSeqRef.current;
+      paginationCursorRef.current = { cursor: null, repliedIds: new Set() };
+      loadingMoreRef.current = false;
+      setHasMorePosts(false);
+      setLoadMoreError(null);
+
       if (!targetUserId || !isSupabaseConfigured) {
         setPosts([]);
         setLoadingPosts(false);
@@ -135,26 +163,134 @@ export function ProfilePage({
       }
       setLoadingPosts(true);
       try {
-        let data: PostWithRelations[] = [];
+        let result: PostsPageResult = { posts: [], hasMore: false, nextCursor: null };
         const viewerId = user?.id ?? null;
         if (tab === 'posts') {
-          data = await getUserPosts(targetUserId, viewerId);
+          result = await getUserPostsPage(targetUserId, viewerId, {
+            limit: PROFILE_PAGE_SIZE,
+          });
         } else if (tab === 'replies') {
-          data = await getUserRepliedPosts(targetUserId, viewerId);
+          result = await getUserRepliedPostsPage(targetUserId, viewerId, {
+            limit: PROFILE_PAGE_SIZE,
+          });
+          paginationCursorRef.current.repliedIds = new Set(
+            result.posts.map((p) => p.id)
+          );
         } else if (tab === 'likes') {
-          data = await getUserLikedPosts(targetUserId, viewerId);
+          result = await getUserLikedPostsPage(targetUserId, viewerId, {
+            limit: PROFILE_PAGE_SIZE,
+          });
         } else if (tab === 'saved' && isOwner && user) {
-          data = await getSavedPosts(user.id);
+          result = await getSavedPostsPage(user.id, {
+            limit: PROFILE_PAGE_SIZE,
+          });
         }
-        setPosts(data);
+        if (requestSeq !== postsRequestSeqRef.current) return;
+        paginationCursorRef.current.cursor = result.nextCursor ?? null;
+        setPosts(result.posts);
+        setHasMorePosts(result.hasMore);
       } catch {
+        if (requestSeq !== postsRequestSeqRef.current) return;
         setPosts([]);
+        setHasMorePosts(false);
       } finally {
-        setLoadingPosts(false);
+        if (requestSeq === postsRequestSeqRef.current) {
+          setLoadingPosts(false);
+        }
       }
     },
     [targetUserId, user, isOwner]
   );
+
+  const handleLoadMoreTabPosts = useCallback(async () => {
+    if (
+      loadingMoreRef.current ||
+      loadingMorePosts ||
+      !hasMorePosts ||
+      !paginationCursorRef.current.cursor ||
+      !targetUserId ||
+      !isSupabaseConfigured
+    ) {
+      return;
+    }
+    const requestSeq = postsRequestSeqRef.current;
+    const viewerId = user?.id ?? null;
+    const cursor = paginationCursorRef.current.cursor;
+    loadingMoreRef.current = true;
+    setLoadingMorePosts(true);
+    setLoadMoreError(null);
+    try {
+      let result: PostsPageResult = { posts: [], hasMore: false, nextCursor: null };
+      if (activeTab === 'posts') {
+        result = await getUserPostsPage(targetUserId, viewerId, {
+          limit: PROFILE_PAGE_SIZE,
+          cursor,
+        });
+      } else if (activeTab === 'replies') {
+        result = await getUserRepliedPostsPage(targetUserId, viewerId, {
+          limit: PROFILE_PAGE_SIZE,
+          cursor,
+          excludePostIds: paginationCursorRef.current.repliedIds,
+        });
+        for (const p of result.posts) {
+          paginationCursorRef.current.repliedIds.add(p.id);
+        }
+      } else if (activeTab === 'likes') {
+        result = await getUserLikedPostsPage(targetUserId, viewerId, {
+          limit: PROFILE_PAGE_SIZE,
+          cursor,
+        });
+      } else if (activeTab === 'saved' && isOwner && user) {
+        result = await getSavedPostsPage(user.id, {
+          limit: PROFILE_PAGE_SIZE,
+          cursor,
+        });
+      }
+
+      if (requestSeq !== postsRequestSeqRef.current) return;
+      paginationCursorRef.current.cursor = result.nextCursor ?? null;
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const appended = result.posts.filter((p) => !seen.has(p.id));
+        return [...prev, ...appended];
+      });
+      setHasMorePosts(result.hasMore);
+    } catch {
+      if (requestSeq === postsRequestSeqRef.current) {
+        setLoadMoreError('Unable to load more posts.');
+      }
+    } finally {
+      if (requestSeq === postsRequestSeqRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMorePosts(false);
+      }
+    }
+  }, [
+    activeTab,
+    hasMorePosts,
+    isOwner,
+    loadingMorePosts,
+    targetUserId,
+    user,
+  ]);
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !hasMorePosts || loadingPosts || loadMoreError) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void handleLoadMoreTabPosts();
+        }
+      },
+      { rootMargin: '500px 0px' }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMorePosts, loadingPosts, loadMoreError, handleLoadMoreTabPosts]);
 
   useEffect(() => {
     setActiveTab('posts');
@@ -171,6 +307,29 @@ export function ProfilePage({
       setProfileData(ownProfile);
     }
   }, [isOwner, ownProfile]);
+
+  useEffect(() => {
+    if (
+      !commentCountDelta ||
+      commentCountDelta.seq === lastCommentDeltaSeqRef.current
+    ) {
+      return;
+    }
+    lastCommentDeltaSeqRef.current = commentCountDelta.seq;
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === commentCountDelta.postId
+          ? {
+              ...p,
+              comments_count: Math.max(
+                0,
+                p.comments_count + commentCountDelta.delta
+              ),
+            }
+          : p
+      )
+    );
+  }, [commentCountDelta]);
 
   const handleToggleFollow = async () => {
     if (!targetUserId) return;
@@ -277,103 +436,137 @@ export function ProfilePage({
     }
   };
 
-  const handleToggleLike = async (post: PostWithRelations) => {
-    if (!user) {
-      onRequireAuth('like posts', async (authedUserId) => {
-        await togglePostLike(post.id, authedUserId, false);
-        void loadTabPosts(activeTab);
-      });
-      return;
-    }
-    const optimisticLiked = !post.is_liked;
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id
-          ? {
-              ...p,
-              is_liked: optimisticLiked,
-              likes_count: Math.max(
-                0,
-                p.likes_count + (optimisticLiked ? 1 : -1)
+  const handleToggleLike = useCallback(
+    async (post: PostWithRelations) => {
+      if (!user) {
+        onRequireAuth('like posts', async (authedUserId) => {
+          await togglePostLike(post.id, authedUserId, false);
+          void loadTabPosts(activeTabRef.current);
+        });
+        return;
+      }
+      const optimisticLiked = !post.is_liked;
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === post.id
+            ? {
+                ...p,
+                is_liked: optimisticLiked,
+                likes_count: Math.max(
+                  0,
+                  p.likes_count + (optimisticLiked ? 1 : -1)
+                ),
+              }
+            : p
+        )
+      );
+      try {
+        await togglePostLike(post.id, user.id, post.is_liked);
+      } catch {
+        setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
+      }
+    },
+    [user, onRequireAuth, loadTabPosts]
+  );
+
+  const handleToggleSave = useCallback(
+    async (post: PostWithRelations) => {
+      if (!user) {
+        onRequireAuth('save posts', async (authedUserId) => {
+          await toggleSavePost(post.id, authedUserId, false);
+          void loadTabPosts(activeTabRef.current);
+        });
+        return;
+      }
+      const optimisticSaved = !post.is_saved;
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === post.id ? { ...p, is_saved: optimisticSaved } : p
+        )
+      );
+      try {
+        await toggleSavePost(post.id, user.id, post.is_saved);
+      } catch {
+        setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
+      }
+    },
+    [user, onRequireAuth, loadTabPosts]
+  );
+
+  const handleVotePoll = useCallback(
+    async (postId: string, pollId: string, optionId: string) => {
+      if (!user) {
+        onRequireAuth('vote in polls', async (authedUserId) => {
+          await voteOnPoll(pollId, optionId, authedUserId);
+          void loadTabPosts(activeTabRef.current);
+        });
+        return;
+      }
+      await voteOnPoll(pollId, optionId, user.id);
+      setPosts((prev) =>
+        prev.map((p) => {
+          if (p.id !== postId || !p.poll) return p;
+          return {
+            ...p,
+            poll: {
+              ...p.poll,
+              total_votes: p.poll.total_votes + 1,
+              user_voted_option_id: optionId,
+              options: p.poll.options.map((opt) =>
+                opt.id === optionId
+                  ? { ...opt, votes_count: opt.votes_count + 1 }
+                  : opt
               ),
-            }
-          : p
-      )
-    );
-    try {
-      await togglePostLike(post.id, user.id, post.is_liked);
-    } catch {
-      setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
-    }
-  };
+            },
+          };
+        })
+      );
+    },
+    [user, onRequireAuth, loadTabPosts]
+  );
 
-  const handleToggleSave = async (post: PostWithRelations) => {
-    if (!user) {
-      onRequireAuth('save posts', async (authedUserId) => {
-        await toggleSavePost(post.id, authedUserId, false);
-        void loadTabPosts(activeTab);
-      });
-      return;
-    }
-    const optimisticSaved = !post.is_saved;
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === post.id ? { ...p, is_saved: optimisticSaved } : p
-      )
-    );
-    try {
-      await toggleSavePost(post.id, user.id, post.is_saved);
-    } catch {
-      setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
-    }
-  };
-
-  const handleVotePoll = async (
-    postId: string,
-    pollId: string,
-    optionId: string
-  ) => {
-    if (!user) {
-      onRequireAuth('vote in polls', async (authedUserId) => {
-        await voteOnPoll(pollId, optionId, authedUserId);
-        void loadTabPosts(activeTab);
-      });
-      return;
-    }
-    await voteOnPoll(pollId, optionId, user.id);
-    setPosts((prev) =>
-      prev.map((p) => {
-        if (p.id !== postId || !p.poll) return p;
-        return {
-          ...p,
-          poll: {
-            ...p.poll,
-            total_votes: p.poll.total_votes + 1,
-            user_voted_option_id: optionId,
-            options: p.poll.options.map((opt) =>
-              opt.id === optionId
-                ? { ...opt, votes_count: opt.votes_count + 1 }
-                : opt
-            ),
-          },
-        };
-      })
-    );
-  };
-
-  const handleDeletePost = async (postId: string) => {
+  const handleDeletePost = useCallback(async (postId: string) => {
     await deletePost(postId);
     setPosts((prev) => prev.filter((p) => p.id !== postId));
     setStats((prev) => ({
       ...prev,
       posts_count: Math.max(0, prev.posts_count - 1),
     }));
-  };
+  }, []);
 
-  const mediaPosts =
-    activeTab === 'posts'
-      ? posts.filter((p) => Boolean(p.image_url))
-      : [];
+  const mediaPosts = useMemo(
+    () =>
+      activeTab === 'posts'
+        ? posts.filter((p) => Boolean(p.image_url))
+        : [],
+    [activeTab, posts]
+  );
+
+  const renderProfilePost = useCallback(
+    (post: PostWithRelations, index: number) => (
+      <PostCard
+        post={post}
+        currentUserId={user?.id ?? null}
+        priority={index < 2}
+        onOpenProfile={onOpenProfile}
+        onToggleLike={handleToggleLike}
+        onToggleSave={handleToggleSave}
+        onOpenComments={onOpenComments}
+        onVotePoll={handleVotePoll}
+        onDeletePost={isOwner ? handleDeletePost : undefined}
+      />
+    ),
+    [
+      user?.id,
+      onOpenProfile,
+      handleToggleLike,
+      handleToggleSave,
+      onOpenComments,
+      handleVotePoll,
+      isOwner,
+      handleDeletePost,
+    ]
+  );
 
   if (!targetUserId) {
     return (
@@ -626,11 +819,12 @@ export function ProfilePage({
                 key={`grid-${mediaPost.id}`}
                 className="aspect-square bg-[#E5E7EB] overflow-hidden"
               >
-                <img
-                  src={mediaPost.image_url!}
+                <LazyImage
+                  src={getFeedPostThumbnailUrl(mediaPost.image_url!)}
+                  fallbackSrc={mediaPost.image_url!}
                   alt={`Squad or post image by ${profileData.username}`}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                  width={220}
+                  height={220}
                 />
               </div>
             ))}
@@ -641,9 +835,23 @@ export function ProfilePage({
       {/* Profile Post Stream */}
       <div className="flex-1 flex flex-col px-2.5 md:px-0 py-3.5 space-y-3.5">
         {loadingPosts ? (
-          <p className="text-sm text-[#6B7280] text-center py-8">
-            Loading posts...
-          </p>
+          <div className="space-y-3.5">
+            {[0, 1].map((skeleton) => (
+              <div
+                key={skeleton}
+                className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3 animate-pulse"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full bg-[#E5E7EB]" />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="h-3.5 w-28 bg-[#E5E7EB] rounded" />
+                    <div className="h-3 w-20 bg-[#F3F4F6] rounded" />
+                  </div>
+                </div>
+                <div className="h-4 w-3/4 bg-[#F3F4F6] rounded" />
+              </div>
+            ))}
+          </div>
         ) : posts.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center bg-white rounded-2xl border border-black/[0.06] p-8 text-center">
             <p className="text-sm text-[#6B7280]">
@@ -657,19 +865,35 @@ export function ProfilePage({
             </p>
           </div>
         ) : (
-          posts.map((post) => (
-            <PostCard
-              key={post.id}
-              post={post}
-              currentUserId={user?.id ?? null}
-              onOpenProfile={onOpenProfile}
-              onToggleLike={handleToggleLike}
-              onToggleSave={handleToggleSave}
-              onOpenComments={onOpenComments}
-              onVotePoll={handleVotePoll}
-              onDeletePost={isOwner ? handleDeletePost : undefined}
+          <>
+            <VirtualizedFeedList
+              items={posts}
+              renderItem={renderProfilePost}
             />
-          ))
+            {hasMorePosts ? (
+              <div ref={loadMoreSentinelRef} className="pt-1 flex flex-col items-center gap-2">
+                {loadMoreError && (
+                  <p className="text-xs text-[#B91C1C]">{loadMoreError}</p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleLoadMoreTabPosts()}
+                  disabled={loadingMorePosts}
+                  className="min-h-[42px] px-5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] disabled:opacity-50 transition-colors"
+                >
+                  {loadingMorePosts
+                    ? 'Loading...'
+                    : loadMoreError
+                      ? 'Retry loading more'
+                      : 'Load more'}
+                </button>
+              </div>
+            ) : (
+              <p className="pt-2 pb-1 text-center text-xs text-[#9CA3AF]">
+                End of posts
+              </p>
+            )}
+          </>
         )}
       </div>
 

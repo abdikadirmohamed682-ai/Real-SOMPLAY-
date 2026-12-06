@@ -245,27 +245,56 @@ export async function processStaffSupportTicket(params: {
   return data as { ticket_id: string; status: StaffSupportTicketStatus };
 }
 
+const supportSyncListeners = new Set<() => void>();
+let supportSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
+  null;
+let supportSyncDebounceTimer: number | null = null;
+
 export function subscribeToSupportSyncSignals(
   onSignal: () => void
 ): () => void {
   const client = supabase;
   if (!client) return () => {};
 
-  const channel = client
-    .channel(createRealtimeChannelName('support-sync-signals'))
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'order_sync_signals',
-        filter: 'domain=eq.support',
-      },
-      () => onSignal()
-    )
-    .subscribe();
+  supportSyncListeners.add(onSignal);
+
+  if (!supportSyncChannel) {
+    supportSyncChannel = client
+      .channel(createRealtimeChannelName('support-sync-signals'))
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'order_sync_signals',
+          filter: 'domain=eq.support',
+        },
+        () => {
+          if (supportSyncDebounceTimer !== null) {
+            window.clearTimeout(supportSyncDebounceTimer);
+          }
+          supportSyncDebounceTimer = window.setTimeout(() => {
+            supportSyncDebounceTimer = null;
+            for (const listener of Array.from(supportSyncListeners)) {
+              listener();
+            }
+          }, 250);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    void client.removeChannel(channel);
+    supportSyncListeners.delete(onSignal);
+    if (supportSyncListeners.size === 0) {
+      if (supportSyncDebounceTimer !== null) {
+        window.clearTimeout(supportSyncDebounceTimer);
+        supportSyncDebounceTimer = null;
+      }
+      if (supportSyncChannel) {
+        void client.removeChannel(supportSyncChannel);
+        supportSyncChannel = null;
+      }
+    }
   };
 }

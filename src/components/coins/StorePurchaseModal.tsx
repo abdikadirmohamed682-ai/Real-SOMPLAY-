@@ -415,7 +415,7 @@ export function StorePurchaseModal({
                   src={activeProduct.image_url}
                   alt={displayTitle}
                   onError={() => setProductImgError(true)}
-                  className="w-full h-full object-contain p-1"
+                  className="w-full h-full object-cover block"
                 />
               ) : activeProduct.product_type === 'discount' ? (
                 <Percent className="w-5 h-5 text-[#D90429]" />

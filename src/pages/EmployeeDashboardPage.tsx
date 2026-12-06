@@ -5,6 +5,7 @@ import {
   Award,
   Loader2,
   MessageSquare,
+  Package,
   Play,
   RefreshCw,
   RotateCcw,
@@ -17,6 +18,7 @@ import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel
 import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
 import { RefundRequestsPanel } from '../components/dashboard/RefundRequestsPanel';
 import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel';
+import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -47,14 +49,23 @@ import {
   toReadableOrderError,
   type StoreOrder,
 } from '../services/storeOrders';
+import {
+  getStoreProducts,
+  subscribeToStoreProducts,
+} from '../services/storeProducts';
 import { buildUnifiedOrderMetrics } from '../services/unifiedOrderMetrics';
-import type { StaffWorkSession, StoreOrderEvent } from '../types/database';
+import type {
+  StaffWorkSession,
+  StoreOrderEvent,
+  StoreProduct,
+} from '../types/database';
 
 type EmployeeTab =
   | 'payment_queue'
   | 'shipping_queue'
   | 'refunds'
   | 'support'
+  | 'products'
   | 'performance'
   | 'legacy_orders';
 
@@ -65,7 +76,7 @@ interface EmployeeDashboardPageProps {
 export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   const { user, profile, isAdmin, isEmployee, isStaffActive } = useAuth();
   const [activeTab, setActiveTab] = useState<EmployeeTab>('performance');
-  const initializedTabRef = useRef(false);
+  const [tabInitialized, setTabInitialized] = useState(false);
 
   const [paymentRequests, setPaymentRequests] = useState<
     PaymentVerificationRequest[]
@@ -77,10 +88,39 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   const [legacyOrders, setLegacyOrders] = useState<StoreOrder[]>([]);
   const [events, setEvents] = useState<StoreOrderEvent[]>([]);
   const [sessions, setSessions] = useState<StaffWorkSession[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
+  const [loadedFlags, setLoadedFlags] = useState({
+    paymentRequests: false,
+    shippingOrders: false,
+    refundRequests: false,
+    legacyOrders: false,
+    events: false,
+    sessions: false,
+    products: false,
+  });
+  const loadedRef = useRef({
+    paymentRequests: false,
+    shippingOrders: false,
+    refundRequests: false,
+    legacyOrders: false,
+    events: false,
+    sessions: false,
+    products: false,
+  });
+  const [loading, setLoading] = useState(false);
   const [clockBusy, setClockBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const markLoaded = useCallback(
+    (key: keyof typeof loadedFlags, value = true) => {
+      loadedRef.current[key] = value;
+      setLoadedFlags((prev) =>
+        prev[key] === value ? prev : { ...prev, [key]: value }
+      );
+    },
+    []
+  );
 
   const hasAccess = Boolean(user) && (isEmployee || isAdmin) && isStaffActive;
   const permissions = useMemo(
@@ -131,120 +171,366 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
       permissions.can_verify_email === true ||
       permissions.can_verify_code === true
   );
-  const canAccessRefunds = Boolean(
-    isAdmin ||
-      permissions.can_review_refund === true ||
-      permissions.can_handle_refund === true ||
-      permissions.can_confirm_refund === true
-  );
+  const canAccessRefunds = Boolean(isAdmin);
   const canAccessSupport = Boolean(
     isAdmin || permissions.can_handle_support === true
   );
+  const canManageProducts = Boolean(
+    isAdmin || permissions.can_manage_products === true
+  );
+  const canManageProductImages = Boolean(
+    isAdmin ||
+      permissions.can_manage_products === true ||
+      permissions.manage_product_images === true
+  );
+  const canAccessProducts = canManageProducts || canManageProductImages;
 
   useEffect(() => {
-    if (!hasAccess || initializedTabRef.current) return;
-    initializedTabRef.current = true;
-    if (canAccessPayment) {
-      setActiveTab('payment_queue');
-    } else if (canAccessShipping) {
-      setActiveTab('shipping_queue');
-    } else if (canAccessRefunds) {
-      setActiveTab('refunds');
-    } else if (canAccessSupport) {
-      setActiveTab('support');
-    } else {
-      setActiveTab('performance');
+    if (!hasAccess) {
+      setTabInitialized(false);
+      return;
     }
+    if (tabInitialized) return;
+    const firstTab: EmployeeTab = canAccessPayment
+      ? 'payment_queue'
+      : canAccessShipping
+        ? 'shipping_queue'
+        : canAccessRefunds
+          ? 'refunds'
+          : canAccessSupport
+            ? 'support'
+            : canAccessProducts
+              ? 'products'
+              : 'performance';
+    setActiveTab(firstTab);
+    setTabInitialized(true);
   }, [
     canAccessPayment,
+    canAccessProducts,
     canAccessRefunds,
     canAccessShipping,
     canAccessSupport,
     hasAccess,
+    tabInitialized,
   ]);
 
-  const loadEmployeeData = useCallback(async () => {
-    if (!user || !hasAccess) {
-      setLoading(false);
-      return;
+  const activeTabRef = useRef<EmployeeTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const shippingDirtyRef = useRef(false);
+
+  const refreshWorkSessions = useCallback(async () => {
+    if (!user || !hasAccess) return;
+    const rows = await listWorkSessions(user.id).catch(() => null);
+    if (rows) {
+      setSessions(rows);
+      markLoaded('sessions', true);
     }
-    setLoading(true);
-    setError(null);
-    try {
-      const [
-        prqList,
-        shpList,
-        rfdList,
-        ordList,
-        evList,
-        shiftList,
-      ] = await Promise.all([
-        canAccessPayment
-          ? listPaymentVerificationRequests({ limit: 300 }).catch(
-              () => [] as PaymentVerificationRequest[]
-            )
-          : Promise.resolve([] as PaymentVerificationRequest[]),
-        canAccessShipping
-          ? listShippingQueue({ bucket: null, limit: 300 }).catch(
-              () => [] as ShippingQueueItem[]
-            )
-          : Promise.resolve([] as ShippingQueueItem[]),
-        canAccessRefunds
-          ? listStaffRefundRequests({ limit: 300 }).catch(
-              () => [] as StaffRefundRequest[]
-            )
-          : Promise.resolve([] as StaffRefundRequest[]),
-        listStoreOrdersForStaff().catch(() => [] as StoreOrder[]),
-        listStoreOrderEvents().catch(() => [] as StoreOrderEvent[]),
-        listWorkSessions(user.id).catch(() => [] as StaffWorkSession[]),
+  }, [user, hasAccess, markLoaded]);
+
+  const refreshPaymentQueue = useCallback(async () => {
+    if (!user || !hasAccess || !canAccessPayment) return;
+    const rows = await listPaymentVerificationRequests({ limit: 300 }).catch(
+      () => null
+    );
+    if (rows) {
+      setPaymentRequests(rows);
+      markLoaded('paymentRequests', true);
+    }
+  }, [user, hasAccess, canAccessPayment, markLoaded]);
+
+  const refreshShippingQueue = useCallback(async () => {
+    if (!user || !hasAccess || !canAccessShipping) return;
+    shippingDirtyRef.current = false;
+    const rows = await listShippingQueue({ bucket: null, limit: 300 }).catch(
+      () => null
+    );
+    if (rows) {
+      setShippingOrders(rows);
+      markLoaded('shippingOrders', true);
+    }
+  }, [user, hasAccess, canAccessShipping, markLoaded]);
+
+  const refreshRefundQueue = useCallback(async () => {
+    if (!user || !hasAccess || !canAccessRefunds) return;
+    const rows = await listStaffRefundRequests({ limit: 300 }).catch(
+      () => null
+    );
+    if (rows) {
+      setRefundRequests(rows);
+      markLoaded('refundRequests', true);
+    }
+  }, [user, hasAccess, canAccessRefunds, markLoaded]);
+
+  const refreshLegacyOrdersAndEvents = useCallback(
+    async (includeOrders = true, includeEvents = true) => {
+      if (!user || !hasAccess) return;
+      const [ordList, evList] = await Promise.all([
+        includeOrders
+          ? listStoreOrdersForStaff().catch(() => null)
+          : Promise.resolve(null),
+        includeEvents
+          ? listStoreOrderEvents().catch(() => null)
+          : Promise.resolve(null),
       ]);
-      setPaymentRequests(prqList);
-      setShippingOrders(shpList);
-      setRefundRequests(rfdList);
-      setLegacyOrders(ordList);
-      setEvents(evList);
-      setSessions(shiftList);
-    } catch (err) {
-      setError(
-        toReadableOrderError(err, 'Unable to load employee dashboard data.')
-      );
-    } finally {
-      setLoading(false);
+      if (ordList) {
+        setLegacyOrders(ordList);
+        markLoaded('legacyOrders', true);
+      }
+      if (evList) {
+        setEvents(evList);
+        markLoaded('events', true);
+      }
+    },
+    [user, hasAccess, markLoaded]
+  );
+
+  const refreshProducts = useCallback(async () => {
+    if (!user || !hasAccess || !canAccessProducts) return;
+    const rows = await getStoreProducts({
+      includeInactive: true,
+      force: true,
+    }).catch(() => null);
+    if (rows) {
+      setStoreProducts(rows);
+      markLoaded('products', true);
     }
-  }, [
-    user,
-    hasAccess,
-    canAccessPayment,
-    canAccessShipping,
-    canAccessRefunds,
-  ]);
+  }, [user, hasAccess, canAccessProducts, markLoaded]);
+
+  const handleShippingPanelMutated = useCallback(() => {
+    shippingDirtyRef.current = true;
+  }, []);
+
+  const loadTabDependencies = useCallback(
+    async (tab: EmployeeTab, forceReload = false) => {
+      if (!user || !hasAccess) {
+        setLoading(false);
+        return;
+      }
+
+      const fetchSessions = forceReload || !loadedRef.current.sessions;
+      const fetchProducts =
+        tab === 'products' &&
+        canAccessProducts &&
+        (forceReload || !loadedRef.current.products);
+
+      const isPerformance = tab === 'performance';
+      const fetchPayment =
+        (isPerformance || (forceReload && tab === 'payment_queue')) &&
+        canAccessPayment &&
+        (forceReload || !loadedRef.current.paymentRequests);
+      const fetchShipping =
+        (isPerformance || (forceReload && tab === 'shipping_queue')) &&
+        canAccessShipping &&
+        (forceReload || !loadedRef.current.shippingOrders);
+      const fetchRefunds =
+        (isPerformance || (forceReload && tab === 'refunds')) &&
+        canAccessRefunds &&
+        (forceReload || !loadedRef.current.refundRequests);
+      const fetchLegacyOrders =
+        (isPerformance || (forceReload && tab === 'legacy_orders')) &&
+        (forceReload || !loadedRef.current.legacyOrders);
+      const fetchEvents =
+        (isPerformance || (forceReload && tab === 'legacy_orders')) &&
+        (forceReload || !loadedRef.current.events);
+
+      if (
+        !fetchSessions &&
+        !fetchProducts &&
+        !fetchPayment &&
+        !fetchShipping &&
+        !fetchRefunds &&
+        !fetchLegacyOrders &&
+        !fetchEvents
+      ) {
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+      if (fetchShipping) shippingDirtyRef.current = false;
+      try {
+        const [
+          prqList,
+          shpList,
+          rfdList,
+          ordList,
+          evList,
+          shiftList,
+          prodList,
+        ] = await Promise.all([
+          fetchPayment
+            ? listPaymentVerificationRequests({ limit: 300 }).catch(
+                () => [] as PaymentVerificationRequest[]
+              )
+            : Promise.resolve(null),
+          fetchShipping
+            ? listShippingQueue({ bucket: null, limit: 300 }).catch(
+                () => [] as ShippingQueueItem[]
+              )
+            : Promise.resolve(null),
+          fetchRefunds
+            ? listStaffRefundRequests({ limit: 300 }).catch(
+                () => [] as StaffRefundRequest[]
+              )
+            : Promise.resolve(null),
+          fetchLegacyOrders
+            ? listStoreOrdersForStaff().catch(() => [] as StoreOrder[])
+            : Promise.resolve(null),
+          fetchEvents
+            ? listStoreOrderEvents().catch(() => [] as StoreOrderEvent[])
+            : Promise.resolve(null),
+          fetchSessions
+            ? listWorkSessions(user.id).catch(() => [] as StaffWorkSession[])
+            : Promise.resolve(null),
+          fetchProducts
+            ? getStoreProducts({ includeInactive: true, force: forceReload }).catch(
+                () => [] as StoreProduct[]
+              )
+            : Promise.resolve(null),
+        ]);
+        if (prqList) {
+          setPaymentRequests(prqList);
+          markLoaded('paymentRequests', true);
+        }
+        if (shpList) {
+          setShippingOrders(shpList);
+          markLoaded('shippingOrders', true);
+        }
+        if (rfdList) {
+          setRefundRequests(rfdList);
+          markLoaded('refundRequests', true);
+        }
+        if (ordList) {
+          setLegacyOrders(ordList);
+          markLoaded('legacyOrders', true);
+        }
+        if (evList) {
+          setEvents(evList);
+          markLoaded('events', true);
+        }
+        if (shiftList) {
+          setSessions(shiftList);
+          markLoaded('sessions', true);
+        }
+        if (prodList) {
+          setStoreProducts(prodList);
+          markLoaded('products', true);
+        }
+      } catch (err) {
+        setError(
+          toReadableOrderError(err, 'Unable to load employee dashboard data.')
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      user,
+      hasAccess,
+      canAccessPayment,
+      canAccessProducts,
+      canAccessShipping,
+      canAccessRefunds,
+      markLoaded,
+    ]
+  );
 
   useEffect(() => {
-    void loadEmployeeData();
-  }, [loadEmployeeData]);
+    loadedRef.current = {
+      paymentRequests: false,
+      shippingOrders: false,
+      refundRequests: false,
+      legacyOrders: false,
+      events: false,
+      sessions: false,
+      products: false,
+    };
+    setLoadedFlags({
+      paymentRequests: false,
+      shippingOrders: false,
+      refundRequests: false,
+      legacyOrders: false,
+      events: false,
+      sessions: false,
+      products: false,
+    });
+  }, [user?.id, hasAccess]);
+
+  useEffect(() => {
+    if (!hasAccess || !tabInitialized) return;
+    void loadTabDependencies(activeTab, false);
+  }, [hasAccess, tabInitialized, activeTab, loadTabDependencies]);
+
+  useEffect(() => {
+    if (
+      activeTab !== 'shipping_queue' &&
+      shippingDirtyRef.current &&
+      loadedRef.current.shippingOrders
+    ) {
+      void refreshShippingQueue();
+    }
+  }, [activeTab, refreshShippingQueue]);
 
   useEffect(() => {
     if (!hasAccess) return;
-    let refreshTimer: number | null = null;
-    const scheduleRefresh = () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      refreshTimer = window.setTimeout(() => {
-        refreshTimer = null;
-        void loadEmployeeData();
-      }, 350);
-    };
-    const unsubPayment = subscribeToPaymentSyncSignals(scheduleRefresh);
-    const unsubShipping = subscribeToShippingSyncSignals(scheduleRefresh);
-    const unsubRefund = subscribeToRefundSyncSignals(scheduleRefresh);
-    const unsubLegacy = subscribeToStoreOrdersRealtime(scheduleRefresh);
+    const unsubPayment = canAccessPayment
+      ? subscribeToPaymentSyncSignals(() => {
+          if (activeTabRef.current === 'payment_queue') return;
+          if (!loadedRef.current.paymentRequests) return;
+          void refreshPaymentQueue();
+        })
+      : () => {};
+    const unsubShipping = canAccessShipping
+      ? subscribeToShippingSyncSignals(() => {
+          if (activeTabRef.current === 'shipping_queue') {
+            shippingDirtyRef.current = true;
+            return;
+          }
+          if (!loadedRef.current.shippingOrders) return;
+          void refreshShippingQueue();
+        })
+      : () => {};
+    const unsubRefund = canAccessRefunds
+      ? subscribeToRefundSyncSignals(() => {
+          if (activeTabRef.current === 'refunds') return;
+          if (!loadedRef.current.refundRequests) return;
+          void refreshRefundQueue();
+        })
+      : () => {};
+    const unsubLegacy = subscribeToStoreOrdersRealtime(() => {
+      if (activeTabRef.current === 'legacy_orders') return;
+      if (!loadedRef.current.legacyOrders && !loadedRef.current.events) return;
+      void refreshLegacyOrdersAndEvents(
+        loadedRef.current.legacyOrders,
+        loadedRef.current.events
+      );
+    });
+    const unsubProducts = canAccessProducts
+      ? subscribeToStoreProducts(() => {
+          if (!loadedRef.current.products) return;
+          void refreshProducts();
+        })
+      : () => {};
     return () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
       unsubPayment();
       unsubShipping();
       unsubRefund();
       unsubLegacy();
+      unsubProducts();
     };
-  }, [hasAccess, loadEmployeeData]);
+  }, [
+    hasAccess,
+    canAccessPayment,
+    canAccessShipping,
+    canAccessRefunds,
+    canAccessProducts,
+    refreshPaymentQueue,
+    refreshShippingQueue,
+    refreshRefundQueue,
+    refreshLegacyOrdersAndEvents,
+    refreshProducts,
+  ]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.clock_out === null) ?? null,
@@ -301,7 +587,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     setError(null);
     try {
       await clockInStaff();
-      await loadEmployeeData();
+      await refreshWorkSessions();
     } catch (err) {
       setError(toReadableOrderError(err, 'Unable to clock in.'));
     } finally {
@@ -314,7 +600,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     setError(null);
     try {
       await clockOutStaff();
-      await loadEmployeeData();
+      await refreshWorkSessions();
     } catch (err) {
       setError(toReadableOrderError(err, 'Unable to clock out.'));
     } finally {
@@ -390,6 +676,15 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           },
         ]
       : []),
+    ...(canAccessProducts
+      ? [
+          {
+            id: 'products' as const,
+            label: 'Products',
+            icon: Package,
+          },
+        ]
+      : []),
     { id: 'performance', label: 'My Performance', icon: Award },
     { id: 'legacy_orders', label: 'Legacy Archive', icon: Archive },
   ];
@@ -457,7 +752,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
 
           <button
             type="button"
-            onClick={() => void loadEmployeeData()}
+            onClick={() => void loadTabDependencies(activeTab, true)}
             aria-label="Refresh"
             className="min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center"
           >
@@ -504,7 +799,17 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         <PaymentVerificationQueuePanel
           isAdmin={isAdmin}
           permissions={permissions}
-          onQueueMutated={loadEmployeeData}
+          initialRequests={paymentRequests}
+          hasExternalInitialRequests={loadedFlags.paymentRequests}
+          onRequestsLoaded={(rows) => {
+            setPaymentRequests(rows);
+            markLoaded('paymentRequests', true);
+          }}
+          onQueueMutated={
+            canAccessShipping && loadedFlags.shippingOrders
+              ? refreshShippingQueue
+              : undefined
+          }
         />
       )}
 
@@ -513,16 +818,38 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           isAdmin={isAdmin}
           currentUserId={user?.id}
           permissions={permissions}
-          onQueueMutated={loadEmployeeData}
+          externalProducts={
+            canAccessProducts && loadedFlags.products
+              ? storeProducts
+              : undefined
+          }
+          externalPaymentRequests={
+            canAccessPayment && loadedFlags.paymentRequests
+              ? paymentRequests
+              : undefined
+          }
+          initialAllItems={shippingOrders}
+          hasExternalInitialItems={loadedFlags.shippingOrders}
+          onQueueMutated={handleShippingPanelMutated}
         />
       )}
 
-      {activeTab === 'refunds' && canAccessRefunds && (
+      {activeTab === 'refunds' && isAdmin && canAccessRefunds && (
         <RefundRequestsPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
           permissions={permissions}
-          onQueueMutated={loadEmployeeData}
+          initialRequests={refundRequests}
+          hasExternalInitialRequests={loadedFlags.refundRequests}
+          onRequestsLoaded={(rows) => {
+            setRefundRequests(rows);
+            markLoaded('refundRequests', true);
+          }}
+          onQueueMutated={
+            canAccessShipping && loadedFlags.shippingOrders
+              ? refreshShippingQueue
+              : undefined
+          }
         />
       )}
 
@@ -531,7 +858,20 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           isAdmin={isAdmin}
           currentUserId={user?.id}
           permissions={permissions}
-          onQueueMutated={loadEmployeeData}
+        />
+      )}
+
+      {activeTab === 'products' && canAccessProducts && user && (
+        <StoreProductsManagerPanel
+          userId={user.id}
+          isAdmin={isAdmin}
+          canManageProducts={canManageProducts}
+          canManageImages={canManageProductImages}
+          canDeleteProducts={isAdmin}
+          products={storeProducts}
+          loading={loading}
+          mode="combined"
+          onProductsMutated={refreshProducts}
         />
       )}
 
@@ -542,7 +882,14 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           permissions={permissions}
           initialFilter="all"
           assignedOnly={false}
-          onOrdersChanged={setLegacyOrders}
+          initialOrders={legacyOrders}
+          hasExternalInitialOrders={loadedFlags.legacyOrders}
+          initialEvents={events}
+          hasExternalInitialEvents={loadedFlags.events}
+          onOrdersChanged={(rows) => {
+            setLegacyOrders(rows);
+            markLoaded('legacyOrders', true);
+          }}
         />
       )}
 

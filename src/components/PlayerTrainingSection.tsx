@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Settings2, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -12,11 +12,13 @@ import type { TrainingPlayer } from '../types/database';
 interface PlayerTrainingSectionProps {
   onSelectPlayer: (playerId: string) => void;
   onOpenAdmin?: () => void;
+  isActive?: boolean;
 }
 
 export function PlayerTrainingSection({
   onSelectPlayer,
   onOpenAdmin,
+  isActive = true,
 }: PlayerTrainingSectionProps) {
   const { isTrainingStaff } = useAuth();
   const [players, setPlayers] = useState<TrainingPlayer[]>([]);
@@ -25,6 +27,9 @@ export function PlayerTrainingSection({
   const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>(
     {}
   );
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const dirtyRef = useRef(false);
 
   const loadPlayers = useCallback(async (silent = false) => {
     if (!isSupabaseConfigured) {
@@ -52,10 +57,21 @@ export function PlayerTrainingSection({
 
   useEffect(() => {
     const unsubscribe = subscribeToTrainingUpdates(() => {
+      if (!isActiveRef.current) {
+        dirtyRef.current = true;
+        return;
+      }
       void loadPlayers(true);
     });
     return unsubscribe;
   }, [loadPlayers]);
+
+  useEffect(() => {
+    if (isActive && dirtyRef.current) {
+      dirtyRef.current = false;
+      void loadPlayers(true);
+    }
+  }, [isActive, loadPlayers]);
 
   return (
     <div className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-4 px-3.5 py-4 sm:p-5">

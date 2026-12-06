@@ -33,9 +33,41 @@ export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   can_view_audit_logs: false,
 };
 
+export const DEFAULT_WHATSAPP_SUPPORT_URL =
+  'https://wa.me/message/X4WU6UTJLK2ID1';
+
+export function isValidWhatsAppSupportUrl(value: string): boolean {
+  const clean = value.trim();
+  if (!clean) return false;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'wa.me' ||
+      host === 'api.whatsapp.com' ||
+      host === 'chat.whatsapp.com' ||
+      host === 'web.whatsapp.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function buildWhatsAppSupportHref(
+  configuredUrl?: string | null
+): string {
+  const clean = typeof configuredUrl === 'string' ? configuredUrl.trim() : '';
+  if (clean && isValidWhatsAppSupportUrl(clean)) {
+    return clean;
+  }
+  return DEFAULT_WHATSAPP_SUPPORT_URL;
+}
+
 export const DEFAULT_STORE_CONFIG: StoreConfigSettings = {
   store_name: 'SOMPLAY Store',
   support_note: 'Fast manual fulfillment after verification',
+  whatsapp_support_url: DEFAULT_WHATSAPP_SUPPORT_URL,
   default_platform: 'android',
   ios_coming_soon_label: 'Coming Soon',
   ios_enabled: false,
@@ -139,7 +171,7 @@ export function toReadableStoreSettingsError(
       (message.includes('admin_save_store_settings') &&
         message.includes('could not find'))
     ) {
-      return 'Store settings RPC is missing or outdated in Supabase. Apply Migration 013 in Supabase SQL Editor.';
+      return 'Store settings RPC is missing or outdated in Supabase. Apply the latest store management migration in Supabase SQL Editor.';
     }
 
     if (code === '42501' || /row-level security/i.test(message)) {
@@ -180,6 +212,7 @@ function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
       }));
 
   const rawStore = (raw.store_settings as Partial<StoreConfigSettings>) ?? {};
+  const rawWhatsapp = String(rawStore.whatsapp_support_url ?? '').trim();
   const mergedStore: StoreConfigSettings = {
     ...DEFAULT_STORE_CONFIG,
     ...rawStore,
@@ -187,6 +220,10 @@ function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
     support_note: String(
       rawStore.support_note ?? DEFAULT_STORE_CONFIG.support_note
     ),
+    whatsapp_support_url:
+      rawWhatsapp && isValidWhatsAppSupportUrl(rawWhatsapp)
+        ? rawWhatsapp
+        : DEFAULT_WHATSAPP_SUPPORT_URL,
     ios_coming_soon_label: String(
       rawStore.ios_coming_soon_label ??
         DEFAULT_STORE_CONFIG.ios_coming_soon_label
@@ -360,9 +397,22 @@ export async function saveStoreSettings(
   >
 ): Promise<StoreSettingsBundle> {
   const client = requireSupabase();
+  const rawWhatsappInput = (
+    bundle.store_settings.whatsapp_support_url ?? ''
+  ).trim();
+  const normalizedWhatsappUrl = rawWhatsappInput
+    ? rawWhatsappInput
+    : DEFAULT_WHATSAPP_SUPPORT_URL;
+  if (!isValidWhatsAppSupportUrl(normalizedWhatsappUrl)) {
+    throw new Error(
+      'Customer Support WhatsApp Link must be a valid https:// WhatsApp URL (wa.me, api.whatsapp.com, chat.whatsapp.com, or web.whatsapp.com).'
+    );
+  }
+
   const normalizedStore: StoreConfigSettings = {
     store_name: bundle.store_settings.store_name.trim(),
     support_note: bundle.store_settings.support_note.trim(),
+    whatsapp_support_url: normalizedWhatsappUrl,
     ios_enabled: Boolean(bundle.store_settings.ios_enabled),
     ios_coming_soon_label:
       bundle.store_settings.ios_coming_soon_label.trim() || 'Coming Soon',
@@ -406,29 +456,51 @@ export async function saveStoreSettings(
   return mergeBundle((data as Record<string, unknown>) ?? null);
 }
 
+const storeSettingsListeners = new Set<() => void>();
+let storeSettingsSharedChannel: ReturnType<
+  NonNullable<typeof supabase>['channel']
+> | null = null;
+let storeSettingsDebounceTimer: number | null = null;
+
 export function subscribeToStoreSettings(onChange: () => void): () => void {
   if (!supabase) return () => {};
   const client = supabase;
-  let debounceTimer: number | null = null;
-  const channel = client
-    .channel(createRealtimeChannelName('public-store-settings'))
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'store_settings' },
-      () => {
-        invalidateStoreSettingsCache();
-        if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-        debounceTimer = window.setTimeout(() => {
-          debounceTimer = null;
-          onChange();
-        }, 200);
-      }
-    )
-    .subscribe();
+  storeSettingsListeners.add(onChange);
+
+  if (!storeSettingsSharedChannel) {
+    storeSettingsSharedChannel = client
+      .channel(createRealtimeChannelName('public-store-settings'))
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'store_settings' },
+        () => {
+          invalidateStoreSettingsCache();
+          if (storeSettingsDebounceTimer !== null) {
+            window.clearTimeout(storeSettingsDebounceTimer);
+          }
+          storeSettingsDebounceTimer = window.setTimeout(() => {
+            storeSettingsDebounceTimer = null;
+            for (const listener of Array.from(storeSettingsListeners)) {
+              listener();
+            }
+          }, 200);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-    void client.removeChannel(channel);
+    storeSettingsListeners.delete(onChange);
+    if (storeSettingsListeners.size === 0) {
+      if (storeSettingsDebounceTimer !== null) {
+        window.clearTimeout(storeSettingsDebounceTimer);
+        storeSettingsDebounceTimer = null;
+      }
+      if (storeSettingsSharedChannel) {
+        void client.removeChannel(storeSettingsSharedChannel);
+        storeSettingsSharedChannel = null;
+      }
+    }
   };
 }
 

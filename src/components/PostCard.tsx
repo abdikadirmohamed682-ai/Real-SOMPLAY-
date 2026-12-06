@@ -1,4 +1,5 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bookmark,
   Check,
@@ -10,14 +11,18 @@ import {
   MoreHorizontal,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import { formatCompactCount, formatRelativeTime } from '../lib/formatters';
+import { getFeedPostThumbnailUrl } from '../lib/imageUtils';
 import type { PostWithRelations } from '../types/database';
 import { Avatar } from './Avatar';
+import { LazyImage } from './LazyImage';
 
 interface PostCardProps {
   post: PostWithRelations;
   currentUserId: string | null;
+  priority?: boolean;
   onOpenProfile: (userId: string) => void;
   onToggleLike: (post: PostWithRelations) => Promise<void>;
   onToggleSave: (post: PostWithRelations) => Promise<void>;
@@ -29,6 +34,7 @@ interface PostCardProps {
 export const PostCard = memo(function PostCard({
   post,
   currentUserId,
+  priority = false,
   onOpenProfile,
   onToggleLike,
   onToggleSave,
@@ -39,9 +45,18 @@ export const PostCard = memo(function PostCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [imageError, setImageError] = useState(false);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [viewerImageUrl, setViewerImageUrl] = useState<string | null>(null);
   const [votingOptionId, setVotingOptionId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const handleCloseViewer = useCallback(() => {
+    setViewerImageUrl(null);
+  }, []);
+
+  const feedImageUrl = useMemo(
+    () => (post.image_url ? getFeedPostThumbnailUrl(post.image_url) : null),
+    [post.image_url]
+  );
 
   const isOwner = Boolean(currentUserId && post.author_id === currentUserId);
 
@@ -188,7 +203,7 @@ export const PostCard = memo(function PostCard({
         )}
 
         {/* Post Image */}
-        {post.image_url && (
+        {post.image_url && feedImageUrl && (
           <div className="mt-3 w-full max-w-[380px] aspect-square rounded-xl overflow-hidden bg-[#F3F4F6] border border-black/[0.06]">
             {imageError ? (
               <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#6B7280]">
@@ -198,18 +213,18 @@ export const PostCard = memo(function PostCard({
             ) : (
               <button
                 type="button"
-                onClick={() => setLightboxOpen(true)}
-                className="block w-full h-full focus-visible:outline-none"
+                onClick={() => setViewerImageUrl(post.image_url)}
+                className="block w-full h-full focus-visible:outline-none cursor-zoom-in"
                 aria-label="Expand post image"
               >
-                <img
-                  src={post.image_url}
+                <LazyImage
+                  src={feedImageUrl}
+                  fallbackSrc={post.image_url}
                   alt={`Post media by ${post.author.username}`}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setImageError(true)}
-                  className="w-full h-full object-cover block"
+                  eager={priority}
+                  width={380}
+                  height={380}
+                  onFatalError={() => setImageError(true)}
                 />
               </button>
             )}
@@ -401,30 +416,245 @@ export const PostCard = memo(function PostCard({
       </article>
 
       {/* Lightbox for full image view */}
-      {lightboxOpen && post.image_url && (
-        <div
-          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
-          onClick={() => setLightboxOpen(false)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxOpen(false)}
-            className="absolute top-4 right-4 px-4 py-2 rounded-full bg-white/15 text-white text-sm font-medium hover:bg-white/25"
-          >
-            Close
-          </button>
-          <img
-            src={post.image_url}
-            alt={`Post media by ${post.author.username}`}
-            decoding="async"
-            referrerPolicy="no-referrer"
-            className="max-w-full max-h-[88vh] rounded-xl object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
-      )}
+      <PostImageLightbox
+        imageUrl={viewerImageUrl}
+        authorUsername={post.author.username}
+        onClose={handleCloseViewer}
+      />
     </>
   );
 });
+
+interface PostImageLightboxProps {
+  imageUrl: string | null;
+  authorUsername: string;
+  onClose: () => void;
+}
+
+const LIGHTBOX_TRANSITION_MS = 200;
+
+function PostImageLightbox({
+  imageUrl,
+  authorUsername,
+  onClose,
+}: PostImageLightboxProps) {
+  const [renderedUrl, setRenderedUrl] = useState<string | null>(imageUrl);
+  const [visible, setVisible] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const [naturalSize, setNaturalSize] = useState<{
+    w: number;
+    h: number;
+  } | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+
+    if (imageUrl) {
+      setRenderedUrl((prev) => {
+        if (prev !== imageUrl) {
+          setImageLoaded(false);
+          setImageError(false);
+          setNaturalSize(null);
+        }
+        return imageUrl;
+      });
+      setVisible(false);
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = window.requestAnimationFrame(() => {
+          rafRef.current = null;
+          setVisible(true);
+        });
+      });
+    } else {
+      setVisible(false);
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        setRenderedUrl(null);
+        setImageLoaded(false);
+        setImageError(false);
+        setNaturalSize(null);
+      }, LIGHTBOX_TRANSITION_MS);
+    }
+
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [imageUrl]);
+
+  useEffect(() => {
+    if (!imageUrl || typeof window === 'undefined') return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [imageUrl, onClose]);
+
+  useEffect(() => {
+    if (!renderedUrl || typeof document === 'undefined') return;
+
+    const body = document.body;
+    const html = document.documentElement;
+    const savedScrollY = window.scrollY;
+    const savedScrollX = window.scrollX;
+    const scrollbarWidth = Math.max(0, window.innerWidth - html.clientWidth);
+
+    const prevBodyPosition = body.style.position;
+    const prevBodyTop = body.style.top;
+    const prevBodyLeft = body.style.left;
+    const prevBodyRight = body.style.right;
+    const prevBodyWidth = body.style.width;
+    const prevBodyOverflow = body.style.overflow;
+    const prevBodyPaddingRight = body.style.paddingRight;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+
+    body.dataset.scrollLocked = 'true';
+    body.dataset.lockedScrollY = String(savedScrollY);
+    html.style.overflow = 'hidden';
+    html.style.overscrollBehavior = 'none';
+    body.style.position = 'fixed';
+    body.style.top = `-${savedScrollY}px`;
+    body.style.left = '0';
+    body.style.right = '0';
+    body.style.width = '100%';
+    body.style.overflow = 'hidden';
+    if (scrollbarWidth > 0) {
+      const existingPadding =
+        Number.parseFloat(window.getComputedStyle(body).paddingRight) || 0;
+      body.style.paddingRight = `${existingPadding + scrollbarWidth}px`;
+    }
+
+    return () => {
+      delete body.dataset.scrollLocked;
+      delete body.dataset.lockedScrollY;
+      html.style.overflow = prevHtmlOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.position = prevBodyPosition;
+      body.style.top = prevBodyTop;
+      body.style.left = prevBodyLeft;
+      body.style.right = prevBodyRight;
+      body.style.width = prevBodyWidth;
+      body.style.overflow = prevBodyOverflow;
+      body.style.paddingRight = prevBodyPaddingRight;
+      window.scrollTo({ top: savedScrollY, left: savedScrollX, behavior: 'auto' });
+    };
+  }, [renderedUrl]);
+
+  const handleImgRef = useCallback((node: HTMLImageElement | null) => {
+    if (
+      node &&
+      node.complete &&
+      node.naturalWidth > 0 &&
+      node.naturalHeight > 0
+    ) {
+      setNaturalSize({ w: node.naturalWidth, h: node.naturalHeight });
+      setImageLoaded(true);
+    }
+  }, []);
+
+  if (!renderedUrl || typeof document === 'undefined') {
+    return null;
+  }
+
+  return createPortal(
+    <div
+      className={`fixed inset-0 z-[100] bg-black/95 flex items-center justify-center p-4 pt-16 pb-14 sm:p-10 overscroll-contain touch-none select-none transition-opacity duration-200 ease-out ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Full-screen image by ${authorUsername}`}
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+        aria-label="Close image viewer"
+        className="fixed top-[max(0.875rem,env(safe-area-inset-top,0px))] right-[max(0.875rem,env(safe-area-inset-right,0px))] z-20 min-h-[44px] min-w-[44px] rounded-full bg-white/15 hover:bg-white/25 active:bg-white/30 text-white flex items-center justify-center backdrop-blur-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/75"
+      >
+        <X className="w-5 h-5" strokeWidth={2.25} />
+      </button>
+
+      {!imageLoaded && !imageError && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <div className="w-9 h-9 rounded-full border-2 border-white/25 border-t-white animate-spin" />
+        </div>
+      )}
+
+      {imageError ? (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="flex flex-col items-center justify-center gap-2.5 px-6 py-8 rounded-2xl bg-white/10 text-white/90"
+        >
+          <ImageOff className="w-7 h-7 text-white/70" />
+          <p className="text-sm font-medium">
+            Unable to load full-resolution image
+          </p>
+        </div>
+      ) : (
+        <img
+          ref={handleImgRef}
+          src={renderedUrl}
+          alt={`Post media by ${authorUsername}`}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={(e) => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setNaturalSize({ w: naturalWidth, h: naturalHeight });
+            }
+            setImageLoaded(true);
+          }}
+          onError={() => {
+            setImageError(true);
+            setImageLoaded(true);
+          }}
+          onClick={(e) => e.stopPropagation()}
+          style={
+            naturalSize && naturalSize.h > 0
+              ? {
+                  width: `min(92vw, calc(84dvh * ${(naturalSize.w / naturalSize.h).toFixed(4)}))`,
+                  height: 'auto',
+                }
+              : undefined
+          }
+          className={`max-w-[92vw] max-h-[84dvh] sm:max-w-[88vw] sm:max-h-[86dvh] object-contain rounded-lg shadow-2xl transition-[opacity,transform] duration-200 ease-out ${
+            imageLoaded && visible
+              ? 'opacity-100 scale-100'
+              : imageLoaded
+                ? 'opacity-0 scale-[0.96]'
+                : 'opacity-0 scale-[0.96] pointer-events-none'
+          }`}
+        />
+      )}
+    </div>,
+    document.body
+  );
+}

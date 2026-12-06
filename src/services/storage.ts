@@ -1,3 +1,7 @@
+import {
+  compressAvatarFile,
+  createPostThumbnailFile,
+} from '../lib/imageUtils';
 import { requireSupabase } from '../lib/supabase';
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -8,6 +12,7 @@ const ALLOWED_IMAGE_TYPES = new Set([
 ]);
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
+const IMMUTABLE_CACHE_CONTROL = '31536000';
 
 function validateImageFile(file: File): void {
   if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
@@ -18,24 +23,70 @@ function validateImageFile(file: File): void {
   }
 }
 
+function getSafeImageExt(file: File): string {
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext)) return ext;
+  if (file.type === 'image/webp') return 'webp';
+  if (file.type === 'image/png') return 'png';
+  if (file.type === 'image/gif') return 'gif';
+  return 'jpg';
+}
+
+function createUniqueId(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 function buildStoragePath(userId: string, file: File): string {
-  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const safeExt = ['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext) ? ext : 'jpg';
-  const uniqueId =
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  return `${userId}/${uniqueId}.${safeExt}`;
+  const safeExt = getSafeImageExt(file);
+  return `${userId}/${createUniqueId()}.${safeExt}`;
 }
 
 export async function uploadPostImage(userId: string, file: File): Promise<string> {
   validateImageFile(file);
   const client = requireSupabase();
-  const path = buildStoragePath(userId, file);
 
+  const thumbFile = await createPostThumbnailFile(file);
+  const fullExt = getSafeImageExt(file);
+  const thumbExt = thumbFile ? getSafeImageExt(thumbFile) : null;
+
+  // Dual-variant upload (__full + __thumb) only when both share the same extension
+  // so getFeedPostThumbnailUrl can deterministically derive the thumbnail URL without probing.
+  if (thumbFile && thumbExt === fullExt && (fullExt === 'webp' || fullExt === 'jpg' || fullExt === 'jpeg')) {
+    const baseId = createUniqueId();
+    const fullPath = `${userId}/${baseId}__full.${fullExt}`;
+    const thumbPath = `${userId}/${baseId}__thumb.${thumbExt}`;
+
+    const [fullUpload, thumbUpload] = await Promise.all([
+      client.storage.from('post-images').upload(fullPath, file, {
+        contentType: file.type,
+        cacheControl: IMMUTABLE_CACHE_CONTROL,
+        upsert: false,
+      }),
+      client.storage.from('post-images').upload(thumbPath, thumbFile, {
+        contentType: thumbFile.type,
+        cacheControl: IMMUTABLE_CACHE_CONTROL,
+        upsert: false,
+      }),
+    ]);
+
+    if (fullUpload.error) throw fullUpload.error;
+
+    if (!thumbUpload.error) {
+      const { data } = client.storage.from('post-images').getPublicUrl(fullPath);
+      return data.publicUrl;
+    }
+
+    // If thumbnail upload failed, fall through to return fullPath cleanly without breaking publishing
+    const { data } = client.storage.from('post-images').getPublicUrl(fullPath);
+    return data.publicUrl;
+  }
+
+  const path = buildStoragePath(userId, file);
   const { error } = await client.storage.from('post-images').upload(path, file, {
     contentType: file.type,
-    cacheControl: '3600',
+    cacheControl: IMMUTABLE_CACHE_CONTROL,
     upsert: false,
   });
 
@@ -47,12 +98,15 @@ export async function uploadPostImage(userId: string, file: File): Promise<strin
 
 export async function uploadAvatarImage(userId: string, file: File): Promise<string> {
   validateImageFile(file);
-  const client = requireSupabase();
-  const path = buildStoragePath(userId, file);
+  const compressed = await compressAvatarFile(file);
+  validateImageFile(compressed);
 
-  const { error } = await client.storage.from('avatars').upload(path, file, {
-    contentType: file.type,
-    cacheControl: '3600',
+  const client = requireSupabase();
+  const path = buildStoragePath(userId, compressed);
+
+  const { error } = await client.storage.from('avatars').upload(path, compressed, {
+    contentType: compressed.type,
+    cacheControl: IMMUTABLE_CACHE_CONTROL,
     upsert: true,
   });
 

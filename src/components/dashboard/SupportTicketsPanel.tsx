@@ -148,6 +148,8 @@ export function SupportTicketsPanel({
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
   const inFlightRef = useRef<Set<string>>(new Set());
+  const selectedTicketIdRef = useRef<string | null>(selectedTicketId);
+  selectedTicketIdRef.current = selectedTicketId;
 
   const employeeNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -215,6 +217,11 @@ export function SupportTicketsPanel({
     }
   }, []);
 
+  const loadTicketsRef = useRef(loadTickets);
+  loadTicketsRef.current = loadTickets;
+  const loadTicketDetailRef = useRef(loadTicketDetail);
+  loadTicketDetailRef.current = loadTicketDetail;
+
   useEffect(() => {
     void loadTickets(false);
   }, [loadTickets]);
@@ -226,16 +233,24 @@ export function SupportTicketsPanel({
       void pingStaffPresence();
     }, 15_000);
     const unsubscribe = subscribeToSupportSyncSignals(() => {
-      void loadTickets(true);
-      if (selectedTicketId) {
-        void loadTicketDetail(selectedTicketId);
+      void loadTicketsRef.current(true);
+      const currentTicketId = selectedTicketIdRef.current;
+      if (currentTicketId) {
+        void loadTicketDetailRef.current(currentTicketId);
       }
     });
     return () => {
       window.clearInterval(heartbeatId);
       unsubscribe();
     };
-  }, [caps.canHandleSupport, loadTicketDetail, loadTickets, selectedTicketId]);
+  }, [caps.canHandleSupport]);
+
+  const visibleMessages = useMemo(() => {
+    if (!detail) return [];
+    return caps.canViewInternalNotes
+      ? detail.messages
+      : detail.messages.filter((m) => !m.is_internal_note);
+  }, [caps.canViewInternalNotes, detail]);
 
   const countsByTab = useMemo(() => {
     const counts: Record<FilterTab, number> = {
@@ -464,12 +479,6 @@ export function SupportTicketsPanel({
               const isAssignedToMe = Boolean(
                 currentUserId && ticket.assigned_support_id === currentUserId
               );
-
-              const visibleMessages = detail
-                ? caps.canViewInternalNotes
-                  ? detail.messages
-                  : detail.messages.filter((m) => !m.is_internal_note)
-                : [];
 
               return (
                 <div key={ticket.id} className="p-4 space-y-3">

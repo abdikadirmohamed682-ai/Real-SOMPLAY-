@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Trophy } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { isSupabaseConfigured } from '../../lib/supabase';
@@ -23,6 +23,7 @@ interface TournamentSectionProps {
     reason: string,
     onSuccess?: (userId: string) => void | Promise<void>
   ) => void;
+  isActive?: boolean;
 }
 
 const TOURNAMENT_PAGES: Array<{ id: TournamentPageTab; label: string }> = [
@@ -35,6 +36,7 @@ const TOURNAMENT_PAGES: Array<{ id: TournamentPageTab; label: string }> = [
 export function TournamentSection({
   onOpenProfile,
   onRequireAuth,
+  isActive = true,
 }: TournamentSectionProps) {
   const { user, isTrainingStaff } = useAuth();
   const [activePage, setActivePage] = useState<TournamentPageTab>('overview');
@@ -51,6 +53,9 @@ export function TournamentSection({
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  const dirtyRef = useRef(false);
 
   const loadTournament = useCallback(
     async (silent = false, overrideId?: string | null) => {
@@ -94,10 +99,20 @@ export function TournamentSection({
   useEffect(() => {
     if (TOURNAMENT_COMING_SOON || !activeTournamentId) return;
     const unsubscribe = subscribeToTournamentUpdates(activeTournamentId, () => {
+      if (!isActiveRef.current) {
+        dirtyRef.current = true;
+        return;
+      }
       void loadTournament(true, activeTournamentId);
     });
     return unsubscribe;
   }, [activeTournamentId, loadTournament]);
+
+  useEffect(() => {
+    if (TOURNAMENT_COMING_SOON || !isActive || !dirtyRef.current) return;
+    dirtyRef.current = false;
+    void loadTournament(true, activeTournamentId);
+  }, [isActive, activeTournamentId, loadTournament]);
 
   if (TOURNAMENT_COMING_SOON) {
     return (

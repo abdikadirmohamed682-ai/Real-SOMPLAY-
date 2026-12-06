@@ -19,6 +19,8 @@ export type RefundPhoneMatchStatus =
   | 'unverified_original_sender';
 
 export type RefundSourceTrigger =
+  | 'customer_verification_failed'
+  | 'customer_queue_passed'
   | 'customer_after_payment'
   | 'customer_after_second_queue_pass'
   | 'employee_escalation'
@@ -32,6 +34,8 @@ export type RefundReviewAction =
 
 export type RefundConfirmAction = 'confirm_completed' | 'mark_failed';
 
+export type AdminRefundDecision = 'completed' | 'rejected';
+
 export interface StaffRefundRequest {
   id: string;
   payment_request_id: string;
@@ -42,6 +46,8 @@ export interface StaffRefundRequest {
   refund_amount: number | null;
   source_trigger: RefundSourceTrigger;
   customer_reason: string;
+  review_note: string;
+  confirmation_note: string;
   status: RefundRequestStatus;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -49,6 +55,14 @@ export interface StaffRefundRequest {
   confirmed_at: string | null;
   payout_reference: string | null;
   created_at: string;
+  product_name: string | null;
+  product_type: string | null;
+  platform: string | null;
+  wallet_name: string | null;
+  customer_email: string | null;
+  player_id: string | null;
+  customer_username: string | null;
+  customer_full_name: string | null;
 }
 
 export interface RefundCapabilities {
@@ -61,7 +75,7 @@ export interface RefundCapabilities {
 
 export function getRefundCapabilities(
   isAdmin: boolean,
-  permissions?: StaffPermissions
+  _permissions?: StaffPermissions
 ): RefundCapabilities {
   if (isAdmin) {
     return {
@@ -73,21 +87,11 @@ export function getRefundCapabilities(
     };
   }
 
-  const canReviewRefund = Boolean(
-    permissions?.can_review_refund === true ||
-      permissions?.can_handle_refund === true
-  );
-  const canConfirmRefund = Boolean(permissions?.can_confirm_refund === true);
-  const canViewPaymentDetails = Boolean(
-    permissions?.can_verify_payment === true ||
-      permissions?.can_confirm_refund === true
-  );
-
   return {
-    canViewRefunds: canReviewRefund || canConfirmRefund,
-    canReviewRefund,
-    canConfirmRefund,
-    canViewPaymentDetails,
+    canViewRefunds: false,
+    canReviewRefund: false,
+    canConfirmRefund: false,
+    canViewPaymentDetails: false,
     canOverrideMismatch: false,
   };
 }
@@ -124,6 +128,14 @@ function normalizeRefundRequest(
       raw.customer_reason !== null && raw.customer_reason !== undefined
         ? String(raw.customer_reason)
         : '',
+    review_note:
+      raw.review_note !== null && raw.review_note !== undefined
+        ? String(raw.review_note)
+        : '',
+    confirmation_note:
+      raw.confirmation_note !== null && raw.confirmation_note !== undefined
+        ? String(raw.confirmation_note)
+        : '',
     status: (raw.status as RefundRequestStatus) ?? 'pending_review',
     reviewed_by: raw.reviewed_by ? String(raw.reviewed_by) : null,
     reviewed_at: raw.reviewed_at ? String(raw.reviewed_at) : null,
@@ -133,6 +145,18 @@ function normalizeRefundRequest(
       ? String(raw.payout_reference)
       : null,
     created_at: String(raw.created_at ?? ''),
+    product_name: raw.product_name ? String(raw.product_name) : null,
+    product_type: raw.product_type ? String(raw.product_type) : null,
+    platform: raw.platform ? String(raw.platform) : null,
+    wallet_name: raw.wallet_name ? String(raw.wallet_name) : null,
+    customer_email: raw.customer_email ? String(raw.customer_email) : null,
+    player_id: raw.player_id ? String(raw.player_id) : null,
+    customer_username: raw.customer_username
+      ? String(raw.customer_username)
+      : null,
+    customer_full_name: raw.customer_full_name
+      ? String(raw.customer_full_name)
+      : null,
   };
 }
 
@@ -191,18 +215,6 @@ export async function reviewStaffRefundRequest(params: {
   payout_destination_only?: string | null;
 }> {
   const cleanNote = params.note?.trim() ?? '';
-  if (params.action === 'reject' && !cleanNote) {
-    throw new Error('A rejection reason is required.');
-  }
-  if (
-    params.action === 'admin_override_mismatch_approve' &&
-    cleanNote.length < 5
-  ) {
-    throw new Error(
-      'Administrator mismatch override requires a reason of at least 5 characters.'
-    );
-  }
-
   const client = requireSupabase();
   const { data, error } = await client.rpc('staff_review_refund', {
     p_refund_id: params.refundId,
@@ -229,12 +241,6 @@ export async function confirmStaffRefundPayout(params: {
   paid_to_verified_original_sender?: string | null;
 }> {
   const cleanRef = params.payoutReference?.trim() ?? '';
-  if (params.action === 'confirm_completed' && !cleanRef) {
-    throw new Error(
-      'Manual wallet transfer reference is required to confirm refund payout.'
-    );
-  }
-
   const client = requireSupabase();
   const { data, error } = await client.rpc('staff_confirm_refund_payout', {
     p_refund_id: params.refundId,
@@ -251,25 +257,78 @@ export async function confirmStaffRefundPayout(params: {
   };
 }
 
+export async function adminDecideRefundRequest(params: {
+  refundId: string;
+  decision: AdminRefundDecision;
+  note?: string;
+}): Promise<{
+  refund_id: string;
+  status: RefundRequestStatus;
+  shipping_status: string;
+}> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('admin_decide_refund_request', {
+    p_refund_id: params.refundId,
+    p_decision: params.decision,
+    p_note: params.note?.trim() ?? '',
+  });
+
+  if (error) throw error;
+  return data as {
+    refund_id: string;
+    status: RefundRequestStatus;
+    shipping_status: string;
+  };
+}
+
+const refundSyncListeners = new Set<() => void>();
+let refundSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
+  null;
+let refundSyncDebounceTimer: number | null = null;
+
 export function subscribeToRefundSyncSignals(onSignal: () => void): () => void {
   const client = supabase;
   if (!client) return () => {};
 
-  const channel = client
-    .channel(createRealtimeChannelName('refund-sync-signals'))
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'order_sync_signals',
-        filter: 'domain=eq.refund',
-      },
-      () => onSignal()
-    )
-    .subscribe();
+  refundSyncListeners.add(onSignal);
+
+  if (!refundSyncChannel) {
+    refundSyncChannel = client
+      .channel(createRealtimeChannelName('refund-sync-signals'))
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'order_sync_signals',
+          filter: 'domain=eq.refund',
+        },
+        () => {
+          if (refundSyncDebounceTimer !== null) {
+            window.clearTimeout(refundSyncDebounceTimer);
+          }
+          refundSyncDebounceTimer = window.setTimeout(() => {
+            refundSyncDebounceTimer = null;
+            for (const listener of Array.from(refundSyncListeners)) {
+              listener();
+            }
+          }, 250);
+        }
+      )
+      .subscribe();
+  }
 
   return () => {
-    void client.removeChannel(channel);
+    refundSyncListeners.delete(onSignal);
+    if (refundSyncListeners.size === 0) {
+      if (refundSyncDebounceTimer !== null) {
+        window.clearTimeout(refundSyncDebounceTimer);
+        refundSyncDebounceTimer = null;
+      }
+      if (refundSyncChannel) {
+        void client.removeChannel(refundSyncChannel);
+        refundSyncChannel = null;
+      }
+    }
   };
 }

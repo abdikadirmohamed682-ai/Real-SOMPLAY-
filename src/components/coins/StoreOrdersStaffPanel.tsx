@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -122,6 +122,17 @@ export function matchesOrderFilter(
   return true;
 }
 
+function groupOrderEvents(
+  events: StoreOrderEvent[]
+): Record<string, StoreOrderEvent[]> {
+  const grouped: Record<string, StoreOrderEvent[]> = {};
+  for (const ev of events) {
+    if (!grouped[ev.order_id]) grouped[ev.order_id] = [];
+    grouped[ev.order_id].push(ev);
+  }
+  return grouped;
+}
+
 interface StoreOrdersStaffPanelProps {
   isAdmin?: boolean;
   currentUserId?: string;
@@ -129,6 +140,10 @@ interface StoreOrdersStaffPanelProps {
   employees?: EmployeeAccount[];
   initialFilter?: OrderFilterBucket;
   assignedOnly?: boolean;
+  initialOrders?: StoreOrder[];
+  hasExternalInitialOrders?: boolean;
+  initialEvents?: StoreOrderEvent[];
+  hasExternalInitialEvents?: boolean;
   onOrdersChanged?: (orders: StoreOrder[]) => void;
 }
 
@@ -139,18 +154,24 @@ export function StoreOrdersStaffPanel({
   employees = [],
   initialFilter = 'all',
   assignedOnly = false,
+  initialOrders,
+  hasExternalInitialOrders = false,
+  initialEvents,
+  hasExternalInitialEvents = false,
   onOrdersChanged,
 }: StoreOrdersStaffPanelProps) {
-  const [orders, setOrders] = useState<StoreOrder[]>([]);
+  const [orders, setOrders] = useState<StoreOrder[]>(() =>
+    hasExternalInitialOrders ? (initialOrders ?? []) : []
+  );
   const [eventsByOrder, setEventsByOrder] = useState<
     Record<string, StoreOrderEvent[]>
-  >({});
+  >(() => (hasExternalInitialEvents && initialEvents ? groupOrderEvents(initialEvents) : {}));
   const [expandedEventsOrderId, setExpandedEventsOrderId] = useState<
     string | null
   >(null);
   const [filter, setFilter] = useState<OrderFilterBucket>(initialFilter);
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!hasExternalInitialOrders);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -170,12 +191,7 @@ export function StoreOrdersStaffPanel({
         setOrders(data);
         onOrdersChanged?.(data);
 
-        const grouped: Record<string, StoreOrderEvent[]> = {};
-        for (const ev of events) {
-          if (!grouped[ev.order_id]) grouped[ev.order_id] = [];
-          grouped[ev.order_id].push(ev);
-        }
-        setEventsByOrder(grouped);
+        setEventsByOrder(groupOrderEvents(events));
       } catch (err) {
         setError(
           toReadableOrderError(err, 'Unable to load customer orders.')
@@ -187,9 +203,20 @@ export function StoreOrdersStaffPanel({
     [onOrdersChanged]
   );
 
+  const skippedInitialFetchRef = useRef(hasExternalInitialOrders);
+
   useEffect(() => {
+    if (skippedInitialFetchRef.current) {
+      skippedInitialFetchRef.current = false;
+      if (!hasExternalInitialEvents) {
+        void listStoreOrderEvents()
+          .then((events) => setEventsByOrder(groupOrderEvents(events)))
+          .catch(() => {});
+      }
+      return;
+    }
     void loadOrders(false);
-  }, [loadOrders]);
+  }, [hasExternalInitialEvents, loadOrders]);
 
   useEffect(() => {
     return subscribeToStoreOrdersRealtime(() => {

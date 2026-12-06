@@ -123,9 +123,15 @@ export interface CustomerRefundRequest {
   claimed_sender_phone_raw: string;
   source_trigger: string;
   payout_reference: string;
+  review_note: string;
+  confirmation_note: string;
+  reviewed_at: string | null;
   created_at: string;
   confirmed_at: string | null;
 }
+
+export const REFUND_REJECTION_FALLBACK_MESSAGE =
+  'Your refund request could not be approved. Please contact customer support if you need further assistance.';
 
 export type CustomerSupportSenderType =
   | 'customer'
@@ -417,6 +423,9 @@ function normalizeRefundRequest(
     claimed_sender_phone_raw: String(raw.claimed_sender_phone_raw ?? ''),
     source_trigger: String(raw.source_trigger ?? ''),
     payout_reference: String(raw.payout_reference ?? ''),
+    review_note: String(raw.review_note ?? ''),
+    confirmation_note: String(raw.confirmation_note ?? ''),
+    reviewed_at: raw.reviewed_at ? String(raw.reviewed_at) : null,
     created_at: String(raw.created_at ?? ''),
     confirmed_at: raw.confirmed_at ? String(raw.confirmed_at) : null,
   };
@@ -807,7 +816,6 @@ export async function requestNewQueueNumber(
 export async function requestCustomerRefund(input: {
   orderRef: string;
   accessToken?: string | null;
-  claimedSenderPhone: string;
   reason?: string;
 }): Promise<CustomerOrderBundle> {
   const client = requireSupabase();
@@ -815,7 +823,6 @@ export async function requestCustomerRefund(input: {
   const { data, error } = await client.rpc('customer_request_refund', {
     p_order_ref: input.orderRef.trim(),
     p_access_token: tokenParam,
-    p_claimed_sender_phone: input.claimedSenderPhone.trim(),
     p_reason: input.reason?.trim() ?? '',
   });
   if (error) throw error;
@@ -1116,11 +1123,115 @@ export function canCustomerSubmitCode(
   return { allowed: true, blockedReason: null, round };
 }
 
+export interface CustomerRefundEligibility {
+  eligible: boolean;
+  caseType: 'verification_failed' | 'queue_missed' | null;
+  reason: string | null;
+}
+
+export function getCustomerRefundEligibility(
+  bundle: CustomerOrderBundle | null
+): CustomerRefundEligibility {
+  if (!bundle) {
+    return { eligible: false, caseType: null, reason: null };
+  }
+  if (bundle.payment_request.status !== 'approved') {
+    return {
+      eligible: false,
+      caseType: null,
+      reason: 'Payment must be verified before requesting a refund.',
+    };
+  }
+  const shp = bundle.shipping_order;
+  if (!shp) {
+    return {
+      eligible: false,
+      caseType: null,
+      reason: 'Order has not entered verification yet.',
+    };
+  }
+  if (bundle.refund_requests.length > 0) {
+    return {
+      eligible: false,
+      caseType: null,
+      reason: 'A refund request has already been submitted for this order.',
+    };
+  }
+  if (
+    shp.status === 'completed' ||
+    shp.status === 'refunded' ||
+    shp.status === 'refund_pending' ||
+    shp.status === 'refund_rejected' ||
+    shp.status === 'topup_in_progress' ||
+    shp.queue_bucket === 'closed'
+  ) {
+    return {
+      eligible: false,
+      caseType: null,
+      reason: 'This order is no longer eligible for a refund request.',
+    };
+  }
+
+  const hasVerifiedCode = shp.code_rounds.some(
+    (r) => r.status === 'verified_success'
+  );
+  if (hasVerifiedCode) {
+    return {
+      eligible: false,
+      caseType: null,
+      reason:
+        'Refunds are not available once verification succeeds and top-up begins.',
+    };
+  }
+
+  const hasExhaustedCodeRound = shp.code_rounds.some(
+    (r) => r.status === 'exhausted'
+  );
+  const verificationFailed =
+    shp.status === 'email_not_verified' ||
+    shp.status === 'code_not_verified' ||
+    shp.email_verification_status === 'not_verified' ||
+    hasExhaustedCodeRound;
+
+  if (verificationFailed) {
+    return { eligible: true, caseType: 'verification_failed', reason: null };
+  }
+
+  const queueMissed =
+    shp.queue_pass_status === 'passed_once' ||
+    shp.queue_pass_status === 'passed_again';
+
+  if (queueMissed) {
+    return { eligible: true, caseType: 'queue_missed', reason: null };
+  }
+
+  return {
+    eligible: false,
+    caseType: null,
+    reason:
+      'Refunds are only available if email/code verification fails or if your queue turn was missed.',
+  };
+}
+
 export function canCustomerRequestNewQueueNumber(
   bundle: CustomerOrderBundle | null
 ): boolean {
-  const shp = bundle?.shipping_order;
+  if (!bundle || bundle.payment_request.status !== 'approved') return false;
+  const shp = bundle.shipping_order;
   if (!shp) return false;
+  if (bundle.refund_requests.length > 0) return false;
+  if (
+    shp.status === 'completed' ||
+    shp.status === 'refunded' ||
+    shp.status === 'refund_pending' ||
+    shp.status === 'refund_rejected' ||
+    shp.status === 'topup_in_progress'
+  ) {
+    return false;
+  }
+  if (shp.code_rounds.some((r) => r.status === 'verified_success')) {
+    return false;
+  }
   return (
     shp.queue_pass_status === 'passed_once' ||
     shp.queue_pass_status === 'passed_again'
@@ -1130,20 +1241,7 @@ export function canCustomerRequestNewQueueNumber(
 export function canCustomerRequestRefund(
   bundle: CustomerOrderBundle | null
 ): boolean {
-  if (!bundle) return false;
-  if (bundle.payment_request.status !== 'approved') return false;
-  const shp = bundle.shipping_order;
-  if (shp && (shp.status === 'completed' || shp.status === 'refunded')) {
-    return false;
-  }
-  const hasBlockingRefund = bundle.refund_requests.some(
-    (r) =>
-      r.status === 'pending_review' ||
-      r.status === 'escalated_mismatch_review' ||
-      r.status === 'approved_for_manual_payout' ||
-      r.status === 'refund_confirmed_completed'
-  );
-  return !hasBlockingRefund;
+  return getCustomerRefundEligibility(bundle).eligible;
 }
 
 export function resolveSupportSourceContext(
@@ -1184,11 +1282,32 @@ export function isCustomerOrderTerminal(
   if (bundle.payment_request.status === 'cancelled_by_customer') return true;
   const shp = bundle.shipping_order;
   if (!shp) return false;
+  // Keep live sync active while a refund request is pending so Admin decisions appear immediately.
+  if (shp.status === 'refund_pending') return false;
   return (
     shp.status === 'completed' ||
     shp.status === 'refunded' ||
+    shp.status === 'refund_rejected' ||
     shp.queue_bucket === 'closed'
   );
+}
+
+export function isCustomerOrderResumable(
+  bundle: CustomerOrderBundle | null
+): boolean {
+  if (!bundle) return false;
+  if (isCustomerOrderTerminal(bundle)) return false;
+  if (bundle.refund_requests.length > 0) return false;
+  const shp = bundle.shipping_order;
+  if (
+    shp &&
+    (shp.status === 'refund_pending' ||
+      shp.status === 'refunded' ||
+      shp.status === 'refund_rejected')
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function isCustomerOrderSummaryEnded(
@@ -1197,7 +1316,9 @@ export function isCustomerOrderSummaryEnded(
   if (ord.payment_status === 'cancelled_by_customer') return true;
   if (
     ord.shipping_status === 'completed' ||
-    ord.shipping_status === 'refunded'
+    ord.shipping_status === 'refunded' ||
+    ord.shipping_status === 'refund_pending' ||
+    ord.shipping_status === 'refund_rejected'
   ) {
     return true;
   }
@@ -1214,7 +1335,10 @@ export function subscribeCustomerOrderLiveSync(params: {
   orderRef: string;
   accessToken?: string | null;
   hasShippingOrder: boolean;
+  hasShippingOrderRef?: { current: boolean };
   isWaitingInQueue?: boolean;
+  isWaitingInQueueRef?: { current: boolean };
+  relatedEntityIdsRef?: { current: Set<string> };
   isTerminal: boolean;
   onSyncTrigger: () => void;
 }): () => void {
@@ -1222,7 +1346,10 @@ export function subscribeCustomerOrderLiveSync(params: {
     orderRef,
     accessToken,
     hasShippingOrder,
+    hasShippingOrderRef,
     isWaitingInQueue = false,
+    isWaitingInQueueRef,
+    relatedEntityIdsRef,
     isTerminal,
     onSyncTrigger,
   } = params;
@@ -1233,26 +1360,61 @@ export function subscribeCustomerOrderLiveSync(params: {
 
   let closed = false;
   let checkingSync = false;
+  let seededInitial = false;
+  let isRealtimeSubscribed = false;
   let lastFingerprint: string | null = null;
+  let lastPresencePingAt = 0;
+  let signalTimer: number | null = null;
+  let queueCheckTimer: number | null = null;
+  let pollTimer: number | null = null;
   const client = supabase;
+
+  const isShippingActive = () =>
+    hasShippingOrderRef?.current ?? hasShippingOrder;
+
+  const pingPresenceIfNeeded = (force = false) => {
+    if (closed || !isShippingActive()) return;
+    const now = Date.now();
+    if (!force && now - lastPresencePingAt < 10_000) return;
+    lastPresencePingAt = now;
+    void pingCustomerOrderPresence(orderRef, accessToken).catch(() => {});
+  };
+
+  const scheduleSyncTrigger = () => {
+    if (closed) return;
+    if (signalTimer !== null) {
+      window.clearTimeout(signalTimer);
+    }
+    signalTimer = window.setTimeout(() => {
+      signalTimer = null;
+      if (!closed) onSyncTrigger();
+    }, 120);
+  };
 
   const checkSyncAndNotify = async () => {
     if (closed || checkingSync) return;
     checkingSync = true;
+    const isInitialSeed = !seededInitial;
+    seededInitial = true;
     try {
       const state = await getCustomerOrderSyncState(orderRef, accessToken);
       if (closed) return;
       if (!state.supported) {
-        onSyncTrigger();
+        if (!isInitialSeed) {
+          onSyncTrigger();
+        }
         return;
       }
+      const waitingInQueue = isWaitingInQueueRef?.current ?? isWaitingInQueue;
       if (
-        hasShippingOrder &&
-        isWaitingInQueue &&
+        isShippingActive() &&
+        waitingInQueue &&
         state.raw &&
         !('queue_position' in state.raw)
       ) {
-        onSyncTrigger();
+        if (!isInitialSeed) {
+          onSyncTrigger();
+        }
         return;
       }
       if (state.fingerprint === null) return;
@@ -1265,7 +1427,7 @@ export function subscribeCustomerOrderLiveSync(params: {
         onSyncTrigger();
       }
     } catch {
-      if (!closed) {
+      if (!closed && !isInitialSeed) {
         onSyncTrigger();
       }
     } finally {
@@ -1273,46 +1435,114 @@ export function subscribeCustomerOrderLiveSync(params: {
     }
   };
 
+  const scheduleQueueSyncCheck = () => {
+    if (closed) return;
+    if (queueCheckTimer !== null) {
+      window.clearTimeout(queueCheckTimer);
+    }
+    queueCheckTimer = window.setTimeout(() => {
+      queueCheckTimer = null;
+      if (!closed) {
+        void checkSyncAndNotify();
+      }
+    }, 250);
+  };
+
+  const scheduleNextPoll = () => {
+    if (closed) return;
+    if (pollTimer !== null) {
+      window.clearTimeout(pollTimer);
+    }
+    const delayMs = isRealtimeSubscribed ? 12_000 : 4_500;
+    pollTimer = window.setTimeout(() => {
+      pollTimer = null;
+      if (closed) return;
+      if (document.visibilityState !== 'hidden') {
+        void checkSyncAndNotify();
+      }
+      scheduleNextPoll();
+    }, delayMs);
+  };
+
   // Seed initial sync-state fingerprint in the background
   void checkSyncAndNotify();
+  scheduleNextPoll();
 
-  // Realtime wake-up on order_sync_signals
+  // Realtime wake-up on order_sync_signals (scoped to this order's IDs or shipping queue moves when waiting)
   const channel = client
     ? client
         .channel(createRealtimeChannelName('customer-order-sync'))
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'order_sync_signals' },
-          () => {
-            if (!closed) onSyncTrigger();
+          (payload) => {
+            if (closed) return;
+            const row = (payload.new ?? null) as
+              | { domain?: string; entity_id?: string }
+              | null;
+            const entityId = row?.entity_id ? String(row.entity_id) : '';
+            const domain = row?.domain ? String(row.domain) : '';
+
+            const matchesOrder =
+              Boolean(entityId) &&
+              (entityId === orderRef ||
+                Boolean(relatedEntityIdsRef?.current.has(entityId)));
+
+            if (matchesOrder) {
+              scheduleSyncTrigger();
+              return;
+            }
+
+            const waitingInQueue = isWaitingInQueueRef?.current ?? isWaitingInQueue;
+            if (waitingInQueue && domain === 'shipping') {
+              scheduleQueueSyncCheck();
+            }
           }
         )
-        .subscribe()
+        .subscribe((status) => {
+          if (closed) return;
+          const nextSubscribed = status === 'SUBSCRIBED';
+          if (nextSubscribed !== isRealtimeSubscribed) {
+            isRealtimeSubscribed = nextSubscribed;
+            scheduleNextPoll();
+          }
+        })
     : null;
 
-  // Lightweight sync-state polling (only reloads full bundle when state changes,
-  // or falls back on older schemas where get_customer_order_sync_state is absent)
-  const pollTimer = window.setInterval(() => {
-    if (!closed && document.visibilityState !== 'hidden') {
-      void checkSyncAndNotify();
-    }
-  }, 4500);
+  const handleVisibilityChange = () => {
+    if (closed || document.visibilityState !== 'visible') return;
+    void checkSyncAndNotify();
+    pingPresenceIfNeeded(false);
+    scheduleNextPoll();
+  };
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 
-  // Presence heartbeat for active shipping orders
-  let presenceTimer: number | null = null;
-  if (hasShippingOrder) {
-    void pingCustomerOrderPresence(orderRef, accessToken).catch(() => {});
-    presenceTimer = window.setInterval(() => {
-      if (!closed && document.visibilityState !== 'hidden') {
-        void pingCustomerOrderPresence(orderRef, accessToken).catch(() => {});
-      }
-    }, 15000);
+  // Presence heartbeat for active shipping orders (checks live shipping ref so channel stays mounted)
+  if (isShippingActive()) {
+    pingPresenceIfNeeded(true);
   }
+  const presenceTimer = window.setInterval(() => {
+    if (!closed && document.visibilityState !== 'hidden') {
+      pingPresenceIfNeeded(false);
+    }
+  }, 15_000);
 
   return () => {
     closed = true;
-    window.clearInterval(pollTimer);
-    if (presenceTimer !== null) window.clearInterval(presenceTimer);
+    if (signalTimer !== null) {
+      window.clearTimeout(signalTimer);
+      signalTimer = null;
+    }
+    if (queueCheckTimer !== null) {
+      window.clearTimeout(queueCheckTimer);
+      queueCheckTimer = null;
+    }
+    if (pollTimer !== null) {
+      window.clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+    window.clearInterval(presenceTimer);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
     if (client && channel) {
       void client.removeChannel(channel);
     }
