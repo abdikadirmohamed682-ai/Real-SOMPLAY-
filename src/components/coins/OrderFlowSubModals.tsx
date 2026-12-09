@@ -258,6 +258,7 @@ interface QueueNumberModalProps {
   canSubmitAccount: boolean;
   onClose: () => void;
   onAcknowledgeVerified: () => void;
+  onOpenHelp: () => void;
   onOpenAccountDetails: () => void;
 }
 
@@ -268,6 +269,7 @@ export function QueueNumberModal({
   canSubmitAccount,
   onClose,
   onAcknowledgeVerified,
+  onOpenHelp,
   onOpenAccountDetails,
 }: QueueNumberModalProps) {
   const queuePos =
@@ -284,39 +286,28 @@ export function QueueNumberModal({
       open={open && Boolean(shippingOrder)}
       onClose={onClose}
       zIndexClass="z-[60]"
-      maxWidthClass="max-w-[350px]"
+      maxWidthClass={isYourTurn ? 'max-w-[350px]' : 'max-w-[360px]'}
       backdropClassName="bg-black/50"
       panelClassName="bg-white overflow-hidden"
       ariaLabel={isYourTurn ? 'Your Turn!' : 'Verification Successful!'}
     >
       <MinimalCloseHeader onClose={onClose} />
 
-      <div className="px-6 pt-1 pb-6 text-center flex flex-col items-center">
-        {isYourTurn ? (
+      {isYourTurn ? (
+        <div className="px-6 pt-1 pb-6 text-center flex flex-col items-center">
           <div className="mb-3 flex items-center justify-center text-[#D90429]">
             <Users className="w-11 h-11" strokeWidth={2} />
           </div>
-        ) : (
-          <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 mb-3.5 flex items-center justify-center">
-            <Check
-              className="w-6 h-6 text-[#16A34A]"
-              strokeWidth={2.75}
-            />
-          </div>
-        )}
 
-        <h3 className="font-display text-[19px] font-bold text-[#111827] leading-snug">
-          {isYourTurn ? 'Your Turn!' : 'Verification Successful!'}
-        </h3>
-        <p className="mt-1 text-sm text-[#4B5563]">
-          {isYourTurn ? "You're next in line" : 'Your Queue Number'}
-        </p>
+          <h3 className="font-display text-[19px] font-bold text-[#111827] leading-snug">
+            Your Turn!
+          </h3>
+          <p className="mt-1 text-sm text-[#4B5563]">You&apos;re next in line</p>
 
-        <p className="mt-2.5 mb-5 font-display text-[44px] font-extrabold text-[#D90429] leading-none tracking-tight tabular-nums">
-          {queuePos !== null ? queuePos : '—'}
-        </p>
+          <p className="mt-2.5 mb-5 font-display text-[44px] font-extrabold text-[#D90429] leading-none tracking-tight tabular-nums">
+            {queuePos !== null ? queuePos : '—'}
+          </p>
 
-        {isYourTurn ? (
           <button
             type="button"
             onClick={() => {
@@ -330,16 +321,48 @@ export function QueueNumberModal({
           >
             Continue
           </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onAcknowledgeVerified}
-            className="w-full min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm transition-colors"
-          >
-            OK
-          </button>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="px-6 pt-3 pb-7 min-h-[372px] text-center flex flex-col items-center justify-between">
+          <div className="flex flex-col items-center">
+            <div className="w-13 h-13 rounded-full bg-emerald-50 border border-emerald-200 mb-5 flex items-center justify-center">
+              <Check className="w-6 h-6 text-[#16A34A]" strokeWidth={2.75} />
+            </div>
+
+            <h3 className="font-display text-[20px] font-bold text-[#111827] leading-snug">
+              Verification Successful!
+            </h3>
+            <p className="mt-2 text-sm text-[#4B5563]">Your Coin Number</p>
+          </div>
+
+          <div className="relative my-5 w-28 h-28 flex items-center justify-center">
+            <span
+              aria-hidden="true"
+              className="somplay-coin-halo motion-reduce:animate-none pointer-events-none absolute inset-0 rounded-full"
+            />
+            <span className="relative z-10 font-display text-[48px] font-extrabold text-[#D90429] leading-none tracking-tight tabular-nums">
+              {queuePos !== null ? queuePos : '—'}
+            </span>
+          </div>
+
+          <div className="w-full grid grid-cols-2 gap-3 pt-2">
+            <button
+              type="button"
+              onClick={onOpenHelp}
+              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
+            >
+              Help
+            </button>
+            <button
+              type="button"
+              onClick={onAcknowledgeVerified}
+              className="min-h-[44px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm whitespace-nowrap transition-colors"
+            >
+              Order Details
+            </button>
+          </div>
+        </div>
+      )}
     </CenteredOrderModal>
   );
 }
@@ -357,6 +380,8 @@ interface AccountDetailsModalProps {
   shippingOrder: CustomerShippingOrder | null;
   submitting: boolean;
   error: string | null;
+  canRequestRefund?: boolean;
+  onRequestRefund?: () => void;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }
@@ -370,6 +395,8 @@ export function AccountDetailsModal({
   shippingOrder,
   submitting,
   error,
+  canRequestRefund = false,
+  onRequestRefund,
   onClose,
   onSubmit,
 }: AccountDetailsModalProps) {
@@ -453,6 +480,20 @@ export function AccountDetailsModal({
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
           <span>Submit</span>
         </button>
+
+        {canRequestRefund && onRequestRefund && (
+          <p className="mt-4 text-center text-[13px] font-normal text-[#111827] leading-normal">
+            Do you want to request a refund?{' '}
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onRequestRefund}
+              className="inline font-normal text-[#D90429] hover:underline disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D90429]/30 rounded"
+            >
+              Request a Refund
+            </button>
+          </p>
+        )}
       </form>
     </CenteredOrderModal>
   );

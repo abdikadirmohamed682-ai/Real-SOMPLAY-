@@ -634,6 +634,7 @@ export function CustomerOrderTrackingModal({
 
   // Refund Confirmation, Submitted & Status modals state
   const [refundConfirmOpen, setRefundConfirmOpen] = useState(false);
+  const [refundReturnToAccount, setRefundReturnToAccount] = useState(false);
   const [refundSubmittedOpen, setRefundSubmittedOpen] = useState(false);
   const [selectedRefundId, setSelectedRefundId] = useState<string | null>(null);
   const [refundModalError, setRefundModalError] = useState<string | null>(null);
@@ -916,6 +917,7 @@ export function CustomerOrderTrackingModal({
     setAccountFormError(null);
     setCodeModalOpen(false);
     setRefundConfirmOpen(false);
+    setRefundReturnToAccount(false);
     setRefundSubmittedOpen(false);
     setSelectedRefundId(null);
     setRefundModalError(null);
@@ -1617,6 +1619,7 @@ export function CustomerOrderTrackingModal({
       });
       setBundle(updated);
       setRefundConfirmOpen(false);
+      setRefundReturnToAccount(false);
       // Never persist confirmation/success steps — restoring always opens live order detail
       markOrderSelectedInUi(
         userId,
@@ -1752,6 +1755,7 @@ export function CustomerOrderTrackingModal({
     setAccountFormError(null);
     setCodeModalOpen(false);
     setRefundConfirmOpen(false);
+    setRefundReturnToAccount(false);
     setRefundSubmittedOpen(false);
     setSelectedRefundId(null);
     setRefundModalError(null);
@@ -2370,6 +2374,7 @@ export function CustomerOrderTrackingModal({
                           disabled={submittingAction}
                           onClick={() => {
                             setRefundModalError(null);
+                            setRefundReturnToAccount(false);
                             setRefundConfirmOpen(true);
                           }}
                           className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors shadow-[0_2px_8px_rgba(217,4,41,0.2)]"
@@ -2419,6 +2424,7 @@ export function CustomerOrderTrackingModal({
                       disabled={submittingAction}
                       onClick={() => {
                         setRefundModalError(null);
+                        setRefundReturnToAccount(false);
                         setRefundConfirmOpen(true);
                       }}
                       className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors shadow-[0_2px_8px_rgba(217,4,41,0.2)]"
@@ -2862,17 +2868,17 @@ export function CustomerOrderTrackingModal({
           }
         }}
         onAcknowledgeVerified={() => {
-          const isFrontReady =
-            bundle?.shipping_order?.queue_bucket === 'active' &&
-            bundle.shipping_order.queue_position === 1 &&
-            canSubmitAccount;
-          if (isFrontReady) {
-            setQueueModalMode('your_turn');
-            return;
-          }
           setQueueModalOpen(false);
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+        onOpenHelp={() => {
+          setQueueModalOpen(false);
+          setActionError(null);
+          setSupportModalOpen(true);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'support');
           }
         }}
         onOpenAccountDetails={() => {
@@ -2918,6 +2924,14 @@ export function CustomerOrderTrackingModal({
         shippingOrder={bundle?.shipping_order ?? null}
         submitting={submittingAction}
         error={accountFormError}
+        canRequestRefund={canRefund}
+        onRequestRefund={() => {
+          if (!canRefund || submittingAction) return;
+          setRefundModalError(null);
+          setRefundReturnToAccount(true);
+          setAccountModalOpen(false);
+          setRefundConfirmOpen(true);
+        }}
         onClose={() => {
           setAccountModalOpen(false);
           if (activeRef) {
@@ -2971,6 +2985,13 @@ export function CustomerOrderTrackingModal({
         onCancel={() => {
           setRefundConfirmOpen(false);
           setRefundModalError(null);
+          if (refundReturnToAccount) {
+            setRefundReturnToAccount(false);
+            setAccountModalOpen(true);
+            if (activeRef) {
+              markOrderSelectedInUi(userId, activeRef, 'account');
+            }
+          }
         }}
         onConfirm={() => void handleConfirmRefund()}
       />

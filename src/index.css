@@ -56,10 +56,38 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes somplay-halo-pulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.85;
+  }
+}
+
+.somplay-coin-halo {
+  background: radial-gradient(
+    circle,
+    rgba(217, 4, 41, 0.16) 0%,
+    rgba(244, 63, 94, 0.1) 48%,
+    rgba(217, 4, 41, 0) 74%
+  );
+  animation: somplay-halo-pulse 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .somplay-coin-halo {
+    animation: none !important;
+    transform: scale(1) !important;
+    opacity: 0.55 !important;
   }
 }
