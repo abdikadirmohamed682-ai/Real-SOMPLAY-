@@ -22,6 +22,7 @@ import {
   getSavedCustomerOrder,
   subscribeCustomerOrderLiveSync,
   type CustomerCodeRound,
+  type CustomerOrderBundle,
   type CustomerRefundRequest,
   type CustomerShippingOrder,
   type SupportSourceContext,
@@ -177,7 +178,7 @@ interface PaymentVerificationWaitingModalProps {
   open: boolean;
   orderRef: string | null;
   onClose: () => void;
-  onAdvanceToOrder?: (orderRef: string) => void;
+  onAdvanceToOrder?: (orderRef: string, bundle: CustomerOrderBundle) => void;
 }
 
 export function PaymentVerificationWaitingModal({
@@ -210,7 +211,8 @@ export function PaymentVerificationWaitingModal({
                 bundle.payment_request.status !== 'resubmitted');
             if (advanced) {
               onAdvanceToOrderRef.current?.(
-                bundle.shipping_order?.id ?? bundle.payment_request.id
+                bundle.shipping_order?.id ?? bundle.payment_request.id,
+                bundle
               );
             }
           })

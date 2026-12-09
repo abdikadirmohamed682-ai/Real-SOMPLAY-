@@ -97,6 +97,8 @@ interface CustomerOrderTrackingModalProps {
   products?: StoreProduct[];
   settings?: StoreSettingsBundle;
   initialOrderRef?: string | null;
+  initialOrderStep?: PersistedOrderStep | null;
+  initialBundle?: CustomerOrderBundle | null;
 }
 
 interface StatusBadgeMeta {
@@ -563,6 +565,8 @@ export function CustomerOrderTrackingModal({
   onClose,
   settings = DEFAULT_SETTINGS_BUNDLE,
   initialOrderRef = null,
+  initialOrderStep = null,
+  initialBundle = null,
 }: CustomerOrderTrackingModalProps) {
   const { user } = useAuth();
   const userId = user?.id ?? null;
@@ -604,7 +608,11 @@ export function CustomerOrderTrackingModal({
   // Live clock for correction timers
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Dedicated centered sub-modals state
+  // Dedicated centered sub-modals & long Order Details window visibility state
+  const [detailsWindowOpen, setDetailsWindowOpen] = useState(false);
+  const [returnToQueueOnCloseDetails, setReturnToQueueOnCloseDetails] =
+    useState(false);
+  const [supportReturnToQueue, setSupportReturnToQueue] = useState(false);
   const [queueModalOpen, setQueueModalOpen] = useState(false);
   const [queueModalMode, setQueueModalMode] =
     useState<QueueModalMode>('verified');
@@ -716,6 +724,8 @@ export function CustomerOrderTrackingModal({
         restoreStep?: PersistedOrderStep;
         restoreRefundId?: string | null;
         fallbackToInboxOnMissing?: boolean;
+        openDetails?: boolean;
+        forceVerifiedModal?: boolean;
       }
     ) => {
       const cleanRef = orderRef.trim();
@@ -749,11 +759,13 @@ export function CustomerOrderTrackingModal({
             setActiveToken(null);
             setLookupRef('');
             setLookupError(null);
+            setDetailsWindowOpen(true);
             return;
           }
           if (!silent) {
             setBundle(null);
             setActiveRef(null);
+            setDetailsWindowOpen(true);
             setLookupError(
               userId
                 ? 'Order not found or you are not authorized to view it.'
@@ -839,10 +851,13 @@ export function CustomerOrderTrackingModal({
           ) {
             validatedStep = 'queue';
             const isFrontAndReady =
+              !options?.forceVerifiedModal &&
               fetched.shipping_order.queue_position === 1 &&
               canCustomerSubmitAccount(fetched, liveTimer);
             setQueueModalMode(isFrontAndReady ? 'your_turn' : 'verified');
             setQueueModalOpen(true);
+            setDetailsWindowOpen(false);
+            setReturnToQueueOnCloseDetails(false);
           } else if (
             desiredStep === 'refund_status' &&
             fetched.refund_requests.length > 0
@@ -861,6 +876,12 @@ export function CustomerOrderTrackingModal({
             setSupportModalOpen(true);
           }
 
+          if (validatedStep !== 'queue') {
+            setDetailsWindowOpen(
+              options?.openDetails !== undefined ? options.openDetails : true
+            );
+          }
+
           markOrderSelectedInUi(
             userId,
             resolvedRef,
@@ -875,6 +896,7 @@ export function CustomerOrderTrackingModal({
           setActiveRef(null);
           setActiveToken(null);
           setLookupRef('');
+          setDetailsWindowOpen(true);
           return;
         }
         if (!silent) {
@@ -899,6 +921,9 @@ export function CustomerOrderTrackingModal({
       prevQueuePositionRef.current = null;
       prevEmailStatusRef.current = null;
       setSelectedRefundId(null);
+      setDetailsWindowOpen(false);
+      setReturnToQueueOnCloseDetails(false);
+      setSupportReturnToQueue(false);
       return;
     }
 
@@ -922,6 +947,8 @@ export function CustomerOrderTrackingModal({
     setSelectedRefundId(null);
     setRefundModalError(null);
     setSupportModalOpen(false);
+    setSupportReturnToQueue(false);
+    setReturnToQueueOnCloseDetails(false);
     setReplyModalTicketId(null);
 
     const persisted = readOrdersUiState(userId);
@@ -931,19 +958,79 @@ export function CustomerOrderTrackingModal({
     const targetRef =
       explicitRef ||
       (persisted.viewMode === 'detail' ? persisted.selectedOrderRef : null);
+    const effectiveStep: PersistedOrderStep =
+      initialOrderStep ?? (explicitRef ? 'detail' : persisted.activeStep);
 
     if (targetRef) {
+      const startsInQueue = effectiveStep === 'queue';
       setLookupRef(targetRef);
-      void loadOrderBundle(targetRef, null, false, {
-        restoreStep: explicitRef ? 'detail' : persisted.activeStep,
-        restoreRefundId: explicitRef ? null : persisted.selectedRefundId,
-        fallbackToInboxOnMissing: !explicitRef,
-      });
+
+      const matchesInitialBundle = Boolean(
+        initialBundle &&
+          (initialBundle.shipping_order?.id === targetRef ||
+            initialBundle.payment_request.id === targetRef)
+      );
+      const initialLiveHasRefund = Boolean(
+        initialBundle &&
+          (initialBundle.refund_requests.length > 0 ||
+            initialBundle.shipping_order?.status === 'refund_pending' ||
+            initialBundle.shipping_order?.status === 'refunded' ||
+            initialBundle.shipping_order?.status === 'refund_rejected')
+      );
+
+      if (
+        startsInQueue &&
+        matchesInitialBundle &&
+        initialBundle?.shipping_order?.queue_bucket === 'active' &&
+        !isCustomerOrderTerminal(initialBundle) &&
+        !initialLiveHasRefund
+      ) {
+        const resolvedRef = initialBundle.shipping_order.id;
+        const saved = getSavedCustomerOrder(resolvedRef) ?? getSavedCustomerOrder(targetRef);
+        const tokenToUse =
+          saved?.accessToken && isValidUuidToken(saved.accessToken)
+            ? saved.accessToken
+            : null;
+        shownQueueForShpRef.current.add(resolvedRef);
+        prevShippingOrderIdRef.current = resolvedRef;
+        prevQueuePositionRef.current = initialBundle.shipping_order.queue_position;
+        prevEmailStatusRef.current =
+          initialBundle.shipping_order.email_verification_status;
+        setBundle(initialBundle);
+        setActiveRef(resolvedRef);
+        setActiveToken(tokenToUse);
+        setLookupRef(resolvedRef);
+        setLoadingBundle(false);
+        setSupportContext(resolveSupportSourceContext(initialBundle));
+        setResubmitWalletId(initialBundle.payment_request.wallet_id);
+        setResubmitSenderPhone(initialBundle.payment_request.sender_phone_raw);
+        if (initialBundle.shipping_order.customer_email) {
+          setAccountEmail(initialBundle.shipping_order.customer_email);
+        }
+        if (initialBundle.shipping_order.player_id) {
+          setAccountPlayerId(initialBundle.shipping_order.player_id);
+        }
+        setDetailsWindowOpen(false);
+        setQueueModalMode('verified');
+        setQueueModalOpen(true);
+        markOrderSelectedInUi(userId, resolvedRef, 'queue');
+        void loadOrderBundle(resolvedRef, tokenToUse, true);
+      } else {
+        setDetailsWindowOpen(!startsInQueue);
+        void loadOrderBundle(targetRef, null, false, {
+          restoreStep: effectiveStep,
+          restoreRefundId: explicitRef ? null : persisted.selectedRefundId,
+          fallbackToInboxOnMissing: !explicitRef,
+          openDetails: !startsInQueue,
+          forceVerifiedModal: startsInQueue,
+        });
+      }
     } else {
       setBundle(null);
       setActiveRef(null);
       setActiveToken(null);
       setLookupRef('');
+      setDetailsWindowOpen(true);
     }
 
     if (userId && isSupabaseConfigured) {
@@ -956,6 +1043,8 @@ export function CustomerOrderTrackingModal({
   }, [
     open,
     initialOrderRef,
+    initialOrderStep,
+    initialBundle,
     userId,
     loadOrderBundle,
     refreshAccountHistory,
@@ -1034,6 +1123,10 @@ export function CustomerOrderTrackingModal({
       (justVerifiedIntoQueue || waitingBehindOthers)
     ) {
       shownQueueForShpRef.current.add(shp.id);
+      if (justVerifiedIntoQueue) {
+        setDetailsWindowOpen(false);
+        setReturnToQueueOnCloseDetails(false);
+      }
       setQueueModalMode('verified');
       setQueueModalOpen(true);
       markOrderSelectedInUi(userId, shp.id, 'queue');
@@ -1359,20 +1452,51 @@ export function CustomerOrderTrackingModal({
     });
   }, [bundle]);
 
-  const hasOpenSubModal = Boolean(
+  const isActiveQueueModalEligible = Boolean(
+    bundle?.shipping_order &&
+      bundle.shipping_order.queue_bucket === 'active' &&
+      !isTerminal &&
+      !hasRefundHistory
+  );
+
+  const hasVisibleSubModal = Boolean(
     lookupModalOpen ||
-      queueModalOpen ||
-      resubmitModalOpen ||
+      (queueModalOpen && isActiveQueueModalEligible) ||
+      (resubmitModalOpen && canResubmitPayment) ||
       paymentWaitingOpen ||
-      accountModalOpen ||
+      (accountModalOpen && canSubmitAccount) ||
       invalidEmailModalOpen ||
-      codeModalOpen ||
+      (codeModalOpen && codeEligibility.allowed) ||
       refundConfirmOpen ||
       refundSubmittedOpen ||
       selectedRefund ||
-      supportModalOpen ||
+      (supportModalOpen && Boolean(bundle)) ||
       replyModalTicketId
   );
+
+  const hasOpenSubModal = hasVisibleSubModal;
+
+  useEffect(() => {
+    if (!open || !bundle || loadingBundle || detailsWindowOpen || hasVisibleSubModal) {
+      return;
+    }
+    setQueueModalOpen(false);
+    setAccountModalOpen(false);
+    setCodeModalOpen(false);
+    setResubmitModalOpen(false);
+    setDetailsWindowOpen(true);
+    if (activeRef) {
+      markOrderSelectedInUi(userId, activeRef, 'detail');
+    }
+  }, [
+    open,
+    bundle,
+    loadingBundle,
+    detailsWindowOpen,
+    hasVisibleSubModal,
+    activeRef,
+    userId,
+  ]);
 
   const handleLookupSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1386,7 +1510,10 @@ export function CustomerOrderTrackingModal({
       setLookupError('Guest access token must be a valid UUID.');
       return;
     }
-    void loadOrderBundle(ref, token, false, { restoreStep: 'detail' });
+    void loadOrderBundle(ref, token, false, {
+      restoreStep: 'detail',
+      openDetails: true,
+    });
   };
 
   const handleForgetSaved = (orderRef: string, e: React.MouseEvent) => {
@@ -1488,6 +1615,7 @@ export function CustomerOrderTrackingModal({
       setBundle(updated);
       setAccountModalOpen(false);
       setInvalidEmailModalOpen(false);
+      setDetailsWindowOpen(true);
       setActionSuccess('Account email submitted for staff verification.');
       markOrderSelectedInUi(
         userId,
@@ -1535,6 +1663,7 @@ export function CustomerOrderTrackingModal({
       setBundle(updated);
       setCodeInput('');
       setCodeModalOpen(false);
+      setDetailsWindowOpen(true);
       setActionSuccess(
         'Verification code submitted for manual employee review.'
       );
@@ -1667,7 +1796,21 @@ export function CustomerOrderTrackingModal({
       setSupportMessage('');
       setSupportModalOpen(false);
       const nextRef = bundle.shipping_order?.id ?? bundle.payment_request.id;
-      markOrderSelectedInUi(userId, nextRef, 'detail');
+      const shouldReturnToQueue =
+        supportReturnToQueue &&
+        !detailsWindowOpen &&
+        bundle.shipping_order?.queue_bucket === 'active' &&
+        !isCustomerOrderTerminal(bundle) &&
+        bundle.refund_requests.length === 0;
+      setSupportReturnToQueue(false);
+      if (shouldReturnToQueue) {
+        setQueueModalMode('verified');
+        setQueueModalOpen(true);
+        markOrderSelectedInUi(userId, nextRef, 'queue');
+      } else {
+        setDetailsWindowOpen(true);
+        markOrderSelectedInUi(userId, nextRef, 'detail');
+      }
       setActionSuccess(`Support ticket ${res.ticket_id} opened.`);
       await loadOrderBundle(nextRef, activeToken, true);
       if (user) {
@@ -1746,6 +1889,9 @@ export function CustomerOrderTrackingModal({
     setLookupError(null);
     setActionError(null);
     setActionSuccess(null);
+    setDetailsWindowOpen(true);
+    setReturnToQueueOnCloseDetails(false);
+    setSupportReturnToQueue(false);
     setQueueModalOpen(false);
     setQueueModalMode('verified');
     setResubmitModalOpen(false);
@@ -1786,11 +1932,52 @@ export function CustomerOrderTrackingModal({
   const activeOrderRef =
     bundle?.shipping_order?.id ?? bundle?.payment_request.id ?? null;
 
+  const canReturnToQueueFromDetails = Boolean(
+    bundle &&
+      returnToQueueOnCloseDetails &&
+      bundle.shipping_order?.queue_bucket === 'active' &&
+      !isTerminal &&
+      !hasRefundHistory
+  );
+
+  const handleCloseDetailsModal = () => {
+    if (canReturnToQueueFromDetails && activeRef) {
+      setDetailsWindowOpen(false);
+      setReturnToQueueOnCloseDetails(false);
+      const isFrontReady =
+        bundle?.shipping_order?.queue_bucket === 'active' &&
+        bundle?.shipping_order?.queue_position === 1 &&
+        canSubmitAccount;
+      setQueueModalMode(isFrontReady ? 'your_turn' : 'verified');
+      setQueueModalOpen(true);
+      markOrderSelectedInUi(userId, activeRef, 'queue');
+      return;
+    }
+    onClose();
+  };
+
   return (
     <>
       <CenteredOrderModal
-        open={open}
-        onClose={hasOpenSubModal ? undefined : onClose}
+        open={open && !detailsWindowOpen && !hasOpenSubModal && loadingBundle && !bundle}
+        onClose={onClose}
+        zIndexClass="z-[60]"
+        maxWidthClass="max-w-[350px]"
+        backdropClassName="bg-black/50"
+        panelClassName="bg-white overflow-hidden"
+        ariaLabel="Loading order status"
+      >
+        <div className="px-6 py-10 text-center flex flex-col items-center gap-3">
+          <Loader2 className="w-8 h-8 animate-spin text-[#D90429]" />
+          <p className="text-sm font-medium text-[#4B5563]">
+            Loading your order…
+          </p>
+        </div>
+      </CenteredOrderModal>
+
+      <CenteredOrderModal
+        open={open && detailsWindowOpen}
+        onClose={hasOpenSubModal ? undefined : handleCloseDetailsModal}
         closeOnBackdrop={!hasOpenSubModal}
         closeOnEscape={!hasOpenSubModal}
         zIndexClass="z-50"
@@ -1901,7 +2088,7 @@ export function CustomerOrderTrackingModal({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleCloseDetailsModal}
               aria-label="Close"
               className="min-h-[38px] min-w-[38px] rounded-full text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] flex items-center justify-center transition-colors"
             >
@@ -1997,11 +2184,12 @@ export function CustomerOrderTrackingModal({
                         type="button"
                         onClick={() => {
                           setLookupRef(row.displayRef);
+                          setReturnToQueueOnCloseDetails(false);
                           void loadOrderBundle(
                             row.displayRef,
                             row.accessToken,
                             false,
-                            { restoreStep: 'detail' }
+                            { restoreStep: 'detail', openDetails: true }
                           );
                         }}
                         className="flex-1 min-w-0 px-4 py-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
@@ -2857,18 +3045,24 @@ export function CustomerOrderTrackingModal({
       />
 
       <QueueNumberModal
-        open={open && queueModalOpen}
+        open={open && queueModalOpen && isActiveQueueModalEligible}
         mode={queueModalMode}
         shippingOrder={bundle?.shipping_order ?? null}
         canSubmitAccount={canSubmitAccount}
         onClose={() => {
           setQueueModalOpen(false);
-          if (activeRef) {
-            markOrderSelectedInUi(userId, activeRef, 'detail');
+          if (detailsWindowOpen) {
+            if (activeRef) {
+              markOrderSelectedInUi(userId, activeRef, 'detail');
+            }
+          } else {
+            onClose();
           }
         }}
         onAcknowledgeVerified={() => {
           setQueueModalOpen(false);
+          setReturnToQueueOnCloseDetails((prev) => prev || !detailsWindowOpen);
+          setDetailsWindowOpen(true);
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
@@ -2876,6 +3070,7 @@ export function CustomerOrderTrackingModal({
         onOpenHelp={() => {
           setQueueModalOpen(false);
           setActionError(null);
+          setSupportReturnToQueue(!detailsWindowOpen);
           setSupportModalOpen(true);
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'support');
@@ -2899,6 +3094,10 @@ export function CustomerOrderTrackingModal({
         error={actionError}
         onClose={() => {
           setResubmitModalOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
@@ -2909,7 +3108,10 @@ export function CustomerOrderTrackingModal({
       <PaymentVerificationWaitingModal
         open={open && paymentWaitingOpen}
         orderRef={bundle?.payment_request.id ?? null}
-        onClose={() => setPaymentWaitingOpen(false)}
+        onClose={() => {
+          setPaymentWaitingOpen(false);
+          if (!detailsWindowOpen) onClose();
+        }}
       />
 
       <AccountDetailsModal
@@ -2934,6 +3136,10 @@ export function CustomerOrderTrackingModal({
         }}
         onClose={() => {
           setAccountModalOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
@@ -2945,6 +3151,10 @@ export function CustomerOrderTrackingModal({
         open={open && invalidEmailModalOpen}
         onClose={() => {
           setInvalidEmailModalOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
@@ -2965,12 +3175,19 @@ export function CustomerOrderTrackingModal({
         error={actionError}
         onBack={() => {
           setCodeModalOpen(false);
+          if (!detailsWindowOpen) {
+            setDetailsWindowOpen(true);
+          }
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
         }}
         onClose={() => {
           setCodeModalOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
@@ -2991,6 +3208,8 @@ export function CustomerOrderTrackingModal({
             if (activeRef) {
               markOrderSelectedInUi(userId, activeRef, 'account');
             }
+          } else if (!detailsWindowOpen) {
+            onClose();
           }
         }}
         onConfirm={() => void handleConfirmRefund()}
@@ -2999,7 +3218,12 @@ export function CustomerOrderTrackingModal({
       <RefundSubmittedModal
         open={open && refundSubmittedOpen}
         whatsappSupportUrl={resolvedSettings.store_settings.whatsapp_support_url}
-        onClose={() => setRefundSubmittedOpen(false)}
+        onClose={() => {
+          setRefundSubmittedOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+          }
+        }}
       />
 
       <RefundStatusModal
@@ -3008,6 +3232,10 @@ export function CustomerOrderTrackingModal({
         whatsappSupportUrl={resolvedSettings.store_settings.whatsapp_support_url}
         onClose={() => {
           setSelectedRefundId(null);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
@@ -3026,6 +3254,26 @@ export function CustomerOrderTrackingModal({
         error={actionError}
         onClose={() => {
           setSupportModalOpen(false);
+          if (
+            supportReturnToQueue &&
+            !detailsWindowOpen &&
+            bundle?.shipping_order?.queue_bucket === 'active' &&
+            !isTerminal &&
+            !hasRefundHistory
+          ) {
+            setSupportReturnToQueue(false);
+            setQueueModalMode('verified');
+            setQueueModalOpen(true);
+            if (activeRef) {
+              markOrderSelectedInUi(userId, activeRef, 'queue');
+            }
+            return;
+          }
+          setSupportReturnToQueue(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }

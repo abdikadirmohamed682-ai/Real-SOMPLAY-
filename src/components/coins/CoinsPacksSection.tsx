@@ -18,9 +18,12 @@ import {
   recordUniqueDailyVisit,
   subscribeToStoreSettings,
 } from '../../services/storeManagement';
+import type { CustomerOrderBundle } from '../../services/customerOrders';
 import {
   markOrderSelectedInUi,
+  readOrdersUiState,
   setOrdersModalOpenSession,
+  type PersistedOrderStep,
 } from '../../services/orderUiPersistence';
 import {
   getStoreProducts,
@@ -114,6 +117,10 @@ export function CoinsPacksSection({
   );
   const [orderTrackerOpen, setOrderTrackerOpen] = useState(false);
   const [resumeOrderRef, setResumeOrderRef] = useState<string | null>(null);
+  const [resumeOrderStep, setResumeOrderStep] =
+    useState<PersistedOrderStep | null>(null);
+  const [preloadedOrderBundle, setPreloadedOrderBundle] =
+    useState<CustomerOrderBundle | null>(null);
   const [waitingPaymentOrderRef, setWaitingPaymentOrderRef] = useState<
     string | null
   >(null);
@@ -154,8 +161,15 @@ export function CoinsPacksSection({
     if (!activeOrder) return;
     const nextRef =
       activeOrder.kind === 'queue' ? activeOrder.orderRef : activeOrder.order.id;
-    markOrderSelectedInUi(user?.id ?? null, nextRef, 'detail');
+    const persisted = readOrdersUiState(user?.id ?? null);
+    const nextStep: PersistedOrderStep =
+      persisted.selectedOrderRef === nextRef && persisted.activeStep === 'queue'
+        ? 'queue'
+        : 'detail';
+    markOrderSelectedInUi(user?.id ?? null, nextRef, nextStep);
     setOrdersModalOpenSession(user?.id ?? null, true);
+    setPreloadedOrderBundle(null);
+    setResumeOrderStep(nextStep);
     setResumeOrderRef(nextRef);
     setOrderTrackerOpen(true);
   }, [activeOrder, user?.id]);
@@ -596,10 +610,17 @@ export function CoinsPacksSection({
           <PaymentVerificationWaitingModal
             open={Boolean(waitingPaymentOrderRef)}
             orderRef={waitingPaymentOrderRef}
-            onAdvanceToOrder={(nextRef) => {
-              markOrderSelectedInUi(user?.id ?? null, nextRef, 'detail');
+            onAdvanceToOrder={(nextRef, nextBundle) => {
+              const targetStep: PersistedOrderStep = nextBundle.shipping_order
+                ? 'queue'
+                : nextBundle.payment_request.status === 'rejected'
+                  ? 'resubmit'
+                  : 'detail';
+              markOrderSelectedInUi(user?.id ?? null, nextRef, targetStep);
               setOrdersModalOpenSession(user?.id ?? null, true);
               setWaitingPaymentOrderRef(null);
+              setPreloadedOrderBundle(nextBundle);
+              setResumeOrderStep(targetStep);
               setResumeOrderRef(nextRef);
               setOrderTrackerOpen(true);
             }}
@@ -616,11 +637,15 @@ export function CoinsPacksSection({
             onClose={() => {
               setOrderTrackerOpen(false);
               setResumeOrderRef(null);
+              setResumeOrderStep(null);
+              setPreloadedOrderBundle(null);
               setOrdersModalOpenSession(user?.id ?? null, false);
             }}
             products={products}
             settings={settings}
             initialOrderRef={resumeOrderRef}
+            initialOrderStep={resumeOrderStep}
+            initialBundle={preloadedOrderBundle}
           />
         </Suspense>
       )}
