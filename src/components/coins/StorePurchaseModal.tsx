@@ -443,24 +443,16 @@ export function StorePurchaseModal({
           </div>
 
           {localStep === 'submitted' && createdOrderId ? (
-            <div className="py-5 text-center space-y-3.5">
+            <div className="py-6 text-center space-y-3">
               <div className="flex items-center justify-center mx-auto">
-                <BufferingSpinner className="w-12 h-12 text-[#D90429]" />
+                <BufferingSpinner className="w-12 h-12" />
               </div>
-              <h4 className="font-display text-base font-bold text-[#111827]">
-                Payment Verification
+              <h4 className="font-display text-lg font-bold text-[#111827]">
+                Verifying Payment…
               </h4>
-              <p className="text-xs sm:text-sm text-[#4B5563] max-w-xs mx-auto leading-relaxed">
-                Your payment information has been submitted successfully. Please
-                wait while our team verifies your payment.
+              <p className="text-sm text-[#4B5563]">
+                Please wait a moment.
               </p>
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full min-h-[42px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm"
-              >
-                Close
-              </button>
             </div>
           ) : localStep === 'payment' ? (
             <div className="space-y-3.5">

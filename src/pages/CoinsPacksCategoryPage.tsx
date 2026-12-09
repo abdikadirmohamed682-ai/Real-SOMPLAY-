@@ -35,6 +35,10 @@ import {
   subscribeToStoreSettings,
 } from '../services/storeManagement';
 import {
+  markOrderSelectedInUi,
+  setOrdersModalOpenSession,
+} from '../services/orderUiPersistence';
+import {
   getStoreProducts,
   subscribeToStoreProducts,
   toReadableStoreError,
@@ -126,15 +130,13 @@ export function CoinsPacksCategoryPage({
 
   const handleResumeActiveOrder = useCallback(() => {
     if (!activeOrder) return;
-    if (activeOrder.kind === 'queue') {
-      setResumeOrderRef(activeOrder.orderRef);
-      setOrderTrackerOpen(true);
-      return;
-    }
-
-    setResumeOrderRef(activeOrder.order.id);
+    const nextRef =
+      activeOrder.kind === 'queue' ? activeOrder.orderRef : activeOrder.order.id;
+    markOrderSelectedInUi(user?.id ?? null, nextRef, 'detail');
+    setOrdersModalOpenSession(user?.id ?? null, true);
+    setResumeOrderRef(nextRef);
     setOrderTrackerOpen(true);
-  }, [activeOrder]);
+  }, [activeOrder, user?.id]);
 
   const meta = CATEGORY_META[category];
   const activePlatform: StorePlatform = settings.store_settings.ios_enabled
@@ -348,6 +350,7 @@ export function CoinsPacksCategoryPage({
               settings={settings}
               onClose={() => setSelectedProduct(null)}
               onOrderCreated={(paymentRequestId) => {
+                markOrderSelectedInUi(user?.id ?? null, paymentRequestId, 'detail');
                 setSelectedProduct(null);
                 setWaitingPaymentOrderRef(paymentRequestId);
               }}
@@ -359,6 +362,8 @@ export function CoinsPacksCategoryPage({
               open={Boolean(waitingPaymentOrderRef)}
               orderRef={waitingPaymentOrderRef}
               onAdvanceToOrder={(nextRef) => {
+                markOrderSelectedInUi(user?.id ?? null, nextRef, 'detail');
+                setOrdersModalOpenSession(user?.id ?? null, true);
                 setWaitingPaymentOrderRef(null);
                 setResumeOrderRef(nextRef);
                 setOrderTrackerOpen(true);
@@ -373,6 +378,7 @@ export function CoinsPacksCategoryPage({
               onClose={() => {
                 setOrderTrackerOpen(false);
                 setResumeOrderRef(null);
+                setOrdersModalOpenSession(user?.id ?? null, false);
               }}
               products={products}
               settings={settings}

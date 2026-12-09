@@ -37,11 +37,6 @@ export type RefundRequestStatus =
   | 'refund_confirmed_completed'
   | 'refund_failed';
 
-export type RefundPhoneMatchStatus =
-  | 'matched'
-  | 'mismatch'
-  | 'unverified_original_sender';
-
 export type SupportSourceContext =
   | 'checkout_payment'
   | 'shipping_queue_passed'
@@ -85,6 +80,7 @@ export interface CustomerCodeRound {
   remaining_attempts: number;
   status: CustomerCodeRoundStatus;
   has_pending_attempt: boolean;
+  has_failed_attempt?: boolean;
   opened_at: string | null;
   closed_at: string | null;
 }
@@ -118,9 +114,8 @@ export interface CustomerShippingOrder {
 export interface CustomerRefundRequest {
   id: string;
   status: RefundRequestStatus;
-  phone_match_status: RefundPhoneMatchStatus;
+  verified_original_sender_raw: string;
   refund_amount: number;
-  claimed_sender_phone_raw: string;
   source_trigger: string;
   payout_reference: string;
   review_note: string;
@@ -360,6 +355,7 @@ function normalizeCodeRound(raw: Record<string, unknown>): CustomerCodeRound {
     remaining_attempts: Number(raw.remaining_attempts ?? 0),
     status: normalizeCodeRoundStatus(raw.status),
     has_pending_attempt: Boolean(raw.has_pending_attempt),
+    has_failed_attempt: Boolean(raw.has_failed_attempt),
     opened_at: raw.opened_at ? String(raw.opened_at) : null,
     closed_at: raw.closed_at ? String(raw.closed_at) : null,
   };
@@ -417,10 +413,10 @@ function normalizeRefundRequest(
   return {
     id: String(raw.id ?? ''),
     status: (raw.status as RefundRequestStatus) ?? 'pending_review',
-    phone_match_status:
-      (raw.phone_match_status as RefundPhoneMatchStatus) ?? 'matched',
+    verified_original_sender_raw: String(
+      raw.verified_original_sender_raw ?? raw.claimed_sender_phone_raw ?? ''
+    ),
     refund_amount: Number(raw.refund_amount ?? 0),
-    claimed_sender_phone_raw: String(raw.claimed_sender_phone_raw ?? ''),
     source_trigger: String(raw.source_trigger ?? ''),
     payout_reference: String(raw.payout_reference ?? ''),
     review_note: String(raw.review_note ?? ''),
@@ -1184,14 +1180,24 @@ export function getCustomerRefundEligibility(
     };
   }
 
-  const hasExhaustedCodeRound = shp.code_rounds.some(
-    (r) => r.status === 'exhausted'
-  );
+  const latestCodeRound =
+    shp.code_rounds.length > 0
+      ? [...shp.code_rounds].sort((a, b) => b.round_number - a.round_number)[0]
+      : null;
+
+  const latestRoundFailed =
+    shp.email_verification_status === 'verified_successfully' &&
+    (latestCodeRound
+      ? latestCodeRound.status === 'exhausted' ||
+        (!latestCodeRound.has_pending_attempt &&
+          Boolean(latestCodeRound.has_failed_attempt)) ||
+        shp.status === 'code_not_verified'
+      : shp.status === 'code_not_verified');
+
   const verificationFailed =
     shp.status === 'email_not_verified' ||
-    shp.status === 'code_not_verified' ||
     shp.email_verification_status === 'not_verified' ||
-    hasExhaustedCodeRound;
+    latestRoundFailed;
 
   if (verificationFailed) {
     return { eligible: true, caseType: 'verification_failed', reason: null };
@@ -1297,13 +1303,14 @@ export function isCustomerOrderResumable(
 ): boolean {
   if (!bundle) return false;
   if (isCustomerOrderTerminal(bundle)) return false;
-  if (bundle.refund_requests.length > 0) return false;
   const shp = bundle.shipping_order;
+  if (shp?.status === 'refund_pending') {
+    return true;
+  }
+  if (bundle.refund_requests.length > 0) return false;
   if (
     shp &&
-    (shp.status === 'refund_pending' ||
-      shp.status === 'refunded' ||
-      shp.status === 'refund_rejected')
+    (shp.status === 'refunded' || shp.status === 'refund_rejected')
   ) {
     return false;
   }
@@ -1313,11 +1320,11 @@ export function isCustomerOrderResumable(
 export function isCustomerOrderSummaryEnded(
   ord: CustomerOrderSummary
 ): boolean {
+  if (ord.shipping_status === 'refund_pending') return false;
   if (ord.payment_status === 'cancelled_by_customer') return true;
   if (
     ord.shipping_status === 'completed' ||
     ord.shipping_status === 'refunded' ||
-    ord.shipping_status === 'refund_pending' ||
     ord.shipping_status === 'refund_rejected'
   ) {
     return true;

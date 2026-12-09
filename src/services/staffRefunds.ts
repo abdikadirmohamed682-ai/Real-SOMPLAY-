@@ -13,11 +13,6 @@ export type RefundRequestStatus =
   | 'refund_confirmed_completed'
   | 'refund_failed';
 
-export type RefundPhoneMatchStatus =
-  | 'matched'
-  | 'mismatch'
-  | 'unverified_original_sender';
-
 export type RefundSourceTrigger =
   | 'customer_verification_failed'
   | 'customer_queue_passed'
@@ -27,13 +22,6 @@ export type RefundSourceTrigger =
   | 'support_escalation'
   | 'legacy_010_backfill';
 
-export type RefundReviewAction =
-  | 'approve_for_manual_payout'
-  | 'admin_override_mismatch_approve'
-  | 'reject';
-
-export type RefundConfirmAction = 'confirm_completed' | 'mark_failed';
-
 export type AdminRefundDecision = 'completed' | 'rejected';
 
 export interface StaffRefundRequest {
@@ -41,8 +29,6 @@ export interface StaffRefundRequest {
   payment_request_id: string;
   shipping_order_id: string | null;
   verified_original_sender_raw: string | null;
-  claimed_sender_phone_raw: string | null;
-  phone_match_status: RefundPhoneMatchStatus;
   refund_amount: number | null;
   source_trigger: RefundSourceTrigger;
   customer_reason: string;
@@ -67,10 +53,8 @@ export interface StaffRefundRequest {
 
 export interface RefundCapabilities {
   canViewRefunds: boolean;
-  canReviewRefund: boolean;
-  canConfirmRefund: boolean;
+  canDecideRefunds: boolean;
   canViewPaymentDetails: boolean;
-  canOverrideMismatch: boolean;
 }
 
 export function getRefundCapabilities(
@@ -80,19 +64,15 @@ export function getRefundCapabilities(
   if (isAdmin) {
     return {
       canViewRefunds: true,
-      canReviewRefund: true,
-      canConfirmRefund: true,
+      canDecideRefunds: true,
       canViewPaymentDetails: true,
-      canOverrideMismatch: true,
     };
   }
 
   return {
     canViewRefunds: false,
-    canReviewRefund: false,
-    canConfirmRefund: false,
+    canDecideRefunds: false,
     canViewPaymentDetails: false,
-    canOverrideMismatch: false,
   };
 }
 
@@ -115,12 +95,6 @@ function normalizeRefundRequest(
     verified_original_sender_raw: raw.verified_original_sender_raw
       ? String(raw.verified_original_sender_raw)
       : null,
-    claimed_sender_phone_raw: raw.claimed_sender_phone_raw
-      ? String(raw.claimed_sender_phone_raw)
-      : null,
-    phone_match_status:
-      (raw.phone_match_status as RefundPhoneMatchStatus) ??
-      'unverified_original_sender',
     refund_amount: parsedAmount,
     source_trigger:
       (raw.source_trigger as RefundSourceTrigger) ?? 'customer_after_payment',
@@ -176,7 +150,7 @@ export function toReadableRefundError(err: unknown, fallback: string): string {
       return 'You do not have permission to access Refund Requests.';
     }
     if (code === 'PGRST202' || code === '42883') {
-      return 'Refund Requests RPC is unavailable in Supabase. Ensure the order management migration is applied.';
+      return 'Refund Requests RPC is unavailable in Supabase. Ensure Migration 015 is applied.';
     }
     if (message.trim()) {
       return message;
@@ -205,58 +179,6 @@ export async function listStaffRefundRequests(options?: {
   );
 }
 
-export async function reviewStaffRefundRequest(params: {
-  refundId: string;
-  action: RefundReviewAction;
-  note?: string;
-}): Promise<{
-  refund_id: string;
-  status: RefundRequestStatus;
-  payout_destination_only?: string | null;
-}> {
-  const cleanNote = params.note?.trim() ?? '';
-  const client = requireSupabase();
-  const { data, error } = await client.rpc('staff_review_refund', {
-    p_refund_id: params.refundId,
-    p_action: params.action,
-    p_note: cleanNote,
-  });
-
-  if (error) throw error;
-  return data as {
-    refund_id: string;
-    status: RefundRequestStatus;
-    payout_destination_only?: string | null;
-  };
-}
-
-export async function confirmStaffRefundPayout(params: {
-  refundId: string;
-  action: RefundConfirmAction;
-  payoutReference?: string;
-  note?: string;
-}): Promise<{
-  refund_id: string;
-  status: RefundRequestStatus;
-  paid_to_verified_original_sender?: string | null;
-}> {
-  const cleanRef = params.payoutReference?.trim() ?? '';
-  const client = requireSupabase();
-  const { data, error } = await client.rpc('staff_confirm_refund_payout', {
-    p_refund_id: params.refundId,
-    p_action: params.action,
-    p_payout_reference: cleanRef,
-    p_note: params.note?.trim() ?? '',
-  });
-
-  if (error) throw error;
-  return data as {
-    refund_id: string;
-    status: RefundRequestStatus;
-    paid_to_verified_original_sender?: string | null;
-  };
-}
-
 export async function adminDecideRefundRequest(params: {
   refundId: string;
   decision: AdminRefundDecision;
@@ -265,6 +187,7 @@ export async function adminDecideRefundRequest(params: {
   refund_id: string;
   status: RefundRequestStatus;
   shipping_status: string;
+  verified_original_sender_raw?: string | null;
 }> {
   const client = requireSupabase();
   const { data, error } = await client.rpc('admin_decide_refund_request', {
@@ -278,6 +201,7 @@ export async function adminDecideRefundRequest(params: {
     refund_id: string;
     status: RefundRequestStatus;
     shipping_status: string;
+    verified_original_sender_raw?: string | null;
   };
 }
 

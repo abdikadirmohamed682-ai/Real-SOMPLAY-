@@ -1,21 +1,30 @@
 -- ============================================================================
--- SOMPLAY MIGRATION 015: Complete Refund System & WhatsApp Support Settings
+-- SOMPLAY MIGRATION 015: Strict Verified-Sender Refund System & WhatsApp URL
 -- ============================================================================
 -- Prerequisites: Migrations 001-013 already applied.
--- Strictly additive & idempotent:
---   - Preserves all existing store_settings, products, orders, and payments.
---   - Enforces strict Case A (email/code verification failure) or Case B
---     (missed queue turn prior to verification success) refund eligibility.
---   - Enforces Admin-only refund review, completion, and rejection in DB RPCs.
---   - Adds 'refund_rejected' shipping status so rejected orders stay closed.
---   - Adds atomic queue reassignment in customer_request_new_queue_number.
---   - Adds configurable Customer Support WhatsApp Link with default URL.
+-- Rules & Guarantees:
+--   - Preserves all existing store_settings, products, orders, payments, and
+--     unexported Migration 012 functions without overwriting them.
+--   - Customer NEVER submits or edits any phone number during a refund.
+--   - Customer refund destination is ALWAYS extracted automatically from the
+--     approved payment's payment_verification_requests.verified_sender_phone_*
+--     (locked at payment verification).
+--   - Refund eligibility enforced in PostgreSQL RPCs: strictly Case A
+--     (email failure or latest code round failure) or Case B (missed queue
+--     turn before verification succeeds), after payment approval only.
+--   - At most one refund request per order (idempotent while pending).
+--   - On refund creation, closes shipping_orders ('refund_pending', 'closed')
+--     and open shipping_code_rounds, blocking any completion or requeue.
+--   - Admin-only refund completion/rejection; completion requires verified
+--     original sender phone and records Admin ID + timestamp.
+--   - Atomic queue-number reassignment with unified advisory lock.
 -- ============================================================================
 
 begin;
 
 -- ============================================================================
--- 1. STORE SETTINGS: DEFAULT WHATSAPP SUPPORT URL (NON-DESTRUCTIVE)
+-- 1. STORE SETTINGS: WHATSAPP SUPPORT URL BACKFILL & VALIDATION TRIGGER
+--    (Preserves live 012/013 get_public_store_settings / admin_*_store_settings)
 -- ============================================================================
 update public.store_settings
 set store_settings = jsonb_set(
@@ -27,493 +36,43 @@ set store_settings = jsonb_set(
 where id = 'default'
   and nullif(trim(coalesce(store_settings ->> 'whatsapp_support_url', '')), '') is null;
 
-create or replace function public.get_public_store_settings()
-returns jsonb
+create or replace function public.validate_store_settings_whatsapp_url()
+returns trigger
 language plpgsql
-security definer
-stable
 set search_path = public
 as $$
 declare
-  v_row public.store_settings;
-  v_wallets jsonb := '[]'::jsonb;
-  v_store_settings jsonb := '{}'::jsonb;
-  v_whatsapp_url text;
+  v_store jsonb;
+  v_url text;
 begin
-  select * into v_row
-  from public.store_settings
-  where id = 'default'
-  limit 1;
+  v_store := case
+    when new.store_settings is not null and jsonb_typeof(new.store_settings) = 'object'
+      then new.store_settings
+    else '{}'::jsonb
+  end;
 
-  if not found then
-    return null;
+  v_url := trim(coalesce(v_store ->> 'whatsapp_support_url', ''));
+  if v_url = '' then
+    v_url := 'https://wa.me/message/X4WU6UTJLK2ID1';
+  elsif char_length(v_url) > 500
+     or v_url !~* '^https://(wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|web\.whatsapp\.com)(/|\?|$)' then
+    raise exception 'Customer Support WhatsApp Link must be a valid https:// WhatsApp URL (e.g. https://wa.me/message/...)';
   end if;
 
-  if v_row.payment_settings is not null
-     and jsonb_typeof(v_row.payment_settings -> 'wallets') = 'array' then
-    select coalesce(
-      jsonb_agg(
-        jsonb_build_object(
-          'id', elem ->> 'id',
-          'name', coalesce(elem ->> 'name', ''),
-          'enabled', coalesce((elem -> 'enabled') = 'true'::jsonb, false)
-        )
-      ),
-      '[]'::jsonb
-    )
-    into v_wallets
-    from jsonb_array_elements(v_row.payment_settings -> 'wallets') as elem;
-  end if;
-
-  v_whatsapp_url := coalesce(
-    nullif(trim(coalesce(v_row.store_settings ->> 'whatsapp_support_url', '')), ''),
-    'https://wa.me/message/X4WU6UTJLK2ID1'
-  );
-  v_store_settings := coalesce(v_row.store_settings, '{}'::jsonb) || jsonb_build_object(
-    'whatsapp_support_url', v_whatsapp_url
-  );
-
-  return jsonb_build_object(
-    'id', v_row.id,
-    'store_settings', v_store_settings,
-    'website_content', v_row.website_content,
-    'payment_options', jsonb_build_object(
-      'qr_enabled', coalesce((v_row.payment_settings -> 'qr_enabled') = 'true'::jsonb, false),
-      'wallets', v_wallets
-    ),
-    'updated_at', v_row.updated_at
-  );
+  new.store_settings := v_store || jsonb_build_object('whatsapp_support_url', v_url);
+  return new;
 end;
 $$;
 
-revoke all on function public.get_public_store_settings() from public, anon, authenticated;
-grant execute on function public.get_public_store_settings() to anon, authenticated;
+revoke all on function public.validate_store_settings_whatsapp_url() from public, anon, authenticated;
 
-create or replace function public.admin_get_store_settings()
-returns jsonb
-language plpgsql
-security definer
-stable
-set search_path = public
-as $$
-declare
-  v_row public.store_settings;
-  v_whatsapp_url text;
-  v_store_settings jsonb;
-begin
-  if not public.is_store_admin() then
-    raise exception 'Administrator access required';
-  end if;
-
-  select * into v_row
-  from public.store_settings
-  where id = 'default'
-  limit 1;
-
-  if not found then
-    return null;
-  end if;
-
-  v_whatsapp_url := coalesce(
-    nullif(trim(coalesce(v_row.store_settings ->> 'whatsapp_support_url', '')), ''),
-    'https://wa.me/message/X4WU6UTJLK2ID1'
-  );
-  v_store_settings := coalesce(v_row.store_settings, '{}'::jsonb) || jsonb_build_object(
-    'whatsapp_support_url', v_whatsapp_url
-  );
-
-  return jsonb_build_object(
-    'id', v_row.id,
-    'store_settings', v_store_settings,
-    'payment_settings', v_row.payment_settings,
-    'website_content', v_row.website_content,
-    'updated_at', v_row.updated_at
-  );
-end;
-$$;
-
-revoke all on function public.admin_get_store_settings() from public, anon, authenticated;
-grant execute on function public.admin_get_store_settings() to authenticated;
-
-create or replace function public.admin_save_store_settings(
-  p_store_settings jsonb,
-  p_payment_settings jsonb,
-  p_website_content jsonb
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_admin public.profiles;
-  v_existing public.store_settings;
-  v_has_existing boolean := false;
-  v_existing_store jsonb := '{}'::jsonb;
-  v_existing_payment jsonb := '{}'::jsonb;
-  v_existing_website jsonb := '{}'::jsonb;
-  v_existing_wallets jsonb := '[]'::jsonb;
-  v_incoming_wallets jsonb := '[]'::jsonb;
-  v_has_incoming_wallets boolean := false;
-  v_merged_wallets jsonb := '[]'::jsonb;
-  v_seen_ids text[] := array[]::text[];
-  v_processed_ids text[] := array[]::text[];
-  v_wallet jsonb;
-  v_match jsonb;
-  v_wallet_id text;
-  v_wallet_name text;
-  v_wallet_number text;
-  v_wallet_enabled boolean;
-  v_merged_wallet jsonb;
-  v_qr_enabled boolean;
-  v_qr_account_name text;
-  v_qr_account_number text;
-  v_qr_image_url text;
-  v_qr_image_path text;
-  v_existing_qr_url text;
-  v_existing_qr_path text;
-  v_whatsapp_url text;
-  v_merged_store jsonb;
-  v_merged_payment jsonb;
-  v_merged_website jsonb;
-  v_audit_wallet_ids jsonb := '[]'::jsonb;
-  v_audit_enabled_wallet_ids jsonb := '[]'::jsonb;
-  v_row public.store_settings;
-begin
-  if not public.is_store_admin() then
-    raise exception 'Administrator access required';
-  end if;
-
-  select * into v_admin
-  from public.profiles
-  where id = auth.uid();
-
-  if p_store_settings is null or jsonb_typeof(p_store_settings) <> 'object' then
-    raise exception 'store_settings must be a JSON object';
-  end if;
-
-  if p_payment_settings is null or jsonb_typeof(p_payment_settings) <> 'object' then
-    raise exception 'payment_settings must be a JSON object';
-  end if;
-
-  if p_website_content is null or jsonb_typeof(p_website_content) <> 'object' then
-    raise exception 'website_content must be a JSON object';
-  end if;
-
-  select * into v_existing
-  from public.store_settings
-  where id = 'default'
-  for update;
-
-  v_has_existing := found;
-  if v_has_existing then
-    v_existing_store := case
-      when jsonb_typeof(v_existing.store_settings) = 'object' then v_existing.store_settings
-      else '{}'::jsonb
-    end;
-    v_existing_payment := case
-      when jsonb_typeof(v_existing.payment_settings) = 'object' then v_existing.payment_settings
-      else '{}'::jsonb
-    end;
-    v_existing_website := case
-      when jsonb_typeof(v_existing.website_content) = 'object' then v_existing.website_content
-      else '{}'::jsonb
-    end;
-    v_existing_wallets := case
-      when jsonb_typeof(v_existing_payment -> 'wallets') = 'array' then v_existing_payment -> 'wallets'
-      else '[]'::jsonb
-    end;
-  end if;
-
-  -- Validate Customer Support WhatsApp Link if provided
-  if p_store_settings ? 'whatsapp_support_url'
-     and jsonb_typeof(p_store_settings -> 'whatsapp_support_url') <> 'null' then
-    v_whatsapp_url := trim(coalesce(p_store_settings ->> 'whatsapp_support_url', ''));
-    if v_whatsapp_url <> '' then
-      if char_length(v_whatsapp_url) > 500
-         or v_whatsapp_url !~* '^https://(wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com|web\.whatsapp\.com)(/|\?|$)' then
-        raise exception 'Customer Support WhatsApp Link must be a valid https:// WhatsApp URL (e.g. https://wa.me/message/...)';
-      end if;
-    else
-      v_whatsapp_url := 'https://wa.me/message/X4WU6UTJLK2ID1';
-    end if;
-  else
-    v_whatsapp_url := coalesce(
-      nullif(trim(coalesce(v_existing_store ->> 'whatsapp_support_url', '')), ''),
-      'https://wa.me/message/X4WU6UTJLK2ID1'
-    );
-  end if;
-
-  if p_payment_settings ? 'wallets' then
-    if jsonb_typeof(p_payment_settings -> 'wallets') <> 'array' then
-      raise exception 'payment_settings.wallets must be an array';
-    end if;
-    v_has_incoming_wallets := true;
-    v_incoming_wallets := p_payment_settings -> 'wallets';
-
-    for v_wallet in
-      select elem from jsonb_array_elements(v_incoming_wallets) as elem
-    loop
-      if jsonb_typeof(v_wallet) <> 'object' then
-        raise exception 'Each payment wallet must be a JSON object';
-      end if;
-
-      v_wallet_id := trim(coalesce(v_wallet ->> 'id', ''));
-      if v_wallet_id = ''
-         or (
-           v_wallet_id not in ('golis_sahal', 'hormuud_evc', 'zaad_dollar')
-           and not exists (
-             select 1
-             from jsonb_array_elements(v_existing_wallets) as ew
-             where jsonb_typeof(ew) = 'object'
-               and trim(coalesce(ew ->> 'id', '')) = v_wallet_id
-           )
-         ) then
-        raise exception 'Each payment wallet must specify a valid id (golis_sahal, hormuud_evc, or zaad_dollar)';
-      end if;
-
-      if v_wallet_id = any(v_seen_ids) then
-        raise exception 'Duplicate payment wallet id: %', v_wallet_id;
-      end if;
-      v_seen_ids := array_append(v_seen_ids, v_wallet_id);
-    end loop;
-  end if;
-
-  -- Preserve all existing wallets & credentials safely
-  for v_wallet in
-    select elem from jsonb_array_elements(v_existing_wallets) as elem
-  loop
-    if jsonb_typeof(v_wallet) <> 'object' then
-      continue;
-    end if;
-
-    v_wallet_id := trim(coalesce(v_wallet ->> 'id', ''));
-    if v_wallet_id = '' then
-      continue;
-    end if;
-
-    v_match := null;
-    if v_has_incoming_wallets then
-      select elem into v_match
-      from jsonb_array_elements(v_incoming_wallets) as elem
-      where jsonb_typeof(elem) = 'object'
-        and trim(coalesce(elem ->> 'id', '')) = v_wallet_id
-      limit 1;
-    end if;
-
-    if v_match is not null then
-      v_wallet_name := coalesce(
-        nullif(trim(coalesce(v_match ->> 'name', '')), ''),
-        nullif(trim(coalesce(v_wallet ->> 'name', '')), ''),
-        ''
-      );
-      v_wallet_number := coalesce(
-        nullif(trim(coalesce(v_match ->> 'receiving_number', '')), ''),
-        nullif(trim(coalesce(v_wallet ->> 'receiving_number', '')), ''),
-        ''
-      );
-      if (v_match ? 'enabled') and jsonb_typeof(v_match -> 'enabled') = 'boolean' then
-        v_wallet_enabled := (v_match -> 'enabled') = 'true'::jsonb;
-      else
-        v_wallet_enabled := coalesce((v_wallet -> 'enabled') = 'true'::jsonb, false);
-      end if;
-
-      v_merged_wallet := v_wallet || v_match || jsonb_build_object(
-        'id', v_wallet_id,
-        'name', v_wallet_name,
-        'receiving_number', v_wallet_number,
-        'enabled', v_wallet_enabled
-      );
-    else
-      v_wallet_name := trim(coalesce(v_wallet ->> 'name', ''));
-      v_wallet_number := trim(coalesce(v_wallet ->> 'receiving_number', ''));
-      v_wallet_enabled := coalesce((v_wallet -> 'enabled') = 'true'::jsonb, false);
-      v_merged_wallet := v_wallet;
-    end if;
-
-    if v_wallet_enabled and (v_wallet_name = '' or v_wallet_number = '') then
-      raise exception 'Enabled payment wallet % must include both name and receiving_number', v_wallet_id;
-    end if;
-
-    v_merged_wallets := v_merged_wallets || jsonb_build_array(v_merged_wallet);
-    v_processed_ids := array_append(v_processed_ids, v_wallet_id);
-  end loop;
-
-  if v_has_incoming_wallets then
-    for v_wallet in
-      select elem from jsonb_array_elements(v_incoming_wallets) as elem
-    loop
-      v_wallet_id := trim(coalesce(v_wallet ->> 'id', ''));
-      if v_wallet_id = any(v_processed_ids) then
-        continue;
-      end if;
-
-      v_wallet_name := trim(coalesce(v_wallet ->> 'name', ''));
-      v_wallet_number := trim(coalesce(v_wallet ->> 'receiving_number', ''));
-      v_wallet_enabled := coalesce((v_wallet -> 'enabled') = 'true'::jsonb, false);
-
-      if v_wallet_enabled and (v_wallet_name = '' or v_wallet_number = '') then
-        raise exception 'Enabled payment wallet % must include both name and receiving_number', v_wallet_id;
-      end if;
-
-      v_merged_wallet := v_wallet || jsonb_build_object(
-        'id', v_wallet_id,
-        'name', v_wallet_name,
-        'receiving_number', v_wallet_number,
-        'enabled', v_wallet_enabled
-      );
-      v_merged_wallets := v_merged_wallets || jsonb_build_array(v_merged_wallet);
-      v_processed_ids := array_append(v_processed_ids, v_wallet_id);
-    end loop;
-  end if;
-
-  v_existing_qr_url := trim(coalesce(v_existing_payment ->> 'qr_image_url', ''));
-  v_existing_qr_path := trim(coalesce(v_existing_payment ->> 'qr_image_path', ''));
-
-  if (p_payment_settings ? 'qr_enabled') and jsonb_typeof(p_payment_settings -> 'qr_enabled') = 'boolean' then
-    v_qr_enabled := (p_payment_settings -> 'qr_enabled') = 'true'::jsonb;
-  else
-    v_qr_enabled := coalesce((v_existing_payment -> 'qr_enabled') = 'true'::jsonb, false);
-  end if;
-
-  if (p_payment_settings ? 'qr_account_name') and jsonb_typeof(p_payment_settings -> 'qr_account_name') <> 'null' then
-    v_qr_account_name := coalesce(
-      nullif(trim(coalesce(p_payment_settings ->> 'qr_account_name', '')), ''),
-      nullif(trim(coalesce(v_existing_payment ->> 'qr_account_name', '')), ''),
-      ''
-    );
-  else
-    v_qr_account_name := trim(coalesce(v_existing_payment ->> 'qr_account_name', ''));
-  end if;
-
-  if (p_payment_settings ? 'qr_account_number') and jsonb_typeof(p_payment_settings -> 'qr_account_number') <> 'null' then
-    v_qr_account_number := coalesce(
-      nullif(trim(coalesce(p_payment_settings ->> 'qr_account_number', '')), ''),
-      nullif(trim(coalesce(v_existing_payment ->> 'qr_account_number', '')), ''),
-      ''
-    );
-  else
-    v_qr_account_number := trim(coalesce(v_existing_payment ->> 'qr_account_number', ''));
-  end if;
-
-  if (p_payment_settings ? 'qr_image_url') and jsonb_typeof(p_payment_settings -> 'qr_image_url') <> 'null' then
-    v_qr_image_url := trim(coalesce(p_payment_settings ->> 'qr_image_url', ''));
-  else
-    v_qr_image_url := v_existing_qr_url;
-  end if;
-
-  if (p_payment_settings ? 'qr_image_path') and jsonb_typeof(p_payment_settings -> 'qr_image_path') <> 'null' then
-    v_qr_image_path := trim(coalesce(p_payment_settings ->> 'qr_image_path', ''));
-  elsif (p_payment_settings ? 'qr_image_url')
-        and jsonb_typeof(p_payment_settings -> 'qr_image_url') <> 'null'
-        and v_qr_image_url = '' then
-    v_qr_image_path := '';
-  else
-    v_qr_image_path := v_existing_qr_path;
-  end if;
-
-  if v_qr_image_url <> '' then
-    if char_length(v_qr_image_url) > 2048 or v_qr_image_url !~* '^(https?://|/(?!/))' then
-      raise exception 'QR image URL must be a valid https://, http://, or relative / path';
-    end if;
-  end if;
-
-  if v_qr_image_path <> '' then
-    if char_length(v_qr_image_path) > 512
-       or left(v_qr_image_path, 1) = '/'
-       or position('..' in v_qr_image_path) > 0
-       or position('\' in v_qr_image_path) > 0
-       or (storage.foldername(v_qr_image_path))[1] is distinct from 'qr'
-       or v_qr_image_path not like 'qr/%'
-       or char_length(v_qr_image_path) <= 3 then
-      raise exception 'QR image storage path must be inside the qr/ folder';
-    end if;
-  end if;
-
-  if v_qr_image_url = '' then
-    v_qr_image_path := '';
-  end if;
-
-  v_merged_store := v_existing_store || p_store_settings || jsonb_build_object(
-    'whatsapp_support_url', v_whatsapp_url
-  );
-  v_merged_website := v_existing_website || p_website_content;
-  v_merged_payment := v_existing_payment || p_payment_settings || jsonb_build_object(
-    'wallets', v_merged_wallets,
-    'qr_enabled', v_qr_enabled,
-    'qr_account_name', v_qr_account_name,
-    'qr_account_number', v_qr_account_number,
-    'qr_image_url', v_qr_image_url,
-    'qr_image_path', v_qr_image_path
-  );
-
-  insert into public.store_settings (
-    id,
-    store_settings,
-    payment_settings,
-    website_content,
-    updated_by
-  )
-  values (
-    'default',
-    v_merged_store,
-    v_merged_payment,
-    v_merged_website,
-    auth.uid()
-  )
-  on conflict (id) do update
-  set store_settings = excluded.store_settings,
-      payment_settings = excluded.payment_settings,
-      website_content = excluded.website_content,
-      updated_by = auth.uid()
-  returning * into v_row;
-
-  select
-    coalesce(jsonb_agg(elem ->> 'id'), '[]'::jsonb),
-    coalesce(jsonb_agg(elem ->> 'id') filter (where (elem -> 'enabled') = 'true'::jsonb), '[]'::jsonb)
-  into v_audit_wallet_ids, v_audit_enabled_wallet_ids
-  from jsonb_array_elements(v_merged_wallets) as elem;
-
-  perform public.write_system_audit(
-    'store_settings',
-    'default',
-    auth.uid(),
-    'admin',
-    coalesce(nullif(trim(v_admin.full_name), ''), nullif(trim(v_admin.username), ''), 'Admin'),
-    'save_store_settings',
-    case when coalesce((v_existing_payment -> 'qr_enabled') = 'true'::jsonb, false) then 'qr_enabled' else 'qr_disabled' end,
-    case when v_qr_enabled then 'qr_enabled' else 'qr_disabled' end,
-    'Updated store, payment, and website settings',
-    jsonb_build_object(
-      'ios_enabled', coalesce((v_merged_store -> 'ios_enabled') = 'true'::jsonb, false),
-      'allow_guest_orders', coalesce((v_merged_store -> 'allow_guest_orders') = 'true'::jsonb, true),
-      'whatsapp_support_url', v_whatsapp_url,
-      'wallet_ids', v_audit_wallet_ids,
-      'enabled_wallet_ids', v_audit_enabled_wallet_ids,
-      'qr_enabled', v_qr_enabled,
-      'has_qr_image', (v_qr_image_url <> ''),
-      'qr_image_changed', (
-        v_qr_image_url is distinct from v_existing_qr_url
-        or v_qr_image_path is distinct from v_existing_qr_path
-      )
-    )
-  );
-
-  return jsonb_build_object(
-    'id', v_row.id,
-    'store_settings', v_row.store_settings,
-    'payment_settings', v_row.payment_settings,
-    'website_content', v_row.website_content,
-    'updated_at', v_row.updated_at
-  );
-end;
-$$;
-
-revoke all on function public.admin_save_store_settings(jsonb, jsonb, jsonb) from public, anon, authenticated;
-grant execute on function public.admin_save_store_settings(jsonb, jsonb, jsonb) to authenticated;
+drop trigger if exists trg_store_settings_whatsapp_url on public.store_settings;
+create trigger trg_store_settings_whatsapp_url
+  before insert or update on public.store_settings
+  for each row execute function public.validate_store_settings_whatsapp_url();
 
 -- ============================================================================
--- 2. SHIPPING & REFUND SCHEMA CONSTRAINTS (IDEMPOTENT)
+-- 2. SHIPPING & REFUND SCHEMA CONSTRAINTS & INDEXES (IDEMPOTENT)
 -- ============================================================================
 do $$
 declare
@@ -580,8 +139,11 @@ begin
     );
 end $$;
 
+create index if not exists idx_rfd_prq_created
+  on public.refund_requests (payment_request_id, created_at desc);
+
 -- ============================================================================
--- 3. CUSTOMER BUNDLE FETCH (INCLUDE REJECTION REASON & NOTES)
+-- 3. CUSTOMER BUNDLE & LIVE SYNC STATE
 -- ============================================================================
 create or replace function public.get_customer_order_bundle(
   p_order_ref text,
@@ -590,7 +152,6 @@ create or replace function public.get_customer_order_bundle(
 returns jsonb
 language plpgsql
 security definer
-stable
 set search_path = public, extensions
 as $$
 declare
@@ -612,6 +173,10 @@ begin
   select * into v_shp from public.shipping_orders where payment_request_id = v_prq_id;
 
   if v_shp.id is not null then
+    update public.shipping_orders
+    set customer_last_seen_at = now()
+    where id = v_shp.id;
+
     if v_shp.queue_bucket = 'active' then
       select q.pos, q.total_cnt
       into v_queue_pos, v_active_total
@@ -626,6 +191,7 @@ begin
       where q.id = v_shp.id;
     end if;
 
+    -- Safe round counters ONLY (NEVER return submitted_code)
     select coalesce(jsonb_agg(jsonb_build_object(
       'round_number', r.round_number,
       'max_attempts', r.max_attempts,
@@ -635,6 +201,10 @@ begin
       'has_pending_attempt', exists (
         select 1 from public.shipping_code_attempts a
         where a.round_id = r.id and a.verification_result = 'pending_employee_review'
+      ),
+      'has_failed_attempt', exists (
+        select 1 from public.shipping_code_attempts a
+        where a.round_id = r.id and a.verification_result in ('not_verified', 'rejected_expired')
       ),
       'opened_at', r.opened_at,
       'closed_at', r.closed_at
@@ -647,9 +217,8 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', rf.id,
     'status', rf.status,
-    'phone_match_status', rf.phone_match_status,
+    'verified_original_sender_raw', coalesce(rf.verified_original_sender_raw, v_prq.verified_sender_phone_raw, ''),
     'refund_amount', rf.refund_amount,
-    'claimed_sender_phone_raw', rf.claimed_sender_phone_raw,
     'source_trigger', rf.source_trigger,
     'review_note', coalesce(rf.review_note, ''),
     'confirmation_note', coalesce(rf.confirmation_note, ''),
@@ -744,6 +313,98 @@ $$;
 revoke all on function public.get_customer_order_bundle(text, uuid) from public, anon, authenticated;
 grant execute on function public.get_customer_order_bundle(text, uuid) to anon, authenticated;
 
+create or replace function public.get_customer_order_sync_state(
+  p_order_ref text,
+  p_access_token uuid
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_prq_id text;
+  v_prq public.payment_verification_requests;
+  v_shp public.shipping_orders;
+  v_queue_pos bigint;
+  v_latest_refund_status text;
+  v_latest_refund_updated timestamptz;
+  v_latest_support_updated timestamptz;
+  v_last_signal_at timestamptz;
+begin
+  v_prq_id := public.resolve_authorized_prq_id(p_order_ref, p_access_token);
+  if v_prq_id is null then
+    return null;
+  end if;
+
+  select * into v_prq from public.payment_verification_requests where id = v_prq_id;
+  select * into v_shp from public.shipping_orders where payment_request_id = v_prq_id;
+
+  if v_shp.id is not null and v_shp.queue_bucket = 'active' then
+    select q.pos into v_queue_pos
+    from (
+      select s.id, row_number() over (order by s.queue_entered_at asc, s.created_at asc, s.id asc) as pos
+      from public.shipping_orders s
+      where s.queue_bucket = 'active'
+    ) q
+    where q.id = v_shp.id;
+  end if;
+
+  select rf.status, rf.updated_at
+  into v_latest_refund_status, v_latest_refund_updated
+  from public.refund_requests rf
+  where rf.payment_request_id = v_prq.id
+  order by rf.updated_at desc
+  limit 1;
+
+  select max(st.updated_at) into v_latest_support_updated
+  from public.support_tickets st
+  where st.payment_request_id = v_prq.id
+     or (v_shp.id is not null and st.shipping_order_id = v_shp.id);
+
+  select max(sig.created_at) into v_last_signal_at
+  from public.order_sync_signals sig
+  where sig.customer_visible = true
+    and (
+      (sig.domain = 'payment' and sig.entity_id = v_prq.id)
+      or (v_shp.id is not null and sig.domain = 'shipping' and sig.entity_id = v_shp.id)
+      or (
+        sig.domain = 'refund'
+        and exists (
+          select 1
+          from public.refund_requests rf
+          where rf.id = sig.entity_id
+            and rf.payment_request_id = v_prq.id
+        )
+      )
+    );
+
+  return jsonb_build_object(
+    'payment_request_id', v_prq.id,
+    'payment_status', v_prq.status,
+    'payment_verified_at', v_prq.verified_at,
+    'shipping_order_id', v_shp.id,
+    'shipping_status', v_shp.status,
+    'queue_bucket', v_shp.queue_bucket,
+    'queue_position', v_queue_pos,
+    'queue_pass_status', v_shp.queue_pass_status,
+    'active_code_round', v_shp.active_code_round,
+    'correction_phase', v_shp.correction_phase,
+    'correction_phase_expires_at', v_shp.correction_phase_expires_at,
+    'timer_expired_flag', coalesce(v_shp.timer_expired_flag, false),
+    'shipping_updated_at', v_shp.updated_at,
+    'latest_refund_status', v_latest_refund_status,
+    'latest_refund_updated_at', v_latest_refund_updated,
+    'latest_support_updated_at', v_latest_support_updated,
+    'last_signal_at', v_last_signal_at
+  );
+end;
+$$;
+
+revoke all on function public.get_customer_order_sync_state(text, uuid) from public, anon, authenticated;
+grant execute on function public.get_customer_order_sync_state(text, uuid) to anon, authenticated;
+
 -- ============================================================================
 -- 4. ATOMIC QUEUE RECOVERY (PRESERVES VERIFIED PAYMENT & ORDER IDENTITY)
 -- ============================================================================
@@ -760,26 +421,33 @@ declare
   v_prq_id text;
   v_prq public.payment_verification_requests;
   v_shp public.shipping_orders;
+  v_prq_found boolean := false;
+  v_shp_found boolean := false;
+  v_has_refund boolean := false;
+  v_has_verified_code boolean := false;
   v_prev_pass text;
   v_prev_bucket text;
   v_prev_entered timestamptz;
   v_next_entered timestamptz;
   v_next_status text;
+  v_clear_timer boolean := false;
+  v_now timestamptz;
 begin
   v_prq_id := public.resolve_authorized_prq_id(p_shipping_order_id, p_access_token);
   if v_prq_id is null then
     raise exception 'Shipping order not found or invalid access token';
   end if;
 
-  -- Serialize active-queue tail assignment across concurrent requests
+  -- Step 0: Unified queue-reordering advisory lock before locking order rows
   perform pg_advisory_xact_lock(hashtext('somplay_shipping_queue_reassign'));
 
   select * into v_prq
   from public.payment_verification_requests
   where id = v_prq_id
   for update;
+  v_prq_found := found;
 
-  if not found or v_prq.status <> 'approved' then
+  if not v_prq_found or v_prq.status <> 'approved' then
     raise exception 'Verified payment is required before requesting a new queue number';
   end if;
 
@@ -787,21 +455,33 @@ begin
   from public.shipping_orders
   where payment_request_id = v_prq_id
   for update;
+  v_shp_found := found;
 
-  if not found then
+  if not v_shp_found then
     raise exception 'Shipping order not found';
   end if;
 
-  if exists (select 1 from public.refund_requests where payment_request_id = v_prq.id) then
+  select exists (
+    select 1
+    from public.refund_requests
+    where payment_request_id = v_prq.id
+       or shipping_order_id = v_shp.id
+  ) into v_has_refund;
+
+  if v_has_refund then
     raise exception 'Cannot assign a new queue number because a refund request exists for this order';
   end if;
 
-  if v_shp.status in ('topup_in_progress', 'completed', 'refunded', 'refund_pending', 'refund_rejected')
-     or exists (
-       select 1 from public.shipping_code_rounds r
-       where r.shipping_order_id = v_shp.id
-         and r.status = 'verified_success'
-     ) then
+  select exists (
+    select 1
+    from public.shipping_code_rounds r
+    where r.shipping_order_id = v_shp.id
+      and r.status = 'verified_success'
+  ) into v_has_verified_code;
+
+  if v_shp.queue_bucket = 'closed'
+     or v_shp.status in ('topup_in_progress', 'completed', 'refunded', 'refund_pending', 'refund_rejected')
+     or v_has_verified_code then
     raise exception 'A new queue number cannot be assigned in the current order state';
   end if;
 
@@ -809,29 +489,31 @@ begin
     raise exception 'A new queue number can only be requested when your queue turn has passed';
   end if;
 
+  v_now := clock_timestamp();
   v_prev_pass := v_shp.queue_pass_status;
   v_prev_bucket := v_shp.queue_bucket;
   v_prev_entered := v_shp.queue_entered_at;
 
   select greatest(
-    clock_timestamp(),
-    coalesce(max(s.queue_entered_at), clock_timestamp()) + interval '1 millisecond'
+    v_now,
+    coalesce(max(s.queue_entered_at), v_now) + interval '1 millisecond'
   )
   into v_next_entered
   from public.shipping_orders s
   where s.queue_bucket = 'active'
     and s.id <> v_shp.id;
 
-  v_next_status := case
-    when v_shp.status in ('frozen_by_staff', 'incomplete_order', 'escalated_to_support')
-      or v_shp.queue_bucket <> 'active' then
-      case
-        when v_shp.email_verification_status = 'verified_successfully' then 'awaiting_verification_code'
-        when v_shp.email_verification_status = 'not_verified' then 'email_not_verified'
-        else 'awaiting_account_email'
-      end
-    else v_shp.status
-  end;
+  if v_shp.status in ('frozen_by_staff', 'incomplete_order', 'escalated_to_support')
+     or v_shp.queue_bucket <> 'active' then
+    v_clear_timer := true;
+    v_next_status := case
+      when v_shp.email_verification_status = 'verified_successfully' then 'awaiting_verification_code'
+      when v_shp.email_verification_status = 'not_verified' then 'email_not_verified'
+      else 'awaiting_account_email'
+    end;
+  else
+    v_next_status := v_shp.status;
+  end if;
 
   update public.shipping_orders
   set queue_bucket = 'active',
@@ -840,7 +522,11 @@ begin
       status = v_next_status,
       assigned_employee_id = null,
       employee_lock_expires_at = null,
-      customer_last_seen_at = now(),
+      correction_phase = case when v_clear_timer then 'none' else correction_phase end,
+      correction_phase_started_at = case when v_clear_timer then null else correction_phase_started_at end,
+      correction_phase_expires_at = case when v_clear_timer then null else correction_phase_expires_at end,
+      timer_expired_flag = case when v_clear_timer then false else timer_expired_flag end,
+      customer_last_seen_at = v_now,
       customer_status_note = 'New queue number assigned while keeping your verified payment.'
   where id = v_shp.id;
 
@@ -881,10 +567,13 @@ revoke all on function public.customer_request_new_queue_number(text, uuid) from
 grant execute on function public.customer_request_new_queue_number(text, uuid) to anon, authenticated;
 
 -- ============================================================================
--- 5. STRICT CUSTOMER REFUND REQUEST (CASE A & CASE B ONLY, IDEMPOTENT)
+-- 5. STRICT VERIFIED-SENDER-ONLY CUSTOMER REFUND REQUEST
+--    - Drops any signature accepting a customer-supplied phone number
+--    - Automatically extracts refund phone from verified original payment
 -- ============================================================================
 drop function if exists public.customer_request_refund(text, uuid, text, text);
 drop function if exists public.customer_request_refund(text, uuid, text);
+drop function if exists public.customer_request_refund(text, uuid);
 
 create or replace function public.customer_request_refund(
   p_order_ref text,
@@ -901,10 +590,18 @@ declare
   v_prq public.payment_verification_requests;
   v_shp public.shipping_orders;
   v_existing_rfd public.refund_requests;
+  v_latest_round public.shipping_code_rounds;
+  v_latest_attempt public.shipping_code_attempts;
+  v_prq_found boolean := false;
+  v_shp_found boolean := false;
+  v_existing_rfd_found boolean := false;
+  v_latest_round_found boolean := false;
+  v_latest_attempt_found boolean := false;
+  v_has_verified_code boolean := false;
+  v_email_failed boolean := false;
+  v_code_failed boolean := false;
   v_is_case_a boolean := false;
   v_is_case_b boolean := false;
-  v_has_verified_code boolean := false;
-  v_has_exhausted_round boolean := false;
   v_trigger text;
   v_reason text;
   v_rfd_id text;
@@ -914,22 +611,35 @@ begin
     raise exception 'Order not found or invalid access token';
   end if;
 
-  -- Canonical lock order: payment_verification_requests -> shipping_orders -> refund_requests
+  -- Step 0: Serialize refund creation per payment request
+  perform pg_advisory_xact_lock(hashtext('create_rfd:' || v_prq_id));
+
+  -- Canonical lock order: payment_verification_requests -> shipping_orders -> refund_requests -> rounds/attempts
   select * into v_prq
   from public.payment_verification_requests
   where id = v_prq_id
   for update;
+  v_prq_found := found;
 
-  if not found or v_prq.status <> 'approved' then
+  if not v_prq_found or v_prq.status <> 'approved' then
     raise exception 'Refund can only be requested after payment verification succeeds';
+  end if;
+
+  -- Payment verification AND locked verified original sender phone are mandatory
+  if v_prq.verified_sender_locked_at is null
+     or nullif(trim(coalesce(v_prq.verified_sender_phone_raw, '')), '') is null
+     or nullif(trim(coalesce(v_prq.verified_sender_phone_normalized, '')), '') is null
+     or char_length(v_prq.verified_sender_phone_normalized) < 7 then
+    raise exception 'Original verified sender payment phone number is missing on this order. Please contact customer support.';
   end if;
 
   select * into v_shp
   from public.shipping_orders
   where payment_request_id = v_prq.id
   for update;
+  v_shp_found := found;
 
-  if not found then
+  if not v_shp_found then
     raise exception 'Shipping order has not reached verification stage yet';
   end if;
 
@@ -940,31 +650,39 @@ begin
   order by created_at desc
   limit 1
   for update;
+  v_existing_rfd_found := found;
 
-  if found then
-    -- Idempotent replay when duplicate submission hits while refund is pending
+  if v_existing_rfd_found then
+    -- Safe idempotent replay when a duplicate submission arrives while still pending
     if v_existing_rfd.status in ('pending_review', 'escalated_mismatch_review', 'approved_for_manual_payout') then
       if v_shp.status <> 'refund_pending' or v_shp.queue_bucket <> 'closed' then
         update public.shipping_orders
         set status = 'refund_pending',
             queue_bucket = 'closed',
+            queue_pass_status = case
+              when queue_pass_status in ('passed_once', 'passed_again', 'new_number_requested') then 'resolved'
+              else queue_pass_status
+            end,
             assigned_employee_id = null,
-            employee_lock_expires_at = null
+            employee_lock_expires_at = null,
+            correction_phase = 'none',
+            correction_phase_started_at = null,
+            correction_phase_expires_at = null,
+            timer_expired_flag = false
         where id = v_shp.id;
+
+        update public.shipping_code_rounds
+        set status = 'closed_by_staff',
+            closed_at = coalesce(closed_at, now())
+        where shipping_order_id = v_shp.id
+          and status = 'open';
       end if;
       return public.get_customer_order_bundle(v_prq.id, p_access_token);
     end if;
     raise exception 'A refund request has already been processed for this order';
   end if;
 
-  -- Require verified original sender phone number from payment verification
-  if nullif(trim(coalesce(v_prq.verified_sender_phone_raw, '')), '') is null
-     or nullif(trim(coalesce(v_prq.verified_sender_phone_normalized, '')), '') is null
-     or char_length(v_prq.verified_sender_phone_normalized) < 7 then
-    raise exception 'Original verified sender payment phone number is missing on this order. Please contact customer support.';
-  end if;
-
-  -- Block strictly after email & code verification succeed or when order is closed/completed/refunded
+  -- Block strictly after code verification succeeds or once order is closed/completed/refunded
   select exists (
     select 1
     from public.shipping_code_rounds r
@@ -978,24 +696,46 @@ begin
     raise exception 'Refund is not available after verification has succeeded or after the order has closed';
   end if;
 
-  select exists (
-    select 1
-    from public.shipping_code_rounds r
-    where r.shipping_order_id = v_shp.id
-      and r.status = 'exhausted'
-  ) into v_has_exhausted_round;
+  -- Inspect ONLY the latest verification code round (prior closed/exhausted rounds do not trigger Case A once a newer round exists)
+  select * into v_latest_round
+  from public.shipping_code_rounds r
+  where r.shipping_order_id = v_shp.id
+  order by r.round_number desc
+  limit 1
+  for update;
+  v_latest_round_found := found;
 
-  -- Case A: Email or Verification Code failure
-  v_is_case_a := (
-    v_shp.status in ('email_not_verified', 'code_not_verified')
+  if v_latest_round_found then
+    select * into v_latest_attempt
+    from public.shipping_code_attempts a
+    where a.round_id = v_latest_round.id
+    order by a.attempt_number_in_round desc, a.global_attempt_number desc
+    limit 1
+    for update;
+    v_latest_attempt_found := found;
+  end if;
+
+  v_email_failed := (
+    v_shp.status = 'email_not_verified'
     or v_shp.email_verification_status = 'not_verified'
-    or (v_shp.email_verification_status = 'verified_successfully' and v_has_exhausted_round)
   );
 
-  -- Case B: Queue number was missed before verification succeeded
-  v_is_case_b := (
-    v_shp.queue_pass_status in ('passed_once', 'passed_again')
+  v_code_failed := (
+    v_shp.email_verification_status = 'verified_successfully'
+    and (
+      (v_latest_round_found and (
+        v_latest_round.status = 'exhausted'
+        or (v_latest_attempt_found and v_latest_attempt.verification_result in ('not_verified', 'rejected_expired'))
+      ))
+      or (not v_latest_round_found and v_shp.status = 'code_not_verified')
+    )
   );
+
+  -- Case A: Email or latest Verification Code failure
+  v_is_case_a := (v_email_failed or v_code_failed);
+
+  -- Case B: Queue number missed before verification succeeded
+  v_is_case_b := (v_shp.queue_pass_status in ('passed_once', 'passed_again'));
 
   if not v_is_case_a and not v_is_case_b then
     raise exception 'Refund is only available if email/code verification failed or your queue number was missed';
@@ -1018,8 +758,7 @@ begin
     v_reason := coalesce(
       nullif(left(trim(coalesce(p_reason, '')), 500), ''),
       case
-        when v_shp.status = 'code_not_verified' or v_has_exhausted_round
-          then 'Customer requested refund after verification code failed'
+        when v_code_failed then 'Customer requested refund after verification code failed'
         else 'Customer requested refund after email verification failed'
       end
     );
@@ -1030,6 +769,8 @@ begin
     v_rfd_id := public.generate_somplay_code_id('RFD');
   end loop;
 
+  -- Refund phone is strictly & automatically sourced from PRQ verified_sender_phone_*
+  -- (Internal claimed_sender_* / phone_match_status columns mirror the verified sender for NOT NULL schema compatibility only)
   insert into public.refund_requests (
     id,
     payment_request_id,
@@ -1061,7 +802,7 @@ begin
     'pending_review'
   );
 
-  -- Remove order from active purchase / fulfillment queue so customer cannot resume it
+  -- Immediately close shipping order and remove from all queues so no employee can complete or requeue it
   update public.shipping_orders
   set status = 'refund_pending',
       queue_bucket = 'closed',
@@ -1072,11 +813,13 @@ begin
       assigned_employee_id = null,
       employee_lock_expires_at = null,
       correction_phase = 'none',
+      correction_phase_started_at = null,
       correction_phase_expires_at = null,
+      timer_expired_flag = false,
       customer_status_note = 'Refund request submitted. Processing within 24 hours.'
   where id = v_shp.id;
 
-  -- Close any open code rounds cleanly
+  -- Close any open verification code rounds
   update public.shipping_code_rounds
   set status = 'closed_by_staff',
       closed_at = coalesce(closed_at, now())
@@ -1111,7 +854,8 @@ begin
     jsonb_build_object(
       'payment_request_id', v_prq.id,
       'shipping_order_id', v_shp.id,
-      'source_trigger', v_trigger
+      'source_trigger', v_trigger,
+      'verified_original_sender_raw', v_prq.verified_sender_phone_raw
     )
   );
   perform public.emit_order_sync_signal('refund', v_rfd_id, 'refund_requested');
@@ -1126,6 +870,7 @@ grant execute on function public.customer_request_refund(text, uuid, text) to an
 
 -- ============================================================================
 -- 6. ADMIN-ONLY REFUND MANAGEMENT RPCS
+--    (No phone-matching rules; verified_original_sender_raw shown & enforced)
 -- ============================================================================
 create or replace function public.staff_list_refund_requests(
   p_status text default null,
@@ -1138,6 +883,7 @@ stable
 set search_path = public
 as $$
 declare
+  v_admin public.profiles;
   v_rows jsonb;
 begin
   if auth.uid() is null then
@@ -1147,13 +893,20 @@ begin
     raise exception 'Administrator access required to view Refund Requests';
   end if;
 
+  select * into v_admin
+  from public.profiles
+  where id = auth.uid()
+    and role = 'admin'
+    and is_staff_active = true;
+  if not found then
+    raise exception 'Active Administrator account required to view Refund Requests';
+  end if;
+
   select coalesce(jsonb_agg(jsonb_build_object(
     'id', q.id,
     'payment_request_id', q.payment_request_id,
     'shipping_order_id', q.shipping_order_id,
-    'verified_original_sender_raw', q.verified_original_sender_raw,
-    'claimed_sender_phone_raw', q.claimed_sender_phone_raw,
-    'phone_match_status', q.phone_match_status,
+    'verified_original_sender_raw', coalesce(q.verified_original_sender_raw, q.prq_verified_sender_phone_raw),
     'refund_amount', q.refund_amount,
     'source_trigger', q.source_trigger,
     'customer_reason', q.customer_reason,
@@ -1179,6 +932,7 @@ begin
   from (
     select
       r.*,
+      prq.verified_sender_phone_raw as prq_verified_sender_phone_raw,
       prq.product_name,
       prq.product_type,
       prq.platform,
@@ -1217,10 +971,12 @@ declare
   v_admin public.profiles;
   v_shp_id text;
   v_rfd public.refund_requests;
+  v_rfd_found boolean := false;
   v_clean_note text := left(trim(coalesce(p_note, '')), 500);
   v_actor_name text;
   v_prev_status text;
   v_next_status text;
+  v_next_shipping_status text;
 begin
   if auth.uid() is null then
     raise exception 'Authentication required';
@@ -1231,7 +987,9 @@ begin
 
   select * into v_admin
   from public.profiles
-  where id = auth.uid() and role = 'admin' and is_staff_active = true;
+  where id = auth.uid()
+    and role = 'admin'
+    and is_staff_active = true;
   if not found then
     raise exception 'Active Administrator account required';
   end if;
@@ -1257,7 +1015,8 @@ begin
   from public.refund_requests
   where id = p_refund_id
   for update;
-  if not found then
+  v_rfd_found := found;
+  if not v_rfd_found then
     raise exception 'Refund request not found';
   end if;
 
@@ -1275,6 +1034,7 @@ begin
     end if;
 
     v_next_status := 'refund_confirmed_completed';
+    v_next_shipping_status := 'refunded';
 
     update public.refund_requests
     set status = v_next_status,
@@ -1291,12 +1051,17 @@ begin
           queue_bucket = 'closed',
           assigned_employee_id = null,
           employee_lock_expires_at = null,
+          correction_phase = 'none',
+          correction_phase_started_at = null,
+          correction_phase_expires_at = null,
+          timer_expired_flag = false,
           customer_status_note = 'Your refund has been completed and returned to your original payment sender number.'
       where id = v_rfd.shipping_order_id;
     end if;
   else
     -- Optional rejection reason: blank is permitted
     v_next_status := 'rejected';
+    v_next_shipping_status := 'refund_rejected';
 
     update public.refund_requests
     set status = v_next_status,
@@ -1311,6 +1076,10 @@ begin
           queue_bucket = 'closed',
           assigned_employee_id = null,
           employee_lock_expires_at = null,
+          correction_phase = 'none',
+          correction_phase_started_at = null,
+          correction_phase_expires_at = null,
+          timer_expired_flag = false,
           customer_status_note = case
             when v_clean_note <> '' then v_clean_note
             else 'Your refund request could not be approved. Please contact customer support if you need further assistance.'
@@ -1343,6 +1112,7 @@ begin
   return jsonb_build_object(
     'refund_id', v_rfd.id,
     'status', v_next_status,
+    'shipping_status', v_next_shipping_status,
     'verified_original_sender_raw', v_rfd.verified_original_sender_raw
   );
 end;
@@ -1352,6 +1122,7 @@ revoke all on function public.admin_decide_refund_request(text, text, text) from
 grant execute on function public.admin_decide_refund_request(text, text, text) to authenticated;
 
 -- Lock down legacy staff_review_refund and staff_confirm_refund_payout to Admin-only
+-- and remove all phone-matching / mismatch-blocking conditions
 create or replace function public.staff_review_refund(
   p_refund_id text,
   p_action text,
@@ -1366,6 +1137,7 @@ declare
   v_admin public.profiles;
   v_shp_id text;
   v_rfd public.refund_requests;
+  v_rfd_found boolean := false;
   v_clean_note text := left(trim(coalesce(p_note, '')), 500);
   v_actor_name text;
   v_prev_status text;
@@ -1389,7 +1161,8 @@ begin
   end if;
 
   select * into v_rfd from public.refund_requests where id = p_refund_id for update;
-  if not found then raise exception 'Refund request not found'; end if;
+  v_rfd_found := found;
+  if not v_rfd_found then raise exception 'Refund request not found'; end if;
   if v_rfd.status not in ('pending_review', 'escalated_mismatch_review') then
     raise exception 'Refund request is no longer awaiting review';
   end if;
@@ -1397,7 +1170,9 @@ begin
   v_prev_status := v_rfd.status;
 
   if p_action in ('approve_for_manual_payout', 'admin_override_mismatch_approve') then
-    if v_rfd.verified_original_sender_raw is null or v_rfd.verified_original_sender_norm is null then
+    if nullif(trim(coalesce(v_rfd.verified_original_sender_raw, '')), '') is null
+       or nullif(trim(coalesce(v_rfd.verified_original_sender_norm, '')), '') is null
+       or char_length(v_rfd.verified_original_sender_norm) < 7 then
       raise exception 'Original sender number is missing; cannot approve refund';
     end if;
     v_next_status := 'approved_for_manual_payout';
@@ -1424,6 +1199,10 @@ begin
           queue_bucket = 'closed',
           assigned_employee_id = null,
           employee_lock_expires_at = null,
+          correction_phase = 'none',
+          correction_phase_started_at = null,
+          correction_phase_expires_at = null,
+          timer_expired_flag = false,
           customer_status_note = case
             when v_clean_note <> '' then v_clean_note
             else 'Your refund request could not be approved. Please contact customer support if you need further assistance.'
@@ -1470,6 +1249,7 @@ declare
   v_admin public.profiles;
   v_shp_id text;
   v_rfd public.refund_requests;
+  v_rfd_found boolean := false;
   v_clean_ref text := left(trim(coalesce(p_payout_reference, '')), 120);
   v_clean_note text := left(trim(coalesce(p_note, '')), 500);
   v_actor_name text;
@@ -1494,7 +1274,8 @@ begin
   end if;
 
   select * into v_rfd from public.refund_requests where id = p_refund_id for update;
-  if not found then raise exception 'Refund request not found'; end if;
+  v_rfd_found := found;
+  if not v_rfd_found then raise exception 'Refund request not found'; end if;
 
   if v_rfd.status not in ('pending_review', 'escalated_mismatch_review', 'approved_for_manual_payout') then
     raise exception 'Refund request has already been finalized';
@@ -1503,7 +1284,9 @@ begin
   v_prev_status := v_rfd.status;
 
   if p_action = 'confirm_completed' then
-    if v_rfd.verified_original_sender_raw is null or v_rfd.verified_original_sender_norm is null then
+    if nullif(trim(coalesce(v_rfd.verified_original_sender_raw, '')), '') is null
+       or nullif(trim(coalesce(v_rfd.verified_original_sender_norm, '')), '') is null
+       or char_length(v_rfd.verified_original_sender_norm) < 7 then
       raise exception 'Cannot confirm payout without a verified original sender phone number';
     end if;
     v_next_status := 'refund_confirmed_completed';
@@ -1529,6 +1312,10 @@ begin
         queue_bucket = 'closed',
         assigned_employee_id = null,
         employee_lock_expires_at = null,
+        correction_phase = 'none',
+        correction_phase_started_at = null,
+        correction_phase_expires_at = null,
+        timer_expired_flag = false,
         customer_status_note = 'Your refund has been completed and returned to your original payment sender number.'
     where id = v_rfd.shipping_order_id;
   end if;
@@ -1553,5 +1340,932 @@ $$;
 
 revoke all on function public.staff_confirm_refund_payout(text, text, text, text) from public, anon, authenticated;
 grant execute on function public.staff_confirm_refund_payout(text, text, text, text) to authenticated;
+
+-- ============================================================================
+-- 7. SHIPPING QUEUE LOCK UNIFICATION, REFUND GUARDS & LEGACY COMPATIBILITY
+-- ============================================================================
+create or replace function public.staff_claim_or_exit_shipping_order(
+  p_shipping_order_id text,
+  p_action text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_staff public.profiles;
+  v_shp public.shipping_orders;
+  v_shp_found boolean := false;
+  v_has_refund boolean := false;
+  v_prev_holder uuid;
+  v_is_admin boolean;
+  v_can_unassigned boolean;
+  v_now timestamptz;
+  v_actor_name text;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  select * into v_staff from public.profiles
+  where id = auth.uid() and role in ('admin', 'employee') and is_staff_active = true;
+  if not found then raise exception 'Authorized active staff access required'; end if;
+
+  v_is_admin := (v_staff.role = 'admin');
+  if not v_is_admin and not public.staff_has_capability(v_staff.staff_permissions, 'shipping') then
+    raise exception 'Shipping permission required';
+  end if;
+  if p_action not in ('claim', 'exit') then
+    raise exception 'Unsupported action';
+  end if;
+
+  v_can_unassigned := v_is_admin or public.staff_has_capability(v_staff.staff_permissions, 'unassigned');
+  v_actor_name := coalesce(nullif(v_staff.full_name, ''), v_staff.username);
+
+  if p_action = 'claim' then
+    -- Canonical Lock Order Step 1: refresh caller heartbeat in profiles BEFORE locking shipping_orders
+    update public.profiles
+    set staff_last_heartbeat_at = clock_timestamp()
+    where id = v_staff.id;
+  end if;
+
+  -- Canonical Lock Order Step 4: serialize concurrent claims/exits on shipping_orders
+  select * into v_shp from public.shipping_orders where id = p_shipping_order_id for update;
+  v_shp_found := found;
+  if not v_shp_found then raise exception 'Shipping order not found'; end if;
+
+  v_now := clock_timestamp();
+  v_prev_holder := v_shp.assigned_employee_id;
+
+  if p_action = 'claim' then
+    select exists (
+      select 1 from public.refund_requests r
+      where r.payment_request_id = v_shp.payment_request_id
+         or r.shipping_order_id = v_shp.id
+    ) into v_has_refund;
+
+    if v_shp.queue_bucket = 'closed'
+       or v_shp.status in ('completed', 'refunded', 'refund_pending', 'refund_rejected')
+       or v_has_refund then
+      raise exception 'Closed or refund-locked shipping orders cannot be claimed';
+    end if;
+
+    if not v_is_admin and public.is_shipping_order_lock_held_by_other(
+      v_shp.assigned_employee_id,
+      v_shp.employee_lock_expires_at,
+      v_staff.id,
+      v_now
+    ) then
+      raise exception 'This shipping order is actively held by an online employee';
+    end if;
+
+    if not v_is_admin and v_prev_holder is distinct from v_staff.id and not v_can_unassigned then
+      raise exception 'You do not have permission to claim unassigned or reclaimable shipping orders';
+    end if;
+
+    update public.shipping_orders
+    set assigned_employee_id = v_staff.id,
+        employee_lock_expires_at = v_now + interval '15 minutes'
+    where id = v_shp.id;
+
+    perform public.write_system_audit(
+      'shipping_order', v_shp.id, v_staff.id, v_staff.role, v_actor_name,
+      'shipping_order_claimed', v_shp.status, v_shp.status,
+      case when v_prev_holder is not null and v_prev_holder <> v_staff.id then 'Reclaimed after previous handler went offline/expired' else 'Claimed order' end,
+      jsonb_build_object('previous_holder', v_prev_holder)
+    );
+    perform public.emit_order_sync_signal('shipping', v_shp.id, 'order_claimed');
+    return jsonb_build_object('shipping_order_id', v_shp.id, 'assigned_employee_id', v_staff.id);
+
+  else
+    if v_prev_holder is distinct from v_staff.id and not v_is_admin then
+      raise exception 'You do not hold the active lock on this shipping order';
+    end if;
+
+    update public.shipping_orders
+    set assigned_employee_id = null,
+        employee_lock_expires_at = null
+    where id = v_shp.id;
+
+    perform public.write_system_audit(
+      'shipping_order', v_shp.id, v_staff.id, v_staff.role, v_actor_name,
+      'shipping_order_exited', v_shp.status, v_shp.status, 'Employee exited waiting/expired order without altering business status', '{}'::jsonb
+    );
+    perform public.emit_order_sync_signal('shipping', v_shp.id, 'order_exited');
+    return jsonb_build_object('shipping_order_id', v_shp.id, 'assigned_employee_id', null);
+  end if;
+end;
+$$;
+
+revoke all on function public.staff_claim_or_exit_shipping_order(text, text) from public, anon, authenticated;
+grant execute on function public.staff_claim_or_exit_shipping_order(text, text) to authenticated;
+
+create or replace function public.staff_manage_shipping_queue(
+  p_shipping_order_id text,
+  p_action text,
+  p_resume_to_status text default null,
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_staff public.profiles;
+  v_shp public.shipping_orders;
+  v_round public.shipping_code_rounds;
+  v_shp_found boolean := false;
+  v_round_found boolean := false;
+  v_has_refund boolean := false;
+  v_is_admin boolean;
+  v_clean_note text := left(trim(coalesce(p_note, '')), 500);
+  v_clean_requested_status text := nullif(trim(coalesce(p_resume_to_status, '')), '');
+  v_derived_status text;
+  v_has_verified_attempt boolean := false;
+  v_actor_name text;
+  v_prev_bucket text;
+  v_prev_status text;
+  v_prev_entered timestamptz;
+  v_next_bucket text;
+  v_next_status text;
+  v_next_entered timestamptz;
+  v_transition_type text;
+  v_next_pass_count integer;
+  v_next_pass_status text;
+  v_clear_lock boolean := false;
+  v_clear_timer boolean := false;
+  v_now timestamptz;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  select * into v_staff from public.profiles
+  where id = auth.uid() and role in ('admin', 'employee') and is_staff_active = true;
+  if not found then raise exception 'Authorized active staff access required'; end if;
+
+  v_is_admin := (v_staff.role = 'admin');
+  if not v_is_admin and not public.staff_has_capability(v_staff.staff_permissions, 'shipping') then
+    raise exception 'Shipping queue permission required';
+  end if;
+  v_actor_name := coalesce(nullif(v_staff.full_name, ''), v_staff.username);
+
+  -- Step 0: Unified queue-reordering advisory lock BEFORE locking shipping_orders
+  perform pg_advisory_xact_lock(hashtext('somplay_shipping_queue_reassign'));
+
+  -- Canonical Lock Order Step 4: shipping_orders -> Step 5: shipping_code_rounds -> shipping_code_attempts
+  select * into v_shp from public.shipping_orders where id = p_shipping_order_id for update;
+  v_shp_found := found;
+  if not v_shp_found then raise exception 'Shipping order not found'; end if;
+
+  v_now := clock_timestamp();
+
+  if not v_is_admin and public.is_shipping_order_lock_held_by_other(
+    v_shp.assigned_employee_id,
+    v_shp.employee_lock_expires_at,
+    v_staff.id,
+    v_now
+  ) then
+    raise exception 'Order is locked by another online employee';
+  end if;
+
+  select exists (
+    select 1 from public.refund_requests r
+    where r.payment_request_id = v_shp.payment_request_id
+       or r.shipping_order_id = v_shp.id
+  ) into v_has_refund;
+
+  if v_shp.queue_bucket = 'closed'
+     or v_shp.status in ('completed', 'refunded', 'refund_pending', 'refund_rejected')
+     or v_has_refund then
+    raise exception 'Closed or refund-locked shipping orders cannot change queues';
+  end if;
+
+  v_prev_bucket := v_shp.queue_bucket;
+  v_prev_status := v_shp.status;
+  v_prev_entered := v_shp.queue_entered_at;
+  v_next_bucket := v_prev_bucket;
+  v_next_status := v_prev_status;
+  v_next_entered := v_prev_entered;
+  v_next_pass_count := v_shp.queue_pass_count;
+  v_next_pass_status := v_shp.queue_pass_status;
+
+  if p_action = 'mark_passed' then
+    if v_prev_bucket <> 'active' then
+      raise exception 'Only Active Queue orders can be marked as passed';
+    end if;
+    v_next_pass_count := v_shp.queue_pass_count + 1;
+    v_next_pass_status := case when v_next_pass_count = 1 then 'passed_once' else 'passed_again' end;
+    v_transition_type := 'marked_passed';
+    v_clear_lock := true;
+
+  elsif p_action = 'requeue_passed_to_end' then
+    if v_prev_bucket <> 'active' then
+      raise exception 'Only Active Queue orders can be requeued from a queue pass';
+    end if;
+    if v_shp.queue_pass_status not in ('passed_once', 'new_number_requested', 'passed_again') then
+      raise exception 'Order is not in a passed-queue state';
+    end if;
+    v_next_bucket := 'active';
+    select greatest(
+      v_now,
+      coalesce(max(s.queue_entered_at), v_now) + interval '1 millisecond'
+    )
+    into v_next_entered
+    from public.shipping_orders s
+    where s.queue_bucket = 'active'
+      and s.id <> v_shp.id;
+    v_next_pass_status := 'resolved';
+    v_transition_type := 'employee_requeued_to_end';
+
+  elsif p_action = 'move_to_frozen' then
+    v_next_bucket := 'frozen';
+    v_next_status := 'frozen_by_staff';
+    v_transition_type := 'moved_to_frozen';
+    v_clear_lock := true;
+
+  elsif p_action = 'move_to_incomplete' then
+    v_next_bucket := 'incomplete';
+    v_next_status := 'incomplete_order';
+    v_transition_type := 'moved_to_incomplete';
+    v_clear_lock := true;
+
+  elsif p_action = 'escalate_to_support' then
+    v_next_bucket := 'support';
+    v_next_status := 'escalated_to_support';
+    v_transition_type := 'escalated_to_support';
+    v_clear_lock := true;
+
+  elsif p_action = 'resume_to_active' then
+    if v_prev_bucket not in ('frozen', 'incomplete', 'support') then
+      raise exception 'Only orders in Frozen, Incomplete, or Support queues can be resumed to Active Queue';
+    end if;
+
+    -- Derive authoritative target status strictly from persisted DB verification state
+    if v_shp.email_verification_status <> 'verified_successfully' then
+      v_derived_status := 'awaiting_account_email';
+    elsif v_shp.active_code_round >= 1 then
+      select * into v_round
+      from public.shipping_code_rounds
+      where shipping_order_id = v_shp.id
+        and round_number = v_shp.active_code_round
+      for update;
+      v_round_found := found;
+
+      if v_round_found then
+        select exists (
+          select 1
+          from public.shipping_code_attempts a
+          where a.shipping_order_id = v_shp.id
+            and a.round_id = v_round.id
+            and a.verification_result = 'verified_successfully'
+        )
+        into v_has_verified_attempt;
+      end if;
+
+      if v_round_found and v_round.status = 'verified_success' and v_has_verified_attempt then
+        v_derived_status := 'topup_in_progress';
+      else
+        v_derived_status := 'awaiting_verification_code';
+      end if;
+    else
+      v_derived_status := 'queued_for_shipping';
+    end if;
+
+    if v_clean_requested_status is not null and v_clean_requested_status <> v_derived_status then
+      raise exception 'Requested resume status (%) does not match verified order state (%)', v_clean_requested_status, v_derived_status;
+    end if;
+
+    v_next_bucket := 'active';
+    select greatest(
+      v_now,
+      coalesce(max(s.queue_entered_at), v_now) + interval '1 millisecond'
+    )
+    into v_next_entered
+    from public.shipping_orders s
+    where s.queue_bucket = 'active'
+      and s.id <> v_shp.id;
+    v_next_status := v_derived_status;
+    v_transition_type := case v_prev_bucket
+      when 'frozen' then 'resumed_from_frozen'
+      when 'incomplete' then 'resumed_from_incomplete'
+      else 'resumed_from_support'
+    end;
+    v_clear_lock := true;
+    v_clear_timer := true;
+  else
+    raise exception 'Unsupported shipping queue action';
+  end if;
+
+  update public.shipping_orders
+  set queue_bucket = v_next_bucket,
+      queue_entered_at = v_next_entered,
+      queue_pass_count = v_next_pass_count,
+      queue_pass_status = v_next_pass_status,
+      status = v_next_status,
+      assigned_employee_id = case when v_clear_lock then null else assigned_employee_id end,
+      employee_lock_expires_at = case when v_clear_lock then null else employee_lock_expires_at end,
+      correction_phase = case when v_clear_timer then 'none' else correction_phase end,
+      correction_phase_started_at = case when v_clear_timer then null else correction_phase_started_at end,
+      correction_phase_expires_at = case when v_clear_timer then null else correction_phase_expires_at end,
+      timer_expired_flag = case when v_clear_timer then false else timer_expired_flag end,
+      staff_internal_note = case when v_clean_note <> '' then v_clean_note else staff_internal_note end,
+      handled_by = v_staff.id
+  where id = v_shp.id;
+
+  insert into public.shipping_queue_transitions (
+    shipping_order_id, transition_type, from_bucket, to_bucket,
+    previous_queue_entered_at, new_queue_entered_at, processed_by, reason
+  )
+  values (
+    v_shp.id, v_transition_type, v_prev_bucket, v_next_bucket,
+    v_prev_entered, v_next_entered, v_staff.id, v_clean_note
+  );
+
+  perform public.write_system_audit(
+    'shipping_order', v_shp.id, v_staff.id, v_staff.role, v_actor_name,
+    v_transition_type, v_prev_status, v_next_status, v_clean_note,
+    jsonb_build_object(
+      'from_bucket', v_prev_bucket, 'to_bucket', v_next_bucket,
+      'daily_order_date', v_shp.daily_order_date, 'daily_order_number', v_shp.daily_order_number
+    )
+  );
+  perform public.emit_order_sync_signal('shipping', v_shp.id, v_transition_type);
+
+  return jsonb_build_object(
+    'shipping_order_id', v_shp.id,
+    'daily_order_date', v_shp.daily_order_date,
+    'daily_order_number', v_shp.daily_order_number,
+    'queue_bucket', v_next_bucket,
+    'status', v_next_status,
+    'queue_entered_at', v_next_entered
+  );
+end;
+$$;
+
+revoke all on function public.staff_manage_shipping_queue(text, text, text, text) from public, anon, authenticated;
+grant execute on function public.staff_manage_shipping_queue(text, text, text, text) to authenticated;
+
+create or replace function public.staff_complete_shipping_order(
+  p_shipping_order_id text,
+  p_note text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_staff public.profiles;
+  v_shp public.shipping_orders;
+  v_round public.shipping_code_rounds;
+  v_shp_found boolean := false;
+  v_round_found boolean := false;
+  v_has_refund boolean := false;
+  v_is_admin boolean;
+  v_has_verified_attempt boolean := false;
+  v_clean_note text := left(trim(coalesce(p_note, '')), 500);
+  v_actor_name text;
+  v_now timestamptz;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  select * into v_staff from public.profiles
+  where id = auth.uid() and role in ('admin', 'employee') and is_staff_active = true;
+  if not found then raise exception 'Authorized active staff access required'; end if;
+
+  v_is_admin := (v_staff.role = 'admin');
+  if not v_is_admin and not public.staff_has_capability(v_staff.staff_permissions, 'shipping') then
+    raise exception 'Shipping completion permission required';
+  end if;
+  v_actor_name := coalesce(nullif(v_staff.full_name, ''), v_staff.username);
+
+  -- Canonical Lock Order Step 4: shipping_orders -> Step 5: shipping_code_rounds -> shipping_code_attempts
+  select * into v_shp from public.shipping_orders where id = p_shipping_order_id for update;
+  v_shp_found := found;
+  if not v_shp_found then raise exception 'Shipping order not found'; end if;
+
+  v_now := clock_timestamp();
+
+  if not v_is_admin and public.is_shipping_order_lock_held_by_other(
+    v_shp.assigned_employee_id,
+    v_shp.employee_lock_expires_at,
+    v_staff.id,
+    v_now
+  ) then
+    raise exception 'Order is locked by another online employee';
+  end if;
+
+  select exists (
+    select 1 from public.refund_requests r
+    where r.payment_request_id = v_shp.payment_request_id
+       or r.shipping_order_id = v_shp.id
+  ) into v_has_refund;
+
+  if v_has_refund then
+    raise exception 'Cannot complete shipping order because a refund request exists';
+  end if;
+
+  if v_shp.queue_bucket <> 'active' or v_shp.status <> 'topup_in_progress' then
+    raise exception 'Order can only be completed after code verification while in topup_in_progress';
+  end if;
+
+  if v_shp.email_verification_status <> 'verified_successfully' or v_shp.active_code_round < 1 then
+    raise exception 'Order cannot be completed without verified email and a verified code round';
+  end if;
+
+  select * into v_round
+  from public.shipping_code_rounds
+  where shipping_order_id = v_shp.id
+    and round_number = v_shp.active_code_round
+  for update;
+  v_round_found := found;
+
+  if not v_round_found or v_round.status <> 'verified_success' then
+    raise exception 'Active code round must be verified_success before completing order';
+  end if;
+
+  select exists (
+    select 1
+    from public.shipping_code_attempts a
+    where a.shipping_order_id = v_shp.id
+      and a.round_id = v_round.id
+      and a.verification_result = 'verified_successfully'
+  )
+  into v_has_verified_attempt;
+
+  if not v_has_verified_attempt then
+    raise exception 'No verified code attempt exists for the active code round';
+  end if;
+
+  update public.shipping_orders
+  set status = 'completed',
+      queue_bucket = 'closed',
+      completed_at = v_now,
+      handled_by = v_staff.id,
+      assigned_employee_id = coalesce(assigned_employee_id, v_staff.id),
+      employee_lock_expires_at = null,
+      correction_phase = 'none',
+      correction_phase_started_at = null,
+      correction_phase_expires_at = null,
+      timer_expired_flag = false,
+      staff_internal_note = case when v_clean_note <> '' then v_clean_note else staff_internal_note end
+  where id = v_shp.id;
+
+  insert into public.shipping_queue_transitions (
+    shipping_order_id, transition_type, from_bucket, to_bucket,
+    previous_queue_entered_at, new_queue_entered_at, processed_by, reason
+  )
+  values (v_shp.id, 'closed', v_shp.queue_bucket, 'closed', v_shp.queue_entered_at, v_shp.queue_entered_at, v_staff.id, 'Completed top-up');
+
+  perform public.write_system_audit(
+    'shipping_order', v_shp.id, v_staff.id, v_staff.role, v_actor_name,
+    'shp_completed', 'topup_in_progress', 'completed', v_clean_note, '{}'::jsonb
+  );
+  perform public.emit_order_sync_signal('shipping', v_shp.id, 'shp_completed');
+
+  return jsonb_build_object('shipping_order_id', v_shp.id, 'status', 'completed');
+end;
+$$;
+
+revoke all on function public.staff_complete_shipping_order(text, text) from public, anon, authenticated;
+grant execute on function public.staff_complete_shipping_order(text, text) to authenticated;
+
+-- Keep admin_correct_verified_sender_phone aligned without mismatch escalation
+create or replace function public.admin_correct_verified_sender_phone(
+  p_payment_request_id text,
+  p_new_verified_sender_phone text,
+  p_reason text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_staff public.profiles;
+  v_prq public.payment_verification_requests;
+  v_clean_phone text := trim(coalesce(p_new_verified_sender_phone, ''));
+  v_norm_phone text;
+  v_clean_reason text := left(trim(coalesce(p_reason, '')), 500);
+  v_old_norm text;
+  v_actor_name text;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  select * into v_staff from public.profiles
+  where id = auth.uid() and role in ('admin', 'employee') and is_staff_active = true;
+  if not found then raise exception 'Authorized staff access required'; end if;
+
+  if v_staff.role <> 'admin' and not public.staff_has_capability(v_staff.staff_permissions, 'correct_verified_sender') then
+    raise exception 'You are not authorized to correct verified original sender phone numbers';
+  end if;
+  if char_length(v_clean_reason) < 5 then
+    raise exception 'A detailed audit reason (at least 5 characters) is required';
+  end if;
+
+  v_norm_phone := public.normalize_somplay_phone(v_clean_phone);
+  if char_length(v_norm_phone) < 7 or char_length(v_norm_phone) > 15 or char_length(v_clean_phone) > 30 then
+    raise exception 'Enter a valid verified sender phone number';
+  end if;
+
+  -- Canonical Lock Order: payment_verification_requests -> refund_requests
+  select * into v_prq from public.payment_verification_requests where id = p_payment_request_id for update;
+  if not found or v_prq.verified_sender_locked_at is null then
+    raise exception 'Verified payment record not found';
+  end if;
+
+  perform 1 from public.refund_requests where payment_request_id = v_prq.id order by id for update;
+
+  if exists (
+    select 1 from public.refund_requests
+    where payment_request_id = v_prq.id and status = 'refund_confirmed_completed'
+  ) then
+    raise exception 'Cannot modify verified sender phone after a refund has already been paid out';
+  end if;
+
+  v_old_norm := v_prq.verified_sender_phone_normalized;
+  v_actor_name := coalesce(nullif(v_staff.full_name, ''), v_staff.username);
+
+  perform set_config('somplay.allow_verified_sender_correction', 'on', true);
+
+  update public.payment_verification_requests
+  set verified_sender_phone_raw = v_clean_phone,
+      verified_sender_phone_normalized = v_norm_phone,
+      verified_sender_source = 'admin_corrected',
+      verified_sender_locked_at = now()
+  where id = v_prq.id;
+
+  update public.refund_requests
+  set verified_original_sender_raw = v_clean_phone,
+      verified_original_sender_norm = v_norm_phone,
+      claimed_sender_phone_raw = v_clean_phone,
+      claimed_sender_phone_norm = v_norm_phone,
+      phone_match_status = 'matched'
+  where payment_request_id = v_prq.id
+    and status <> 'refund_confirmed_completed';
+
+  perform set_config('somplay.allow_verified_sender_correction', 'off', true);
+
+  perform public.write_system_audit(
+    'payment_request', v_prq.id, v_staff.id, v_staff.role, v_actor_name,
+    'verified_sender_phone_corrected', v_old_norm, v_norm_phone, v_clean_reason,
+    jsonb_build_object('new_raw', v_clean_phone)
+  );
+  perform public.emit_order_sync_signal('payment', v_prq.id, 'verified_sender_corrected');
+
+  return jsonb_build_object('payment_request_id', v_prq.id, 'verified_sender_phone_raw', v_clean_phone);
+end;
+$$;
+
+revoke all on function public.admin_correct_verified_sender_phone(text, text, text) from public, anon, authenticated;
+grant execute on function public.admin_correct_verified_sender_phone(text, text, text) to authenticated;
+
+-- Disable legacy customer refund phone-input path & enforce Admin-only + refund-close guards on legacy 010 RPCs
+create or replace function public.customer_update_store_order(
+  p_order_id text,
+  p_access_token uuid,
+  p_action text,
+  p_wallet_id text default null,
+  p_wallet_name text default null,
+  p_receiving_number text default null,
+  p_sender_phone text default null,
+  p_refund_phone text default null,
+  p_customer_email text default null,
+  p_player_id text default null,
+  p_submitted_code text default null
+)
+returns store_orders
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order public.store_orders;
+  v_settings public.store_settings;
+  v_wallet_entry jsonb;
+  v_wallet_id text;
+  v_wallet_name text;
+  v_receiving_number text;
+  v_prev_status text;
+  v_next_status text;
+  v_clean text;
+  v_digits text;
+begin
+  if p_action = 'request_refund' then
+    raise exception 'Refund requests must be submitted from the verified order tracking view without entering a refund phone number';
+  end if;
+
+  select o.* into v_order
+  from public.store_orders o
+  where o.id = p_order_id
+    and (
+      (
+        p_access_token is not null
+        and exists (
+          select 1
+          from public.store_order_tokens t
+          where t.order_id = o.id
+            and t.access_token = p_access_token
+        )
+      )
+      or (auth.uid() is not null and o.customer_user_id = auth.uid())
+    )
+  for update;
+
+  if not found then
+    raise exception 'Order not found or invalid access token';
+  end if;
+
+  v_prev_status := v_order.status;
+
+  if p_action = 'retry_payment' then
+    if v_order.status not in ('verifying_payment', 'payment_not_verified') then
+      raise exception 'Payment retry is not allowed in the current order stage';
+    end if;
+
+    v_clean := trim(coalesce(p_sender_phone, ''));
+    v_digits := regexp_replace(v_clean, '\D', '', 'g');
+    if char_length(v_digits) < 7 or char_length(v_digits) > 15 or char_length(v_clean) > 30 then
+      raise exception 'Please enter a valid phone number';
+    end if;
+
+    v_wallet_id := coalesce(nullif(trim(p_wallet_id), ''), v_order.wallet_id);
+    if v_wallet_id not in ('golis_sahal', 'hormuud_evc', 'zaad_dollar') then
+      raise exception 'Invalid wallet selection';
+    end if;
+
+    select * into v_settings
+    from public.store_settings
+    where id = 'default'
+    limit 1;
+
+    if not found then
+      raise exception 'Store configuration is not initialized';
+    end if;
+
+    if v_settings.payment_settings is null
+       or jsonb_typeof(v_settings.payment_settings -> 'wallets') <> 'array' then
+      raise exception 'Payment wallet configuration is not initialized';
+    end if;
+
+    select elem into v_wallet_entry
+    from jsonb_array_elements(v_settings.payment_settings -> 'wallets') as elem
+    where elem ->> 'id' = v_wallet_id
+    limit 1;
+
+    if v_wallet_entry is null then
+      raise exception 'Selected payment wallet is not configured';
+    end if;
+
+    if (v_wallet_entry -> 'enabled') is distinct from 'true'::jsonb then
+      raise exception 'Selected payment wallet is currently disabled';
+    end if;
+
+    v_wallet_name := nullif(trim(coalesce(v_wallet_entry ->> 'name', '')), '');
+    v_receiving_number := nullif(trim(coalesce(v_wallet_entry ->> 'receiving_number', '')), '');
+
+    if v_wallet_name is null or v_receiving_number is null then
+      raise exception 'Selected payment wallet is improperly configured';
+    end if;
+
+    v_next_status := 'verifying_payment';
+
+    update public.store_orders
+    set wallet_id = v_wallet_id,
+        wallet_name = v_wallet_name,
+        receiving_number = v_receiving_number,
+        sender_phone = v_clean,
+        status = v_next_status
+    where id = v_order.id
+    returning * into v_order;
+
+  elsif p_action = 'submit_account_details' then
+    if v_order.status <> 'payment_confirmed' then
+      raise exception 'Account details can only be submitted after payment confirmation';
+    end if;
+    if char_length(trim(coalesce(p_customer_email, ''))) > 254
+       or trim(coalesce(p_customer_email, '')) !~ '^[^\s@]+@[^\s@]+\.[^\s@]+$' then
+      raise exception 'Please enter a valid email address';
+    end if;
+    if char_length(trim(coalesce(p_player_id, ''))) = 0
+       or char_length(trim(coalesce(p_player_id, ''))) > 120 then
+      raise exception 'Please enter a valid Player ID';
+    end if;
+    v_next_status := 'awaiting_code';
+
+    update public.store_orders
+    set customer_email = trim(p_customer_email),
+        player_id = trim(p_player_id),
+        status = v_next_status
+    where id = v_order.id
+    returning * into v_order;
+
+  elsif p_action = 'submit_verification_code' then
+    if v_order.status not in ('awaiting_code', 'code_not_verified') then
+      raise exception 'Verification code submission is not allowed in the current order stage';
+    end if;
+    if char_length(trim(coalesce(p_submitted_code, ''))) = 0
+       or char_length(trim(coalesce(p_submitted_code, ''))) > 120 then
+      raise exception 'Please enter a valid verification code';
+    end if;
+    v_next_status := 'verifying_code';
+
+    update public.store_orders
+    set submitted_code = trim(p_submitted_code),
+        status = v_next_status
+    where id = v_order.id
+    returning * into v_order;
+
+  else
+    raise exception 'Unsupported customer action';
+  end if;
+
+  insert into public.store_order_events (
+    order_id, actor_id, actor_role, actor_name, action, from_status, to_status, note
+  )
+  values (
+    v_order.id,
+    auth.uid(),
+    'customer',
+    coalesce((select username from public.profiles where id = auth.uid()), 'Guest Customer'),
+    p_action,
+    v_prev_status,
+    v_next_status,
+    ''
+  );
+
+  v_order.access_token := null;
+  v_order.idempotency_key := null;
+  v_order.assigned_to := null;
+  v_order.handled_by := null;
+  v_order.staff_note := '';
+  v_order.submitted_code := null;
+  return v_order;
+end;
+$$;
+
+revoke all on function public.customer_update_store_order(text, uuid, text, text, text, text, text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.customer_update_store_order(text, uuid, text, text, text, text, text, text, text, text, text) to anon, authenticated;
+
+create or replace function public.staff_process_store_order(
+  p_order_id text,
+  p_action text,
+  p_note text default ''
+)
+returns store_orders
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_staff public.profiles;
+  v_order public.store_orders;
+  v_prev_status text;
+  v_next_status text;
+  v_is_admin boolean;
+  v_clean_note text;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select * into v_staff
+  from public.profiles
+  where id = auth.uid()
+    and role in ('admin', 'employee')
+    and is_staff_active = true;
+
+  if not found then
+    raise exception 'Authorized active staff access required';
+  end if;
+
+  v_is_admin := (v_staff.role = 'admin');
+  v_clean_note := left(trim(coalesce(p_note, '')), 500);
+
+  select * into v_order
+  from public.store_orders
+  where id = p_order_id
+  for update;
+
+  if not found then
+    raise exception 'Order not found';
+  end if;
+
+  if exists (
+    select 1
+    from public.payment_verification_requests prq
+    join public.refund_requests r on r.payment_request_id = prq.id
+    where prq.legacy_store_order_id = v_order.id
+  ) then
+    raise exception 'This legacy order has an active or finalized refund request and cannot be processed here';
+  end if;
+
+  if not v_is_admin then
+    if v_order.assigned_to is not null and v_order.assigned_to <> v_staff.id then
+      raise exception 'This order is assigned to another employee';
+    end if;
+    if v_order.assigned_to is null
+       and not public.has_staff_permission(v_staff.staff_permissions, 'can_view_unassigned_orders') then
+      raise exception 'You do not have permission to view or process unassigned orders';
+    end if;
+  end if;
+
+  v_prev_status := v_order.status;
+
+  if p_action in ('confirm_payment', 'reject_payment') then
+    if not v_is_admin and not public.has_staff_permission(v_staff.staff_permissions, 'can_verify_payment') then
+      raise exception 'You do not have permission to verify payments';
+    end if;
+    if v_order.status <> 'verifying_payment' then
+      raise exception 'Order is not waiting for payment verification';
+    end if;
+    v_next_status := case when p_action = 'confirm_payment' then 'payment_confirmed' else 'payment_not_verified' end;
+
+  elsif p_action in ('confirm_refund', 'reject_refund') then
+    if not v_is_admin then
+      raise exception 'Only Administrators may complete or reject refund requests';
+    end if;
+    if v_order.status <> 'refund_requested' then
+      raise exception 'Order is not waiting for refund processing';
+    end if;
+    v_next_status := case when p_action = 'confirm_refund' then 'refund_completed' else 'refund_not_completed' end;
+
+  elsif p_action in ('verify_code', 'reject_code') then
+    if not v_is_admin and not public.has_staff_permission(v_staff.staff_permissions, 'can_verify_code') then
+      raise exception 'You do not have permission to verify customer codes';
+    end if;
+    if v_order.status <> 'verifying_code' then
+      raise exception 'Order is not waiting for code verification';
+    end if;
+    v_next_status := case when p_action = 'verify_code' then 'processing' else 'code_not_verified' end;
+
+  elsif p_action = 'complete_order' then
+    if not v_is_admin and not public.has_staff_permission(v_staff.staff_permissions, 'can_complete_order') then
+      raise exception 'You do not have permission to mark orders completed';
+    end if;
+    if v_order.status <> 'processing' then
+      raise exception 'Order is not in the processing stage';
+    end if;
+    v_next_status := 'completed';
+
+  elsif p_action = 'claim_order' then
+    if v_order.status in ('completed', 'refund_completed', 'refund_not_completed') then
+      raise exception 'Finished orders cannot be claimed';
+    end if;
+    if v_order.assigned_to is not null and v_order.assigned_to <> v_staff.id then
+      raise exception 'Order is already assigned';
+    end if;
+    if v_order.assigned_to = v_staff.id then
+      raise exception 'Order is already assigned to you';
+    end if;
+    v_next_status := v_order.status;
+
+  else
+    raise exception 'Unsupported staff action';
+  end if;
+
+  update public.store_orders
+  set status = v_next_status,
+      handled_by = case when p_action = 'claim_order' then handled_by else v_staff.id end,
+      assigned_to = coalesce(assigned_to, v_staff.id),
+      staff_note = case when v_clean_note <> '' then v_clean_note else staff_note end,
+      completed_at = case when v_next_status = 'completed' then now() else completed_at end
+  where id = v_order.id
+  returning * into v_order;
+
+  insert into public.store_order_events (
+    order_id, actor_id, actor_role, actor_name, action, from_status, to_status, note
+  )
+  values (
+    v_order.id,
+    v_staff.id,
+    v_staff.role,
+    coalesce(nullif(v_staff.full_name, ''), v_staff.username),
+    p_action,
+    v_prev_status,
+    v_next_status,
+    v_clean_note
+  );
+
+  v_order.access_token := null;
+  v_order.idempotency_key := null;
+  if not v_is_admin then
+    if not public.has_staff_permission(v_staff.staff_permissions, 'can_verify_payment') then
+      v_order.sender_phone := '';
+    end if;
+    if not public.has_staff_permission(v_staff.staff_permissions, 'can_handle_refund') then
+      v_order.refund_phone := null;
+    end if;
+    if not public.has_staff_permission(v_staff.staff_permissions, 'can_verify_code') then
+      v_order.submitted_code := null;
+    end if;
+    if not public.has_staff_permission(v_staff.staff_permissions, 'can_verify_code')
+       and not public.has_staff_permission(v_staff.staff_permissions, 'can_complete_order') then
+      v_order.customer_email := null;
+      v_order.player_id := null;
+    end if;
+  end if;
+
+  return v_order;
+end;
+$$;
+
+revoke all on function public.staff_process_store_order(text, text, text) from public, anon, authenticated;
+grant execute on function public.staff_process_store_order(text, text, text) to authenticated;
 
 commit;

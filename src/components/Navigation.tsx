@@ -25,6 +25,7 @@ interface NavigationProps {
   onOpenNotifications: () => void;
   onOpenSettings: () => void;
   onOpenOrders: () => void;
+  ordersOpen?: boolean;
   onOpenAuth?: (step: 'login' | 'signup') => void;
   unreadNotificationsCount: number;
   unreadMessagesCount: number;
@@ -38,6 +39,7 @@ export const MobileTopBar = memo(function MobileTopBar({
   onOpenNotifications,
   onOpenSettings,
   onOpenOrders,
+  ordersOpen = false,
   unreadNotificationsCount,
 }: Pick<
   NavigationProps,
@@ -47,6 +49,7 @@ export const MobileTopBar = memo(function MobileTopBar({
   | 'onOpenNotifications'
   | 'onOpenSettings'
   | 'onOpenOrders'
+  | 'ordersOpen'
   | 'unreadNotificationsCount'
 >) {
   const { isAdmin, isEmployee, isStaffActive } = useAuth();
@@ -99,11 +102,16 @@ export const MobileTopBar = memo(function MobileTopBar({
           <button
             type="button"
             onClick={onOpenOrders}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6] transition-colors"
+            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
+              ordersOpen
+                ? 'bg-[#D90429]/10 text-[#D90429]'
+                : 'text-[#111827] hover:bg-[#F3F4F6]'
+            }`}
             aria-label="My Orders"
+            aria-expanded={ordersOpen}
             title="My Orders"
           >
-            <ShoppingBag className="w-5 h-5" strokeWidth={2} />
+            <ShoppingBag className="w-5 h-5" strokeWidth={ordersOpen ? 2.4 : 2} />
           </button>
 
           {activeRoute === 'profile' ? (
@@ -247,6 +255,7 @@ export const DesktopSidebar = memo(function DesktopSidebar({
   onOpenNotifications,
   onOpenSettings,
   onOpenOrders,
+  ordersOpen = false,
   onOpenAuth,
   unreadNotificationsCount,
   unreadMessagesCount,
@@ -304,10 +313,15 @@ export const DesktopSidebar = memo(function DesktopSidebar({
             type="button"
             onClick={onOpenOrders}
             aria-label="My Orders"
+            aria-expanded={ordersOpen}
             title="My Orders"
-            className="min-h-[40px] min-w-[40px] rounded-xl text-[#374151] hover:bg-[#F3F4F6] hover:text-[#111827] flex items-center justify-center transition-colors shrink-0"
+            className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+              ordersOpen
+                ? 'bg-[#D90429]/10 text-[#D90429]'
+                : 'text-[#374151] hover:bg-[#F3F4F6] hover:text-[#111827]'
+            }`}
           >
-            <ShoppingBag className="w-5 h-5" strokeWidth={1.9} />
+            <ShoppingBag className="w-5 h-5" strokeWidth={ordersOpen ? 2.4 : 1.9} />
           </button>
         </div>
 

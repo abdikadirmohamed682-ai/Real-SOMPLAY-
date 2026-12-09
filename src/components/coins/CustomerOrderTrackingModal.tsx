@@ -13,6 +13,7 @@ import {
   MessageSquare,
   RefreshCw,
   RotateCcw,
+  Search,
   ShoppingBag,
   Trash2,
   X,
@@ -22,16 +23,19 @@ import { CenteredOrderModal } from './CenteredOrderModal';
 import {
   AccountDetailsModal,
   CorrectionTimerBadge,
+  InvalidEmailModal,
   OrderLookupModal,
   PaymentVerificationWaitingModal,
   QueueNumberModal,
   RefundConfirmModal,
+  RefundStatusModal,
   RefundSubmittedModal,
   ResubmitPaymentModal,
   SupportTicketModal,
   TicketReplyModal,
   VerificationCodeModal,
   WhatsAppIcon,
+  type QueueModalMode,
 } from './OrderFlowSubModals';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
@@ -71,6 +75,14 @@ import {
   type SupportSourceContext,
 } from '../../services/customerOrders';
 import {
+  clearSelectedOrderInUi,
+  markOrderSelectedInUi,
+  readOrdersUiState,
+  saveOrdersUiState,
+  type OrdersInboxFilter,
+  type PersistedOrderStep,
+} from '../../services/orderUiPersistence';
+import {
   DEFAULT_SETTINGS_BUNDLE,
   buildWhatsAppSupportHref,
   getStoreSettings,
@@ -86,6 +98,33 @@ interface CustomerOrderTrackingModalProps {
   settings?: StoreSettingsBundle;
   initialOrderRef?: string | null;
 }
+
+interface StatusBadgeMeta {
+  label: string;
+  isEnded: boolean;
+  isRefund: boolean;
+  badgeClass: string;
+}
+
+interface UnifiedInboxRow {
+  key: string;
+  displayRef: string;
+  secondaryRef: string | null;
+  productName: string;
+  createdAt: string;
+  expectedPrice: number | null;
+  statusInfo: StatusBadgeMeta;
+  accessToken: string | null;
+  canForget: boolean;
+  savedOrderRef: string | null;
+}
+
+const INBOX_FILTER_TABS: Array<{ id: OrdersInboxFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'refunds', label: 'Refunds' },
+  { id: 'completed', label: 'Completed' },
+];
 
 function isValidPhone(value: string): boolean {
   const digits = value.replace(/\D/g, '');
@@ -173,7 +212,7 @@ function getStageSummary(
     return {
       title: 'Refund Completed',
       description:
-        'Your refund has been completed and returned to your original payment sender number.',
+        'Your refund has been completed and returned to your original payment method.',
       tone: 'success',
     };
   }
@@ -227,11 +266,14 @@ function getStageSummary(
     };
   }
 
-  if (isTimerExpired && (shp.status === 'email_not_verified' || shp.status === 'code_not_verified')) {
+  if (
+    isTimerExpired &&
+    (shp.status === 'email_not_verified' || shp.status === 'code_not_verified')
+  ) {
     return {
       title: 'Correction Window Expired',
       description:
-        'The correction time window has expired. Please wait for the staff member to reopen a correction window or open a support ticket.',
+        'The correction time window has expired. Wait for staff to reopen a window, request a refund if eligible, or contact support.',
       tone: 'danger',
     };
   }
@@ -259,7 +301,7 @@ function getStageSummary(
         title: 'Email Needs Correction',
         description:
           shp.customer_status_note ||
-          'The submitted email could not be verified. Please double-check your email and submit again.',
+          'The submitted email could not be verified. You can correct your email or request a refund below.',
         tone: 'danger',
       };
     case 'verifying_account_email':
@@ -291,7 +333,7 @@ function getStageSummary(
         title: 'Verification Code Not Verified',
         description:
           shp.customer_status_note ||
-          'That verification code did not work. Submit a fresh 6- or 8-digit code if attempts remain in your open round.',
+          'That verification code did not work. Submit a fresh 6- or 8-digit code if attempts remain, or request a refund below.',
         tone: 'danger',
       };
     case 'topup_in_progress':
@@ -360,11 +402,11 @@ function formatQueueBucketLabel(bucket: string): string {
   }
 }
 
-function formatOrderSummaryStatus(ord: CustomerOrderSummary): {
-  label: string;
-  isEnded: boolean;
-  badgeClass: string;
-} {
+function formatOrderSummaryStatus(ord: {
+  payment_status: CustomerOrderSummary['payment_status'];
+  shipping_status: CustomerOrderSummary['shipping_status'];
+  queue_bucket: CustomerOrderSummary['queue_bucket'];
+}): StatusBadgeMeta {
   const s = ord.shipping_status;
   if (!s) {
     switch (ord.payment_status) {
@@ -372,30 +414,35 @@ function formatOrderSummaryStatus(ord: CustomerOrderSummary): {
         return {
           label: 'Verifying Payment',
           isEnded: false,
+          isRefund: false,
           badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
         };
       case 'resubmitted':
         return {
           label: 'Payment Resubmitted',
           isEnded: false,
+          isRefund: false,
           badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
         };
       case 'rejected':
         return {
           label: 'Payment Rejected',
           isEnded: false,
+          isRefund: false,
           badgeClass: 'bg-red-50 text-[#D90429] border-red-200',
         };
       case 'cancelled_by_customer':
         return {
           label: 'Cancelled',
           isEnded: true,
+          isRefund: false,
           badgeClass: 'bg-[#F3F4F6] text-[#4B5563] border-black/[0.08]',
         };
       case 'approved':
         return {
           label: 'Payment Approved',
           isEnded: false,
+          isRefund: false,
           badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
         };
     }
@@ -406,24 +453,28 @@ function formatOrderSummaryStatus(ord: CustomerOrderSummary): {
       return {
         label: 'Completed',
         isEnded: true,
+        isRefund: false,
         badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       };
     case 'refunded':
       return {
         label: 'Refund Completed',
         isEnded: true,
+        isRefund: true,
         badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       };
     case 'refund_pending':
       return {
         label: 'Refund Pending',
-        isEnded: true,
+        isEnded: false,
+        isRefund: true,
         badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'refund_rejected':
       return {
         label: 'Refund Rejected',
         isEnded: true,
+        isRefund: true,
         badgeClass: 'bg-red-50 text-[#D90429] border-red-200',
       };
     case 'queued_for_shipping':
@@ -431,66 +482,77 @@ function formatOrderSummaryStatus(ord: CustomerOrderSummary): {
       return {
         label: 'Awaiting Email',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'email_not_verified':
       return {
         label: 'Email Rejected',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-red-50 text-[#D90429] border-red-200',
       };
     case 'verifying_account_email':
       return {
         label: 'Checking Email',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-[#F3F4F6] text-[#111827] border-black/[0.1]',
       };
     case 'awaiting_verification_code':
       return {
         label: 'Awaiting Code',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'verifying_code':
       return {
         label: 'Checking Code',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-[#F3F4F6] text-[#111827] border-black/[0.1]',
       };
     case 'code_not_verified':
       return {
         label: 'Code Rejected',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-red-50 text-[#D90429] border-red-200',
       };
     case 'topup_in_progress':
       return {
         label: 'Top-Up In Progress',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       };
     case 'frozen_by_staff':
       return {
         label: 'Frozen',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'incomplete_order':
       return {
         label: 'Incomplete',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
       };
     case 'escalated_to_support':
       return {
         label: 'Support Review',
         isEnded: false,
+        isRefund: false,
         badgeClass: 'bg-red-50 text-[#D90429] border-red-200',
       };
     default:
       return {
         label: String(s).replace(/_/g, ' '),
         isEnded: ord.queue_bucket === 'closed',
+        isRefund: false,
         badgeClass: 'bg-[#F3F4F6] text-[#374151] border-black/[0.08]',
       };
   }
@@ -507,12 +569,19 @@ export function CustomerOrderTrackingModal({
   const [savedOrders, setSavedOrders] = useState<SavedCustomerOrderRecord[]>(
     () => listSavedCustomerOrders()
   );
+  const [guestBundles, setGuestBundles] = useState<
+    Record<string, CustomerOrderBundle>
+  >({});
   const [myOrders, setMyOrders] = useState<CustomerOrderSummary[]>([]);
   const [myTickets, setMyTickets] = useState<CustomerSupportTicket[]>([]);
   const [expandedAccountTicket, setExpandedAccountTicket] =
     useState<CustomerSupportTicket | null>(null);
   const [loadingAccountHistory, setLoadingAccountHistory] = useState(false);
   const [loadingTicketId, setLoadingTicketId] = useState<string | null>(null);
+
+  const [inboxFilter, setInboxFilter] = useState<OrdersInboxFilter>(
+    () => readOrdersUiState(userId).inboxFilter
+  );
 
   // Lookup & Active Bundle state
   const [lookupRef, setLookupRef] = useState('');
@@ -537,16 +606,21 @@ export function CustomerOrderTrackingModal({
 
   // Dedicated centered sub-modals state
   const [queueModalOpen, setQueueModalOpen] = useState(false);
+  const [queueModalMode, setQueueModalMode] =
+    useState<QueueModalMode>('verified');
   const shownQueueForShpRef = useRef<Set<string>>(new Set());
-  const autoOpenedAccountForShpRef = useRef<Set<string>>(new Set());
+  const autoOpenedTurnForShpRef = useRef<Set<string>>(new Set());
   const prevShippingOrderIdRef = useRef<string | null>(null);
   const prevQueuePositionRef = useRef<number | null>(null);
+  const prevEmailStatusRef = useRef<string | null>(null);
   const [resubmitModalOpen, setResubmitModalOpen] = useState(false);
   const [paymentWaitingOpen, setPaymentWaitingOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [invalidEmailModalOpen, setInvalidEmailModalOpen] = useState(false);
+  const [accountFormError, setAccountFormError] = useState<string | null>(null);
   const [codeModalOpen, setCodeModalOpen] = useState(false);
 
-  // Payment Resubmit inputs (single-field step modal)
+  // Payment Resubmit inputs
   const [resubmitWalletId, setResubmitWalletId] =
     useState<WalletId>('golis_sahal');
   const [resubmitSenderPhone, setResubmitSenderPhone] = useState('');
@@ -555,12 +629,13 @@ export function CustomerOrderTrackingModal({
   const [accountEmail, setAccountEmail] = useState('');
   const [accountPlayerId, setAccountPlayerId] = useState('');
 
-  // Verification code input (single-field modal)
+  // Verification code input
   const [codeInput, setCodeInput] = useState('');
 
-  // Refund Confirmation & Submitted modals state
+  // Refund Confirmation, Submitted & Status modals state
   const [refundConfirmOpen, setRefundConfirmOpen] = useState(false);
   const [refundSubmittedOpen, setRefundSubmittedOpen] = useState(false);
+  const [selectedRefundId, setSelectedRefundId] = useState<string | null>(null);
   const [refundModalError, setRefundModalError] = useState<string | null>(null);
 
   // Support centered modal & reply modal state
@@ -610,7 +685,10 @@ export function CustomerOrderTrackingModal({
     if (!userId || !isSupabaseConfigured) {
       setMyOrders([]);
       setMyTickets([]);
-      return { orders: [] as CustomerOrderSummary[], tickets: [] as CustomerSupportTicket[] };
+      return {
+        orders: [] as CustomerOrderSummary[],
+        tickets: [] as CustomerSupportTicket[],
+      };
     }
     setLoadingAccountHistory(true);
     try {
@@ -632,7 +710,12 @@ export function CustomerOrderTrackingModal({
     async (
       orderRef: string,
       explicitToken?: string | null,
-      silent = false
+      silent = false,
+      options?: {
+        restoreStep?: PersistedOrderStep;
+        restoreRefundId?: string | null;
+        fallbackToInboxOnMissing?: boolean;
+      }
     ) => {
       const cleanRef = orderRef.trim();
       if (!cleanRef) return;
@@ -658,6 +741,15 @@ export function CustomerOrderTrackingModal({
       try {
         const fetched = await getCustomerOrderBundle(cleanRef, tokenToUse);
         if (!fetched) {
+          if (options?.fallbackToInboxOnMissing) {
+            clearSelectedOrderInUi(userId);
+            setBundle(null);
+            setActiveRef(null);
+            setActiveToken(null);
+            setLookupRef('');
+            setLookupError(null);
+            return;
+          }
           if (!silent) {
             setBundle(null);
             setActiveRef(null);
@@ -671,15 +763,25 @@ export function CustomerOrderTrackingModal({
           return;
         }
 
+        const resolvedRef =
+          fetched.shipping_order?.id ?? fetched.payment_request.id;
+
+        if (
+          options?.restoreStep &&
+          options.restoreStep !== 'queue' &&
+          fetched.shipping_order?.id
+        ) {
+          shownQueueForShpRef.current.add(fetched.shipping_order.id);
+        }
+
         setBundle(fetched);
-        setActiveRef(fetched.shipping_order?.id ?? fetched.payment_request.id);
+        setActiveRef(resolvedRef);
         setActiveToken(tokenToUse);
-        setLookupRef(fetched.shipping_order?.id ?? fetched.payment_request.id);
+        setLookupRef(resolvedRef);
         setLookupError(null);
         setLookupModalOpen(false);
         refreshSavedList();
 
-        // Sync sensible input defaults only on non-silent load
         if (!silent) {
           setResubmitWalletId(fetched.payment_request.wallet_id);
           setResubmitSenderPhone(fetched.payment_request.sender_phone_raw);
@@ -690,8 +792,90 @@ export function CustomerOrderTrackingModal({
             setAccountPlayerId(fetched.shipping_order.player_id);
           }
           setSupportContext(resolveSupportSourceContext(fetched));
+
+          // Validate persisted workflow step against authoritative Supabase order state
+          const desiredStep = options?.restoreStep ?? 'detail';
+          const liveTimer = computeCustomerCorrectionTimer(
+            fetched.shipping_order ?? null,
+            Date.now()
+          );
+          const liveHasRefund = Boolean(
+            fetched.refund_requests.length > 0 ||
+              fetched.shipping_order?.status === 'refund_pending' ||
+              fetched.shipping_order?.status === 'refunded' ||
+              fetched.shipping_order?.status === 'refund_rejected'
+          );
+
+          let validatedStep: PersistedOrderStep = 'detail';
+          let validatedRefundId: string | null = null;
+
+          if (
+            desiredStep === 'account' &&
+            !liveHasRefund &&
+            canCustomerSubmitAccount(fetched, liveTimer)
+          ) {
+            validatedStep = 'account';
+            setAccountModalOpen(true);
+          } else if (
+            desiredStep === 'code' &&
+            !liveHasRefund &&
+            canCustomerSubmitCode(fetched, liveTimer).allowed
+          ) {
+            validatedStep = 'code';
+            setCodeModalOpen(true);
+          } else if (
+            desiredStep === 'resubmit' &&
+            !liveHasRefund &&
+            canCustomerResubmitPayment(fetched)
+          ) {
+            validatedStep = 'resubmit';
+            setResubmitModalOpen(true);
+          } else if (
+            desiredStep === 'queue' &&
+            fetched.shipping_order?.queue_bucket === 'active' &&
+            !isCustomerOrderTerminal(fetched) &&
+            !liveHasRefund
+          ) {
+            validatedStep = 'queue';
+            const isFrontAndReady =
+              fetched.shipping_order.queue_position === 1 &&
+              canCustomerSubmitAccount(fetched, liveTimer);
+            setQueueModalMode(isFrontAndReady ? 'your_turn' : 'verified');
+            setQueueModalOpen(true);
+          } else if (
+            desiredStep === 'refund_status' &&
+            fetched.refund_requests.length > 0
+          ) {
+            const matchedRefund = options?.restoreRefundId
+              ? fetched.refund_requests.find(
+                  (r) => r.id === options.restoreRefundId
+                )
+              : null;
+            const resolvedRefund = matchedRefund ?? fetched.refund_requests[0];
+            validatedStep = 'refund_status';
+            validatedRefundId = resolvedRefund.id;
+            setSelectedRefundId(resolvedRefund.id);
+          } else if (desiredStep === 'support') {
+            validatedStep = 'support';
+            setSupportModalOpen(true);
+          }
+
+          markOrderSelectedInUi(
+            userId,
+            resolvedRef,
+            validatedStep,
+            validatedRefundId
+          );
         }
       } catch (err) {
+        if (options?.fallbackToInboxOnMissing) {
+          clearSelectedOrderInUi(userId);
+          setBundle(null);
+          setActiveRef(null);
+          setActiveToken(null);
+          setLookupRef('');
+          return;
+        }
         if (!silent) {
           setLookupError(
             toReadableCustomerOrderError(err, 'Unable to load order details.')
@@ -705,15 +889,18 @@ export function CustomerOrderTrackingModal({
     [refreshSavedList, userId]
   );
 
-  // Sync open / initial props — default to inbox list unless initialOrderRef is supplied
+  // Sync open / user / initialOrderRef — restore persisted order & step from localStorage + Supabase
   useEffect(() => {
     if (!open) {
       shownQueueForShpRef.current.clear();
-      autoOpenedAccountForShpRef.current.clear();
+      autoOpenedTurnForShpRef.current.clear();
       prevShippingOrderIdRef.current = null;
       prevQueuePositionRef.current = null;
+      prevEmailStatusRef.current = null;
+      setSelectedRefundId(null);
       return;
     }
+
     refreshSavedList();
     setActionError(null);
     setActionSuccess(null);
@@ -721,19 +908,35 @@ export function CustomerOrderTrackingModal({
     setLookupModalOpen(false);
     setLookupModalStep('order_id');
     setQueueModalOpen(false);
+    setQueueModalMode('verified');
     setResubmitModalOpen(false);
     setPaymentWaitingOpen(false);
     setAccountModalOpen(false);
+    setInvalidEmailModalOpen(false);
+    setAccountFormError(null);
     setCodeModalOpen(false);
     setRefundConfirmOpen(false);
     setRefundSubmittedOpen(false);
+    setSelectedRefundId(null);
     setRefundModalError(null);
     setSupportModalOpen(false);
     setReplyModalTicketId(null);
 
-    if (initialOrderRef?.trim()) {
-      setLookupRef(initialOrderRef.trim());
-      void loadOrderBundle(initialOrderRef.trim(), null, false);
+    const persisted = readOrdersUiState(userId);
+    setInboxFilter(persisted.inboxFilter);
+
+    const explicitRef = initialOrderRef?.trim() || null;
+    const targetRef =
+      explicitRef ||
+      (persisted.viewMode === 'detail' ? persisted.selectedOrderRef : null);
+
+    if (targetRef) {
+      setLookupRef(targetRef);
+      void loadOrderBundle(targetRef, null, false, {
+        restoreStep: explicitRef ? 'detail' : persisted.activeStep,
+        restoreRefundId: explicitRef ? null : persisted.selectedRefundId,
+        fallbackToInboxOnMissing: !explicitRef,
+      });
     } else {
       setBundle(null);
       setActiveRef(null);
@@ -757,14 +960,16 @@ export function CustomerOrderTrackingModal({
     refreshSavedList,
   ]);
 
-  // Show Payment Verified & Queue Modal on verification, and automatically open Account Details when reaching the front of the queue
+  // Show Verification Successful -> Your Turn -> Enter Details -> Invalid Email transitions
   useEffect(() => {
     if (!open || !bundle) return;
     const shp = bundle.shipping_order;
     const prevShpId = prevShippingOrderIdRef.current;
     const prevPos = prevQueuePositionRef.current;
+    const prevEmailStatus = prevEmailStatusRef.current;
     prevShippingOrderIdRef.current = shp?.id ?? null;
     prevQueuePositionRef.current = shp?.queue_position ?? null;
+    prevEmailStatusRef.current = shp?.email_verification_status ?? null;
 
     if (!shp || shp.queue_bucket !== 'active') return;
     if (
@@ -774,6 +979,20 @@ export function CustomerOrderTrackingModal({
       shp.status === 'refund_rejected' ||
       bundle.refund_requests.length > 0
     ) {
+      return;
+    }
+
+    // Surface Invalid Email modal immediately when staff marks email as not_verified
+    const emailJustRejected =
+      prevShpId === shp.id &&
+      prevEmailStatus !== 'not_verified' &&
+      shp.email_verification_status === 'not_verified' &&
+      shp.status === 'email_not_verified';
+
+    if (emailJustRejected) {
+      setAccountModalOpen(false);
+      setQueueModalOpen(false);
+      setInvalidEmailModalOpen(true);
       return;
     }
 
@@ -789,19 +1008,22 @@ export function CustomerOrderTrackingModal({
       prevPos !== null &&
       prevPos > 1 &&
       currentPos === 1 &&
-      !autoOpenedAccountForShpRef.current.has(shp.id);
+      !autoOpenedTurnForShpRef.current.has(shp.id);
 
     if (reachedFrontFromQueue) {
-      autoOpenedAccountForShpRef.current.add(shp.id);
+      autoOpenedTurnForShpRef.current.add(shp.id);
       shownQueueForShpRef.current.add(shp.id);
-      setQueueModalOpen(false);
       setActionError(null);
-      setAccountModalOpen(true);
+      setQueueModalMode('your_turn');
+      setQueueModalOpen(true);
+      markOrderSelectedInUi(userId, shp.id, 'queue');
       return;
     }
 
     const justVerifiedIntoQueue =
-      !prevShpId && Boolean(shp.id) && shp.email_verification_status === 'not_submitted';
+      !prevShpId &&
+      Boolean(shp.id) &&
+      shp.email_verification_status === 'not_submitted';
     const waitingBehindOthers =
       awaitingEmailEntry && currentPos !== null && currentPos > 1;
 
@@ -810,9 +1032,11 @@ export function CustomerOrderTrackingModal({
       (justVerifiedIntoQueue || waitingBehindOthers)
     ) {
       shownQueueForShpRef.current.add(shp.id);
+      setQueueModalMode('verified');
       setQueueModalOpen(true);
+      markOrderSelectedInUi(userId, shp.id, 'queue');
     }
-  }, [open, bundle]);
+  }, [open, bundle, userId]);
 
   useEffect(() => {
     if (!open || !isSupabaseConfigured || settings !== DEFAULT_SETTINGS_BUNDLE) {
@@ -841,7 +1065,7 @@ export function CustomerOrderTrackingModal({
     }
   }, [paymentWaitingOpen, bundle]);
 
-  // Exact-deadline expiry refresh (visual 1s countdown lives inside CorrectionTimerBadge)
+  // Exact-deadline expiry refresh
   const isTerminal = isCustomerOrderTerminal(bundle);
   const hasShippingOrder = Boolean(bundle?.shipping_order);
   const correctionExpiresAt =
@@ -877,7 +1101,7 @@ export function CustomerOrderTrackingModal({
     };
   }, [open, hasShippingOrder, correctionPhase, correctionExpiresAt]);
 
-  // Live synchronization: order_sync_signals + polling fallback + presence heartbeat
+  // Live synchronization for active order
   const isWaitingInQueue = Boolean(
     bundle?.shipping_order &&
       bundle.shipping_order.queue_bucket === 'active' &&
@@ -938,43 +1162,144 @@ export function CustomerOrderTrackingModal({
     });
   }, [open, activeRef, activeToken, hasBundle, isTerminal]);
 
-  const { activeInboxOrders, endedInboxOrders, uniqueSavedOrders } =
-    useMemo(() => {
-      const seenRefs = new Set<string>();
-      const activeList: Array<{
-        ord: CustomerOrderSummary;
-        statusInfo: ReturnType<typeof formatOrderSummaryStatus>;
-      }> = [];
-      const endedList: Array<{
-        ord: CustomerOrderSummary;
-        statusInfo: ReturnType<typeof formatOrderSummaryStatus>;
-      }> = [];
-
-      for (const ord of myOrders) {
-        seenRefs.add(ord.payment_request_id);
-        if (ord.shipping_order_id) seenRefs.add(ord.shipping_order_id);
-        const statusInfo = formatOrderSummaryStatus(ord);
-        if (statusInfo.isEnded) {
-          endedList.push({ ord, statusInfo });
-        } else {
-          activeList.push({ ord, statusInfo });
-        }
+  // Deduplicated guest orders saved on this device
+  const uniqueSavedOrders = useMemo(() => {
+    const seenRefs = new Set<string>();
+    for (const ord of myOrders) {
+      seenRefs.add(ord.payment_request_id);
+      if (ord.shipping_order_id) seenRefs.add(ord.shipping_order_id);
+    }
+    return savedOrders.filter((rec) => {
+      if (seenRefs.has(rec.orderRef)) return false;
+      if (rec.shippingOrderId && seenRefs.has(rec.shippingOrderId)) {
+        return false;
       }
+      return true;
+    });
+  }, [myOrders, savedOrders]);
 
-      const unsyncedSaved = savedOrders.filter((rec) => {
-        if (seenRefs.has(rec.orderRef)) return false;
-        if (rec.shippingOrderId && seenRefs.has(rec.shippingOrderId)) {
-          return false;
+  // Fetch live status for saved guest orders while viewing Inbox
+  const enrichGuestInbox = useCallback(async () => {
+    if (!isSupabaseConfigured || uniqueSavedOrders.length === 0) return;
+    const targets = uniqueSavedOrders.slice(0, 8);
+    const entries = await Promise.all(
+      targets.map(async (rec) => {
+        const ref = rec.shippingOrderId || rec.orderRef;
+        try {
+          const fetched = await getCustomerOrderBundle(ref, rec.accessToken);
+          return fetched ? ([rec.orderRef, fetched] as const) : null;
+        } catch {
+          return null;
         }
-        return true;
+      })
+    );
+    const nextMap: Record<string, CustomerOrderBundle> = {};
+    for (const entry of entries) {
+      if (entry) {
+        nextMap[entry[0]] = entry[1];
+      }
+    }
+    if (Object.keys(nextMap).length > 0) {
+      setGuestBundles((prev) => ({ ...prev, ...nextMap }));
+    }
+  }, [uniqueSavedOrders]);
+
+  useEffect(() => {
+    if (!open || bundle || uniqueSavedOrders.length === 0) return;
+    void enrichGuestInbox();
+  }, [open, bundle, uniqueSavedOrders.length, enrichGuestInbox]);
+
+  // Build unified Inbox rows (Account orders + Guest device orders)
+  const inboxRows = useMemo<UnifiedInboxRow[]>(() => {
+    const accountRows: UnifiedInboxRow[] = myOrders.map((ord) => {
+      const displayRef = ord.shipping_order_id || ord.payment_request_id;
+      return {
+        key: ord.payment_request_id,
+        displayRef,
+        secondaryRef: ord.shipping_order_id ? ord.payment_request_id : null,
+        productName: ord.product_name,
+        createdAt: ord.created_at,
+        expectedPrice: ord.expected_price,
+        statusInfo: formatOrderSummaryStatus(ord),
+        accessToken: null,
+        canForget: false,
+        savedOrderRef: null,
+      };
+    });
+
+    const guestRows: UnifiedInboxRow[] = uniqueSavedOrders
+      .slice(0, 8)
+      .map((rec) => {
+        const live = guestBundles[rec.orderRef] ?? null;
+        const displayRef =
+          live?.shipping_order?.id || rec.shippingOrderId || rec.orderRef;
+        const secondaryRef =
+          live?.shipping_order?.id || rec.shippingOrderId
+            ? live?.payment_request.id || rec.orderRef
+            : null;
+        const statusInfo: StatusBadgeMeta = live
+          ? formatOrderSummaryStatus({
+              payment_status: live.payment_request.status,
+              shipping_status: live.shipping_order?.status ?? null,
+              queue_bucket: live.shipping_order?.queue_bucket ?? null,
+            })
+          : {
+              label: 'Saved Order',
+              isEnded: false,
+              isRefund: false,
+              badgeClass: 'bg-[#F3F4F6] text-[#374151] border-black/[0.08]',
+            };
+        return {
+          key: `saved:${rec.orderRef}`,
+          displayRef,
+          secondaryRef:
+            secondaryRef && secondaryRef !== displayRef ? secondaryRef : null,
+          productName:
+            live?.payment_request.product_name || rec.productName || 'Order',
+          createdAt: live?.payment_request.created_at || rec.updatedAt,
+          expectedPrice:
+            live?.payment_request.expected_price ??
+            (rec.expectedPrice > 0 ? rec.expectedPrice : null),
+          statusInfo,
+          accessToken: rec.accessToken,
+          canForget: true,
+          savedOrderRef: rec.orderRef,
+        };
       });
 
-      return {
-        activeInboxOrders: activeList,
-        endedInboxOrders: endedList,
-        uniqueSavedOrders: unsyncedSaved,
-      };
-    }, [myOrders, savedOrders]);
+    return [...accountRows, ...guestRows].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+  }, [myOrders, uniqueSavedOrders, guestBundles]);
+
+  const filterCounts = useMemo<Record<OrdersInboxFilter, number>>(() => {
+    const counts: Record<OrdersInboxFilter, number> = {
+      all: inboxRows.length,
+      active: 0,
+      refunds: 0,
+      completed: 0,
+    };
+    for (const row of inboxRows) {
+      if (!row.statusInfo.isEnded) counts.active += 1;
+      if (row.statusInfo.isRefund) counts.refunds += 1;
+      if (row.statusInfo.isEnded) counts.completed += 1;
+    }
+    return counts;
+  }, [inboxRows]);
+
+  const filteredInboxRows = useMemo(() => {
+    return inboxRows.filter((row) => {
+      if (inboxFilter === 'active') return !row.statusInfo.isEnded;
+      if (inboxFilter === 'refunds') return row.statusInfo.isRefund;
+      if (inboxFilter === 'completed') return row.statusInfo.isEnded;
+      return true;
+    });
+  }, [inboxRows, inboxFilter]);
+
+  const handleSelectInboxFilter = (filter: OrdersInboxFilter) => {
+    setInboxFilter(filter);
+    saveOrdersUiState(userId, { inboxFilter: filter });
+  };
 
   const timerState = computeCustomerCorrectionTimer(
     bundle?.shipping_order ?? null,
@@ -1015,15 +1340,34 @@ export function CustomerOrderTrackingModal({
       bundle.shipping_order.queue_pass_status !== 'resolved'
   );
 
+  const selectedRefund = useMemo(
+    () =>
+      selectedRefundId && bundle
+        ? bundle.refund_requests.find((r) => r.id === selectedRefundId) ?? null
+        : null,
+    [bundle, selectedRefundId]
+  );
+
+  const activeOrderBadgeMeta = useMemo<StatusBadgeMeta | null>(() => {
+    if (!bundle) return null;
+    return formatOrderSummaryStatus({
+      payment_status: bundle.payment_request.status,
+      shipping_status: bundle.shipping_order?.status ?? null,
+      queue_bucket: bundle.shipping_order?.queue_bucket ?? null,
+    });
+  }, [bundle]);
+
   const hasOpenSubModal = Boolean(
     lookupModalOpen ||
       queueModalOpen ||
       resubmitModalOpen ||
       paymentWaitingOpen ||
       accountModalOpen ||
+      invalidEmailModalOpen ||
       codeModalOpen ||
       refundConfirmOpen ||
       refundSubmittedOpen ||
+      selectedRefund ||
       supportModalOpen ||
       replyModalTicketId
   );
@@ -1040,18 +1384,24 @@ export function CustomerOrderTrackingModal({
       setLookupError('Guest access token must be a valid UUID.');
       return;
     }
-    void loadOrderBundle(ref, token, false);
+    void loadOrderBundle(ref, token, false, { restoreStep: 'detail' });
   };
 
   const handleForgetSaved = (orderRef: string, e: React.MouseEvent) => {
     e.stopPropagation();
     removeSavedCustomerOrder(orderRef);
     refreshSavedList();
+    setGuestBundles((prev) => {
+      const next = { ...prev };
+      delete next[orderRef];
+      return next;
+    });
     if (
       bundle &&
       (bundle.payment_request.id === orderRef ||
         bundle.shipping_order?.id === orderRef)
     ) {
+      clearSelectedOrderInUi(userId);
       setBundle(null);
       setActiveRef(null);
       setActiveToken(null);
@@ -1083,6 +1433,11 @@ export function CustomerOrderTrackingModal({
       setResubmitModalOpen(false);
       setPaymentWaitingOpen(true);
       setActionSuccess('Updated payment claim submitted for staff verification.');
+      markOrderSelectedInUi(
+        userId,
+        updated.shipping_order?.id ?? updated.payment_request.id,
+        'detail'
+      );
       refreshSavedList();
     } catch (err) {
       setActionError(
@@ -1095,21 +1450,28 @@ export function CustomerOrderTrackingModal({
 
   const openAccountModal = useCallback(() => {
     setActionError(null);
+    setAccountFormError(null);
+    setInvalidEmailModalOpen(false);
     if (bundle?.shipping_order) {
       setAccountEmail(bundle.shipping_order.customer_email ?? '');
       setAccountPlayerId(bundle.shipping_order.player_id ?? '');
     }
     setAccountModalOpen(true);
-  }, [bundle]);
+    if (activeRef) {
+      markOrderSelectedInUi(userId, activeRef, 'account');
+    }
+  }, [activeRef, bundle, userId]);
 
   const handleSubmitAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bundle?.shipping_order || submittingAction) return;
     setActionError(null);
+    setAccountFormError(null);
     setActionSuccess(null);
 
     if (!isValidEmail(accountEmail)) {
-      setActionError('Please enter a valid account email address.');
+      setAccountModalOpen(false);
+      setInvalidEmailModalOpen(true);
       return;
     }
 
@@ -1123,14 +1485,25 @@ export function CustomerOrderTrackingModal({
       });
       setBundle(updated);
       setAccountModalOpen(false);
-      setActionSuccess(
-        'Account email submitted for staff verification.'
+      setInvalidEmailModalOpen(false);
+      setActionSuccess('Account email submitted for staff verification.');
+      markOrderSelectedInUi(
+        userId,
+        updated.shipping_order?.id ?? updated.payment_request.id,
+        'detail'
       );
       refreshSavedList();
     } catch (err) {
-      setActionError(
-        toReadableCustomerOrderError(err, 'Could not submit account email.')
+      const readable = toReadableCustomerOrderError(
+        err,
+        'Could not submit account email.'
       );
+      if (/email/i.test(readable)) {
+        setAccountModalOpen(false);
+        setInvalidEmailModalOpen(true);
+      } else {
+        setAccountFormError(readable);
+      }
     } finally {
       setSubmittingAction(false);
     }
@@ -1163,6 +1536,11 @@ export function CustomerOrderTrackingModal({
       setActionSuccess(
         'Verification code submitted for manual employee review.'
       );
+      markOrderSelectedInUi(
+        userId,
+        updated.shipping_order?.id ?? updated.payment_request.id,
+        'detail'
+      );
       refreshSavedList();
     } catch (err) {
       setActionError(
@@ -1192,8 +1570,21 @@ export function CustomerOrderTrackingModal({
           ? `New queue number assigned: #${assignedPos}. You are back in the active queue.`
           : 'You have been placed back in the active queue.'
       );
+      const nextRef = updated.shipping_order?.id ?? updated.payment_request.id;
       if (assignedPos) {
+        const updatedTimer = computeCustomerCorrectionTimer(
+          updated.shipping_order ?? null,
+          Date.now()
+        );
+        setQueueModalMode(
+          assignedPos === 1 && canCustomerSubmitAccount(updated, updatedTimer)
+            ? 'your_turn'
+            : 'verified'
+        );
         setQueueModalOpen(true);
+        markOrderSelectedInUi(userId, nextRef, 'queue');
+      } else {
+        markOrderSelectedInUi(userId, nextRef, 'detail');
       }
       refreshSavedList();
     } catch (err) {
@@ -1226,6 +1617,12 @@ export function CustomerOrderTrackingModal({
       });
       setBundle(updated);
       setRefundConfirmOpen(false);
+      // Never persist confirmation/success steps — restoring always opens live order detail
+      markOrderSelectedInUi(
+        userId,
+        updated.shipping_order?.id ?? updated.payment_request.id,
+        'detail'
+      );
       setRefundSubmittedOpen(true);
       refreshSavedList();
       if (userId && isSupabaseConfigured) {
@@ -1266,12 +1663,10 @@ export function CustomerOrderTrackingModal({
       setSupportSubject('');
       setSupportMessage('');
       setSupportModalOpen(false);
+      const nextRef = bundle.shipping_order?.id ?? bundle.payment_request.id;
+      markOrderSelectedInUi(userId, nextRef, 'detail');
       setActionSuccess(`Support ticket ${res.ticket_id} opened.`);
-      await loadOrderBundle(
-        bundle.shipping_order?.id ?? bundle.payment_request.id,
-        activeToken,
-        true
-      );
+      await loadOrderBundle(nextRef, activeToken, true);
       if (user) {
         void refreshAccountHistory();
       }
@@ -1341,6 +1736,7 @@ export function CustomerOrderTrackingModal({
   };
 
   const handleBackToInbox = () => {
+    clearSelectedOrderInUi(userId);
     setBundle(null);
     setActiveRef(null);
     setActiveToken(null);
@@ -1348,17 +1744,22 @@ export function CustomerOrderTrackingModal({
     setActionError(null);
     setActionSuccess(null);
     setQueueModalOpen(false);
+    setQueueModalMode('verified');
     setResubmitModalOpen(false);
     setPaymentWaitingOpen(false);
     setAccountModalOpen(false);
+    setInvalidEmailModalOpen(false);
+    setAccountFormError(null);
     setCodeModalOpen(false);
     setRefundConfirmOpen(false);
     setRefundSubmittedOpen(false);
+    setSelectedRefundId(null);
     setRefundModalError(null);
     setSupportModalOpen(false);
     setReplyModalTicketId(null);
     prevShippingOrderIdRef.current = null;
     prevQueuePositionRef.current = null;
+    prevEmailStatusRef.current = null;
     if (user && isSupabaseConfigured) {
       void refreshAccountHistory();
     }
@@ -1378,6 +1779,9 @@ export function CustomerOrderTrackingModal({
       bundle.shipping_order.status !== 'refunded'
   );
 
+  const activeOrderRef =
+    bundle?.shipping_order?.id ?? bundle?.payment_request.id ?? null;
+
   return (
     <>
       <CenteredOrderModal
@@ -1386,40 +1790,72 @@ export function CustomerOrderTrackingModal({
         closeOnBackdrop={!hasOpenSubModal}
         closeOnEscape={!hasOpenSubModal}
         zIndexClass="z-50"
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-3xl"
+        backdropClassName="bg-black/65 backdrop-blur-[2px]"
+        panelClassName="h-[90dvh] sm:h-[85dvh] bg-[#F8F9FA]"
         ariaLabelledBy="customer-order-tracker-title"
       >
-        {/* Modal Header */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-black/[0.06] flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Clean White Modal Header (no brand logo inside modal) */}
+        <div className="bg-white text-[#111827] px-4 sm:px-6 py-4 border-b border-black/[0.07] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             {bundle ? (
               <button
                 type="button"
                 onClick={handleBackToInbox}
-                aria-label="Back to My Orders"
-                className="min-h-[38px] min-w-[38px] -ml-1.5 rounded-xl hover:bg-[#F3F4F6] text-[#111827] flex items-center justify-center shrink-0 transition-colors"
+                aria-label="Back to Orders"
+                className="min-h-[38px] px-2.5 sm:px-3 -ml-1 rounded-xl border border-black/[0.08] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
               >
-                <ArrowLeft className="w-5 h-5" />
+                <ArrowLeft className="w-4 h-4" />
+                <span className="hidden sm:inline">Orders</span>
               </button>
-            ) : null}
+            ) : (
+              <div className="w-9 h-9 rounded-xl bg-red-50 border border-red-100 flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-4 h-4 text-[#D90429]" />
+              </div>
+            )}
+
             <div className="min-w-0">
-              <h2
-                id="customer-order-tracker-title"
-                className="font-display text-base sm:text-lg font-bold text-[#111827] truncate"
-              >
+              <div className="flex items-center gap-2">
+                <h2
+                  id="customer-order-tracker-title"
+                  className="font-display text-base sm:text-lg font-bold text-[#111827] truncate"
+                >
+                  {bundle ? activeOrderRef : 'My Orders'}
+                </h2>
+                {bundle && activeOrderBadgeMeta && (
+                  <span
+                    className={`hidden sm:inline-block px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${activeOrderBadgeMeta.badgeClass}`}
+                  >
+                    {activeOrderBadgeMeta.label}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#6B7280] truncate tabular-nums">
                 {bundle
-                  ? bundle.shipping_order?.id ?? bundle.payment_request.id
-                  : 'My Orders'}
-              </h2>
-              <p className="text-xs text-[#6B7280] truncate">
-                {bundle
-                  ? bundle.payment_request.product_name
-                  : 'Your coin and top-up orders'}
+                  ? `${bundle.payment_request.product_name} · ${formatUsdPrice(
+                      bundle.payment_request.expected_price
+                    )} USD`
+                  : 'Track your purchases, verification steps, and refund requests'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!bundle && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLookupError(null);
+                  setLookupModalStep('order_id');
+                  setLookupModalOpen(true);
+                }}
+                className="min-h-[38px] px-3 rounded-xl border border-black/[0.08] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Search className="w-3.5 h-3.5 text-[#6B7280]" />
+                <span className="hidden sm:inline">Find Order</span>
+              </button>
+            )}
+
             {bundle ? (
               <button
                 type="button"
@@ -1431,292 +1867,232 @@ export function CustomerOrderTrackingModal({
                 disabled={refreshing}
                 aria-label="Refresh order"
                 title="Refresh"
-                className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center transition-colors"
+                className="min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center transition-colors disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
                 />
               </button>
             ) : (
-              user && (
+              (user || uniqueSavedOrders.length > 0) && (
                 <button
                   type="button"
-                  onClick={() => void refreshAccountHistory()}
+                  onClick={() => {
+                    if (user) void refreshAccountHistory();
+                    if (uniqueSavedOrders.length > 0) void enrichGuestInbox();
+                  }}
                   disabled={loadingAccountHistory}
                   aria-label="Refresh orders"
                   title="Refresh"
-                  className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center transition-colors"
+                  className="min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center transition-colors disabled:opacity-50"
                 >
                   <RefreshCw
-                    className={`w-4 h-4 ${loadingAccountHistory ? 'animate-spin' : ''}`}
+                    className={`w-4 h-4 ${
+                      loadingAccountHistory ? 'animate-spin' : ''
+                    }`}
                   />
                 </button>
               )
             )}
+
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close My Orders"
-              className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center transition-colors"
+              aria-label="Close"
+              className="min-h-[38px] min-w-[38px] rounded-full text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] flex items-center justify-center transition-colors"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-4">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5 space-y-4">
           {resolvedSettings.store_settings.support_note.trim() && (
-            <div className="rounded-xl border border-black/[0.06] bg-[#FAFAFB] px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#4B5563]">
+            <div className="rounded-xl border border-black/[0.08] bg-white px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#4B5563]">
               <Info className="w-4 h-4 text-[#D90429] shrink-0 mt-0.5" />
               <span>{resolvedSettings.store_settings.support_note.trim()}</span>
             </div>
           )}
 
           {!isSupabaseConfigured && (
-            <div className="rounded-xl border border-black/[0.08] bg-[#F8F9FA] p-4 text-xs text-[#4B5563]">
+            <div className="rounded-xl border border-black/[0.08] bg-white p-4 text-xs text-[#4B5563]">
               Store database connection is not configured in this environment.
             </div>
           )}
 
           {actionError && (
-            <div className="rounded-xl border border-[#DC2626]/25 bg-[#FEF2F2] px-3.5 py-3 flex items-start gap-2.5 text-xs text-[#991B1B]">
+            <div
+              role="alert"
+              className="rounded-xl border border-[#DC2626]/25 bg-[#FEF2F2] px-3.5 py-3 flex items-start gap-2.5 text-xs text-[#991B1B]"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{actionError}</span>
             </div>
           )}
 
           {actionSuccess && (
-            <div className="rounded-xl border border-[#16A34A]/25 bg-[#F0FDF4] px-3.5 py-3 flex items-start gap-2.5 text-xs text-[#166534]">
+            <div
+              role="status"
+              className="rounded-xl border border-[#16A34A]/25 bg-[#F0FDF4] px-3.5 py-3 flex items-start gap-2.5 text-xs text-[#166534]"
+            >
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{actionSuccess}</span>
             </div>
           )}
 
           {loadingBundle && !bundle ? (
-            <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-[#6B7280]">
-              <Loader2 className="w-5 h-5 animate-spin text-[#D90429]" />
-              <span>Opening order...</span>
+            <div className="py-16 flex flex-col items-center justify-center gap-2.5 text-xs text-[#6B7280]">
+              <Loader2 className="w-6 h-6 animate-spin text-[#D90429]" />
+              <span>Loading order details...</span>
             </div>
           ) : !bundle ? (
             /* Order Inbox View */
             <div className="space-y-4">
-              {loadingAccountHistory && myOrders.length === 0 ? (
-                <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-[#6B7280]">
+              {/* Filter Tabs */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {INBOX_FILTER_TABS.map((tab) => {
+                  const active = inboxFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleSelectInboxFilter(tab.id)}
+                      className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border transition-colors ${
+                        active
+                          ? 'bg-[#D90429] text-white border-[#D90429] shadow-[0_2px_8px_rgba(217,4,41,0.2)]'
+                          : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`tabular-nums ${
+                          active ? 'text-white/90' : 'text-[#6B7280]'
+                        }`}
+                      >
+                        ({filterCounts[tab.id]})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {loadingAccountHistory && inboxRows.length === 0 ? (
+                <div className="py-14 flex flex-col items-center justify-center gap-2 text-xs text-[#6B7280]">
                   <Loader2 className="w-5 h-5 animate-spin text-[#D90429]" />
                   <span>Loading your orders...</span>
                 </div>
-              ) : (
-                <>
-                  {/* Active Orders (Needs Action / In Progress) */}
-                  {activeInboxOrders.length > 0 && (
-                    <section className="space-y-1.5">
-                      <div className="flex items-center justify-between px-0.5">
-                        <h3 className="text-xs font-semibold text-[#111827]">
-                          Active Orders
-                        </h3>
-                        <span className="text-[11px] font-medium text-[#6B7280] tabular-nums">
-                          {activeInboxOrders.length}
-                        </span>
-                      </div>
-                      <div className="divide-y divide-black/[0.06] rounded-2xl border border-black/[0.08] bg-white overflow-hidden">
-                        {activeInboxOrders.map(({ ord, statusInfo }) => {
-                          const displayRef =
-                            ord.shipping_order_id || ord.payment_request_id;
-                          return (
-                            <button
-                              key={ord.payment_request_id}
-                              type="button"
-                              onClick={() => {
-                                setLookupRef(displayRef);
-                                void loadOrderBundle(displayRef, null, false);
-                              }}
-                              className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-3 hover:bg-[#FAFAFB] transition-colors min-h-[54px]"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <div className="min-w-0">
-                                  <p className="text-xs sm:text-sm font-semibold text-[#111827] truncate">
-                                    {ord.product_name}{' '}
-                                    <span className="font-normal text-[#6B7280] tabular-nums">
-                                      · {displayRef}
-                                    </span>
-                                  </p>
-                                  <p className="text-[11px] text-[#6B7280] tabular-nums truncate">
-                                    {formatShortTime(ord.created_at)}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span
-                                  className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${statusInfo.badgeClass}`}
-                                >
-                                  {statusInfo.label}
-                                </span>
-                                <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* Completed & Ended Order History */}
-                  {endedInboxOrders.length > 0 && (
-                    <section className="space-y-1.5">
-                      <div className="flex items-center justify-between px-0.5">
-                        <h3 className="text-xs font-semibold text-[#6B7280]">
-                          Completed &amp; Ended
-                        </h3>
-                        <span className="text-[11px] font-medium text-[#6B7280] tabular-nums">
-                          {endedInboxOrders.length}
-                        </span>
-                      </div>
-                      <div className="divide-y divide-black/[0.06] rounded-2xl border border-black/[0.08] bg-white overflow-hidden">
-                        {endedInboxOrders.map(({ ord, statusInfo }) => {
-                          const displayRef =
-                            ord.shipping_order_id || ord.payment_request_id;
-                          return (
-                            <button
-                              key={ord.payment_request_id}
-                              type="button"
-                              onClick={() => {
-                                setLookupRef(displayRef);
-                                void loadOrderBundle(displayRef, null, false);
-                              }}
-                              className="w-full px-3.5 py-3 text-left flex items-center justify-between gap-3 hover:bg-[#FAFAFB] transition-colors min-h-[54px]"
-                            >
-                              <div className="min-w-0">
-                                <p className="text-xs sm:text-sm font-medium text-[#111827] truncate">
-                                  {ord.product_name}{' '}
-                                  <span className="font-normal text-[#6B7280] tabular-nums">
-                                    · {displayRef}
-                                  </span>
-                                </p>
-                                <p className="text-[11px] text-[#6B7280] tabular-nums truncate">
-                                  {formatShortTime(ord.created_at)}
-                                </p>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <span
-                                  className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${statusInfo.badgeClass}`}
-                                >
-                                  {statusInfo.label}
-                                </span>
-                                <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* Saved Guest / Device Orders (deduplicated) */}
-                  {uniqueSavedOrders.length > 0 && (
-                    <section className="space-y-1.5">
-                      <div className="flex items-center justify-between px-0.5">
-                        <h3 className="text-xs font-semibold text-[#6B7280]">
-                          Saved on This Device
-                        </h3>
-                        <span className="text-[11px] font-medium text-[#6B7280] tabular-nums">
-                          {uniqueSavedOrders.length}
-                        </span>
-                      </div>
-                      <div className="divide-y divide-black/[0.06] rounded-2xl border border-black/[0.08] bg-white overflow-hidden">
-                        {uniqueSavedOrders.slice(0, 8).map((rec) => {
-                          const displayRef = rec.shippingOrderId || rec.orderRef;
-                          return (
-                            <div
-                              key={rec.orderRef}
-                              className="flex items-center justify-between gap-2 px-3.5 py-1 hover:bg-[#FAFAFB] transition-colors"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setLookupRef(displayRef);
-                                  void loadOrderBundle(
-                                    displayRef,
-                                    rec.accessToken,
-                                    false
-                                  );
-                                }}
-                                className="flex-1 min-w-0 min-h-[48px] py-2 text-left flex items-center justify-between gap-2"
-                              >
-                                <div className="min-w-0">
-                                  <p className="text-xs sm:text-sm font-semibold text-[#111827] truncate">
-                                    {rec.productName || 'Order'}{' '}
-                                    <span className="font-normal text-[#6B7280] tabular-nums">
-                                      · {displayRef}
-                                    </span>
-                                  </p>
-                                  <p className="text-[11px] text-[#6B7280] tabular-nums truncate">
-                                    {formatShortTime(rec.updatedAt)}
-                                  </p>
-                                </div>
-                                <span className="px-2 py-0.5 rounded-md border border-black/[0.08] bg-[#F3F4F6] text-[11px] font-semibold text-[#374151] whitespace-nowrap shrink-0">
-                                  View
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => handleForgetSaved(rec.orderRef, e)}
-                                aria-label={`Remove ${displayRef} from saved list`}
-                                className="min-h-[38px] min-w-[38px] rounded-lg text-[#9CA3AF] hover:text-[#D90429] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0 transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  )}
-
-                  {/* Empty Inbox State */}
-                  {activeInboxOrders.length === 0 &&
-                    endedInboxOrders.length === 0 &&
-                    uniqueSavedOrders.length === 0 && (
-                      <div className="rounded-2xl border border-dashed border-black/[0.1] bg-[#FAFAFB] py-10 px-6 text-center space-y-2">
-                        <div className="w-10 h-10 rounded-full bg-white border border-black/[0.06] text-[#6B7280] flex items-center justify-center mx-auto">
-                          <ShoppingBag className="w-5 h-5" />
-                        </div>
-                        <p className="text-sm font-semibold text-[#111827]">
-                          No orders yet
-                        </p>
-                        <p className="text-xs text-[#6B7280] max-w-xs mx-auto">
-                          Your coin and top-up orders placed in Coins &amp; Packs
-                          will appear here.
-                        </p>
-                      </div>
-                    )}
-
-                  {/* Compact Order ID Lookup Modal Trigger */}
-                  <div className="pt-2 border-t border-black/[0.06]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLookupError(null);
-                        setLookupModalStep('order_id');
-                        setLookupModalOpen(true);
-                      }}
-                      className="text-xs font-semibold text-[#D90429] hover:underline"
+              ) : filteredInboxRows.length > 0 ? (
+                <div className="divide-y divide-black/[0.06] rounded-2xl border border-black/[0.08] bg-white overflow-hidden shadow-xs">
+                  {filteredInboxRows.map((row) => (
+                    <div
+                      key={row.key}
+                      className="flex items-center justify-between gap-2 hover:bg-[#FAFAFB] transition-colors"
                     >
-                      Find an order by Order ID
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLookupRef(row.displayRef);
+                          void loadOrderBundle(
+                            row.displayRef,
+                            row.accessToken,
+                            false,
+                            { restoreStep: 'detail' }
+                          );
+                        }}
+                        className="flex-1 min-w-0 px-4 py-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            <span className="font-mono font-bold text-[#111827] tabular-nums">
+                              {row.displayRef}
+                            </span>
+                            {row.secondaryRef && (
+                              <span className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                                ({row.secondaryRef})
+                              </span>
+                            )}
+                            <span className="text-[#D1D5DB]" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="font-semibold text-[#111827] truncate">
+                              {row.productName}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#6B7280] tabular-nums">
+                            {formatShortTime(row.createdAt)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <div className="flex items-center sm:flex-col sm:items-end gap-2 sm:gap-1">
+                            <span className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums">
+                              {row.expectedPrice !== null
+                                ? `${formatUsdPrice(row.expectedPrice)} USD`
+                                : '—'}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[11px] font-bold whitespace-nowrap ${row.statusInfo.badgeClass}`}
+                            >
+                              {row.statusInfo.label}
+                            </span>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                        </div>
+                      </button>
+
+                      {row.canForget && row.savedOrderRef && (
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            handleForgetSaved(row.savedOrderRef!, e)
+                          }
+                          aria-label={`Remove ${row.displayRef} from saved list`}
+                          className="mr-2 min-h-[36px] min-w-[36px] rounded-lg text-[#9CA3AF] hover:text-[#D90429] hover:bg-[#FEF2F2] flex items-center justify-center shrink-0 transition-colors"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-black/[0.12] bg-white py-12 px-6 text-center space-y-2.5">
+                  <div className="w-11 h-11 rounded-full bg-[#F8F9FA] border border-black/[0.06] text-[#6B7280] flex items-center justify-center mx-auto">
+                    <ShoppingBag className="w-5 h-5" />
                   </div>
-                </>
+                  <p className="font-display text-sm font-bold text-[#111827]">
+                    {inboxRows.length === 0
+                      ? 'No orders yet'
+                      : `No ${inboxFilter} orders`}
+                  </p>
+                  <p className="text-xs text-[#6B7280] max-w-xs mx-auto leading-relaxed">
+                    {inboxRows.length === 0
+                      ? 'Your coin and top-up orders placed in Coins & Packs will appear here.'
+                      : 'Switch filter tabs above or look up an order by its ID.'}
+                  </p>
+                </div>
               )}
 
-              {/* Optional Compact Account Support Tickets Toggle */}
+              {/* Order Lookup Trigger Footer */}
+              <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLookupError(null);
+                    setLookupModalStep('order_id');
+                    setLookupModalOpen(true);
+                  }}
+                  className="text-xs font-semibold text-[#D90429] hover:underline inline-flex items-center gap-1.5"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Track an order by Order ID or Guest Token</span>
+                </button>
+              </div>
+
+              {/* Account Support Tickets Section */}
               {user && myTickets.length > 0 && (
-                <div className="pt-1 border-t border-black/[0.06] space-y-2.5">
+                <div className="pt-2 border-t border-black/[0.08] space-y-2.5">
                   <button
                     type="button"
                     onClick={() => setShowTicketsList((v) => !v)}
@@ -1727,7 +2103,7 @@ export function CustomerOrderTrackingModal({
                   </button>
 
                   {showTicketsList && (
-                    <div className="divide-y divide-black/[0.06] rounded-xl border border-black/[0.07] bg-[#FAFAFB] overflow-hidden">
+                    <div className="divide-y divide-black/[0.06] rounded-2xl border border-black/[0.08] bg-white overflow-hidden">
                       {myTickets.map((ticket) => {
                         const isExpanded =
                           expandedAccountTicket?.id === ticket.id;
@@ -1737,7 +2113,7 @@ export function CustomerOrderTrackingModal({
                         const linkedRef =
                           ticket.shipping_order_id || ticket.payment_request_id;
                         return (
-                          <div key={ticket.id} className="p-3 space-y-2.5">
+                          <div key={ticket.id} className="p-3.5 space-y-2.5">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <button
                                 type="button"
@@ -1761,7 +2137,12 @@ export function CustomerOrderTrackingModal({
                                     type="button"
                                     onClick={() => {
                                       setLookupRef(linkedRef);
-                                      void loadOrderBundle(linkedRef, null, false);
+                                      void loadOrderBundle(
+                                        linkedRef,
+                                        null,
+                                        false,
+                                        { restoreStep: 'detail' }
+                                      );
                                     }}
                                     className="text-[11px] font-semibold text-[#D90429] hover:underline whitespace-nowrap"
                                   >
@@ -1773,7 +2154,7 @@ export function CustomerOrderTrackingModal({
                                   onClick={() =>
                                     void handleOpenAccountTicket(ticket)
                                   }
-                                  className="min-h-[32px] px-2.5 rounded-lg border border-black/[0.1] bg-white text-[11px] font-semibold text-[#111827]"
+                                  className="min-h-[32px] px-2.5 rounded-lg border border-black/[0.1] bg-[#F8F9FA] text-[11px] font-semibold text-[#111827]"
                                 >
                                   {loadingTicketId === ticket.id
                                     ? 'Loading...'
@@ -1797,7 +2178,7 @@ export function CustomerOrderTrackingModal({
                                         key={msg.id}
                                         className={`rounded-lg px-3 py-2 text-xs ${
                                           msg.sender_type === 'customer'
-                                            ? 'bg-white border border-black/[0.06]'
+                                            ? 'bg-[#F8F9FA] border border-black/[0.06]'
                                             : 'bg-[#F3F4F6] text-[#111827]'
                                         }`}
                                       >
@@ -1844,26 +2225,39 @@ export function CustomerOrderTrackingModal({
               )}
             </div>
           ) : stage ? (
+            /* Order Detail View inside Modal */
             <div className="space-y-4">
-              {/* Order Summary Header */}
-              <div className="rounded-2xl border border-black/[0.08] bg-[#FAFAFB] px-4 py-3 space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-display text-sm sm:text-base font-bold text-[#111827]">
-                    {bundle.payment_request.product_name}
-                  </span>
-                  <span className="text-xs font-bold text-[#111827] tabular-nums">
-                    {formatUsdPrice(bundle.payment_request.expected_price)}
-                  </span>
+              {/* Order Summary Card */}
+              <div className="rounded-2xl border border-black/[0.08] bg-white p-4 space-y-2 shadow-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <span className="font-display text-sm sm:text-base font-bold text-[#111827] block">
+                      {bundle.payment_request.product_name}
+                    </span>
+                    <p className="text-xs text-[#6B7280] tabular-nums">
+                      {bundle.shipping_order
+                        ? `${bundle.shipping_order.id} · Daily #${bundle.shipping_order.daily_order_number}`
+                        : bundle.payment_request.id}{' '}
+                      · {bundle.payment_request.wallet_name} ·{' '}
+                      {formatShortTime(bundle.payment_request.created_at)}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="font-display text-base font-extrabold text-[#111827] tabular-nums block">
+                      {formatUsdPrice(bundle.payment_request.expected_price)}{' '}
+                      USD
+                    </span>
+                    {activeOrderBadgeMeta && (
+                      <span
+                        className={`inline-block sm:hidden mt-1 px-2 py-0.5 rounded-md border text-[11px] font-bold ${activeOrderBadgeMeta.badgeClass}`}
+                      >
+                        {activeOrderBadgeMeta.label}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <p className="text-xs text-[#6B7280] tabular-nums">
-                  {bundle.shipping_order
-                    ? `${bundle.shipping_order.id} · Daily #${bundle.shipping_order.daily_order_number}`
-                    : bundle.payment_request.id}{' '}
-                  · {bundle.payment_request.wallet_name} ·{' '}
-                  {formatShortTime(bundle.payment_request.created_at)}
-                </p>
                 {bundle.shipping_order && (
-                  <p className="text-[11px] text-[#6B7280] tabular-nums">
+                  <p className="text-[11px] text-[#6B7280] tabular-nums pt-1 border-t border-black/[0.05]">
                     Payment Ref: {bundle.payment_request.id}
                     {bundle.shipping_order.completed_at
                       ? ` · Completed: ${formatShortTime(bundle.shipping_order.completed_at)}`
@@ -1873,500 +2267,571 @@ export function CustomerOrderTrackingModal({
               </div>
 
               {/* Queue Metrics Row (only while active & SHP exists) */}
-              {bundle.shipping_order && !isTerminal && (
+              {bundle.shipping_order && !isTerminal && !hasRefundHistory && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                      <div className="rounded-2xl border border-black/[0.07] bg-[#FAFAFB] px-3.5 py-2.5">
-                        <p className="text-[11px] text-[#6B7280]">Queue</p>
-                        <p className="text-sm font-bold text-[#111827]">
-                          {formatQueueBucketLabel(
-                            bundle.shipping_order.queue_bucket
-                          )}
-                        </p>
-                      </div>
+                  <div className="rounded-2xl border border-black/[0.08] bg-white px-3.5 py-2.5">
+                    <p className="text-[11px] text-[#6B7280]">Queue</p>
+                    <p className="text-sm font-bold text-[#111827]">
+                      {formatQueueBucketLabel(bundle.shipping_order.queue_bucket)}
+                    </p>
+                  </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeRef) {
-                            void loadOrderBundle(activeRef, activeToken, true);
-                          }
-                          setQueueModalOpen(true);
-                        }}
-                        className="rounded-2xl border border-black/[0.07] hover:border-[#D90429]/30 bg-[#FAFAFB] hover:bg-white px-3.5 py-2.5 text-left transition-colors"
-                      >
-                        <p className="text-[11px] text-[#6B7280] flex items-center justify-between gap-1">
-                          <span>Queue Position</span>
-                          <span className="text-[#D90429] font-semibold">
-                            View
-                          </span>
-                        </p>
-                        <p className="text-sm font-bold text-[#111827] tabular-nums">
-                          {bundle.shipping_order.queue_bucket === 'active' &&
-                          bundle.shipping_order.queue_position !== null
-                            ? `#${bundle.shipping_order.queue_position}${
-                                bundle.shipping_order.active_queue_total
-                                  ? ` / ${bundle.shipping_order.active_queue_total}`
-                                  : ''
-                              }`
-                            : 'Preserved'}
-                        </p>
-                      </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeRef) {
+                        void loadOrderBundle(activeRef, activeToken, true);
+                        markOrderSelectedInUi(userId, activeRef, 'queue');
+                      }
+                      const isFrontReady =
+                        bundle.shipping_order?.queue_bucket === 'active' &&
+                        bundle.shipping_order?.queue_position === 1 &&
+                        canSubmitAccount;
+                      setQueueModalMode(isFrontReady ? 'your_turn' : 'verified');
+                      setQueueModalOpen(true);
+                    }}
+                    className="rounded-2xl border border-black/[0.08] hover:border-[#D90429]/30 bg-white px-3.5 py-2.5 text-left transition-colors"
+                  >
+                    <p className="text-[11px] text-[#6B7280] flex items-center justify-between gap-1">
+                      <span>Queue Position</span>
+                      <span className="text-[#D90429] font-semibold">View</span>
+                    </p>
+                    <p className="text-sm font-bold text-[#111827] tabular-nums">
+                      {bundle.shipping_order.queue_bucket === 'active' &&
+                      bundle.shipping_order.queue_position !== null
+                        ? `#${bundle.shipping_order.queue_position}${
+                            bundle.shipping_order.active_queue_total
+                              ? ` / ${bundle.shipping_order.active_queue_total}`
+                              : ''
+                          }`
+                        : 'Preserved'}
+                    </p>
+                  </button>
 
-                      <div className="col-span-2 sm:col-span-1 rounded-2xl border border-black/[0.07] bg-[#FAFAFB] px-3.5 py-2.5">
-                        <p className="text-[11px] text-[#6B7280]">
-                          Code Attempts
-                        </p>
-                        <p className="text-sm font-bold text-[#111827] tabular-nums">
-                          {bundle.shipping_order.total_code_attempts_used} / 12
-                          {bundle.shipping_order.active_code_round > 0
-                            ? ` (R${bundle.shipping_order.active_code_round}/3)`
-                            : ''}
-                        </p>
-                      </div>
+                  <div className="col-span-2 sm:col-span-1 rounded-2xl border border-black/[0.08] bg-white px-3.5 py-2.5">
+                    <p className="text-[11px] text-[#6B7280]">
+                      Code Attempts
+                    </p>
+                    <p className="text-sm font-bold text-[#111827] tabular-nums">
+                      {bundle.shipping_order.total_code_attempts_used} / 12
+                      {bundle.shipping_order.active_code_round > 0
+                        ? ` (R${bundle.shipping_order.active_code_round}/3)`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Queue Pass Notice (Case B: Missed Queue Number) */}
+              {showQueueMissedDualChoice && bundle.shipping_order && (
+                <div className="rounded-2xl border border-[#D97706]/35 bg-[#FFFBEB] p-4 space-y-3">
+                  <div className="flex items-start gap-2.5 text-xs text-[#92400E]">
+                    <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="font-bold text-sm">
+                        {bundle.shipping_order.queue_pass_status ===
+                        'new_number_requested'
+                          ? 'New Queue Number Requested'
+                          : bundle.shipping_order.queue_pass_status ===
+                              'passed_again'
+                            ? 'Your Queue Turn Was Missed Again'
+                            : 'Your Queue Turn Was Missed'}
+                      </p>
+                      <p className="leading-relaxed">
+                        {bundle.shipping_order.queue_pass_status ===
+                        'new_number_requested'
+                          ? 'Your order is queued for a new position in the active queue.'
+                          : 'Your payment is already verified. Choose whether to get a new queue number or request a refund.'}
+                      </p>
                     </div>
-                  )}
+                  </div>
 
-                  {/* Queue Pass Notice (Case B: Missed Queue Number) */}
-                  {showQueueMissedDualChoice && bundle.shipping_order && (
-                    <div className="rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] p-3.5 space-y-3">
-                      <div className="flex items-start gap-2.5 text-xs text-[#92400E]">
-                        <Clock className="w-4 h-4 shrink-0 mt-0.5" />
-                        <div className="space-y-1">
-                          <p className="font-semibold">
-                            {bundle.shipping_order.queue_pass_status ===
-                            'new_number_requested'
-                              ? 'New Queue Number Requested'
-                              : bundle.shipping_order.queue_pass_status ===
-                                  'passed_again'
-                                ? 'Your Queue Turn Was Missed Again'
-                                : 'Your Queue Turn Was Missed'}
-                          </p>
-                          <p>
-                            {bundle.shipping_order.queue_pass_status ===
-                            'new_number_requested'
-                              ? 'Your order is queued for a new position in the active queue.'
-                              : 'Your payment is already verified. Choose whether to get a new queue number or request a refund.'}
-                          </p>
-                        </div>
-                      </div>
-
-                      {(canNewQueueNumber || canRefund) && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {canNewQueueNumber && (
-                            <button
-                              type="button"
-                              disabled={submittingAction}
-                              onClick={() => void handleRequestNewQueue()}
-                              className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D97706] hover:bg-[#B45309] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
-                            >
-                              {submittingAction ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <RotateCcw className="w-4 h-4" />
-                              )}
-                              <span>Get a New Queue Number</span>
-                            </button>
+                  {(canNewQueueNumber || canRefund) && (
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {canNewQueueNumber && (
+                        <button
+                          type="button"
+                          disabled={submittingAction}
+                          onClick={() => void handleRequestNewQueue()}
+                          className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D97706] hover:bg-[#B45309] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
+                        >
+                          {submittingAction ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <RotateCcw className="w-4 h-4" />
                           )}
+                          <span>Get a New Queue Number</span>
+                        </button>
+                      )}
 
-                          {canRefund && (
-                            <button
-                              type="button"
-                              disabled={submittingAction}
-                              onClick={() => {
-                                setRefundModalError(null);
-                                setRefundConfirmOpen(true);
-                              }}
-                              className="w-full sm:w-auto min-h-[42px] px-4 rounded-full border border-[#D90429]/30 bg-white hover:bg-[#FEF2F2] disabled:opacity-60 text-[#D90429] text-xs sm:text-sm font-semibold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
-                            >
-                              <RotateCcw className="w-4 h-4" />
-                              <span>Request Refund</span>
-                            </button>
-                          )}
-                        </div>
+                      {canRefund && (
+                        <button
+                          type="button"
+                          disabled={submittingAction}
+                          onClick={() => {
+                            setRefundModalError(null);
+                            setRefundConfirmOpen(true);
+                          }}
+                          className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors shadow-[0_2px_8px_rgba(217,4,41,0.2)]"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                          <span>Request Refund</span>
+                        </button>
                       )}
                     </div>
                   )}
+                </div>
+              )}
 
-                  {/* Stage Summary & Visible Correction Countdown */}
-                  <div
-                    className={`rounded-2xl border p-4 space-y-2.5 ${
-                      stage.tone === 'danger'
-                        ? 'border-[#DC2626]/25 bg-[#FEF2F2]/70'
-                        : stage.tone === 'warning'
-                          ? 'border-[#D97706]/30 bg-[#FFFBEB]/80'
-                          : stage.tone === 'success'
-                            ? 'border-[#16A34A]/25 bg-[#F0FDF4]/80'
-                            : stage.tone === 'action'
-                              ? 'border-[#D90429]/25 bg-[#FFF5F6]'
-                              : 'border-black/[0.08] bg-[#FAFAFB]'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-display text-sm sm:text-base font-bold text-[#111827]">
-                        {stage.title}
-                      </p>
-                      <CorrectionTimerBadge
-                        shippingOrder={bundle.shipping_order}
-                        showExpired
-                        className="text-xs"
-                      />
-                    </div>
-                    <p className="text-xs sm:text-sm text-[#374151] leading-relaxed">
-                      {stage.description}
-                    </p>
+              {/* Stage Summary & Action Banner */}
+              <div
+                className={`rounded-2xl border p-4 space-y-3 ${
+                  stage.tone === 'danger'
+                    ? 'border-[#DC2626]/25 bg-[#FEF2F2]/80'
+                    : stage.tone === 'warning'
+                      ? 'border-[#D97706]/30 bg-[#FFFBEB]/85'
+                      : stage.tone === 'success'
+                        ? 'border-[#16A34A]/25 bg-[#F0FDF4]/85'
+                        : stage.tone === 'action'
+                          ? 'border-[#D90429]/25 bg-[#FFF5F6]'
+                          : 'border-black/[0.08] bg-white'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-display text-sm sm:text-base font-bold text-[#111827]">
+                    {stage.title}
+                  </p>
+                  <CorrectionTimerBadge
+                    shippingOrder={bundle.shipping_order}
+                    showExpired
+                    className="text-xs"
+                  />
+                </div>
+                <p className="text-xs sm:text-sm text-[#374151] leading-relaxed">
+                  {stage.description}
+                </p>
+
+                {/* Case A direct Refund action button inside Stage Banner */}
+                {canRefund && !showQueueMissedDualChoice && (
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={submittingAction}
+                      onClick={() => {
+                        setRefundModalError(null);
+                        setRefundConfirmOpen(true);
+                      }}
+                      className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors shadow-[0_2px_8px_rgba(217,4,41,0.2)]"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>Request Refund</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Refund Support / Details quick actions */}
+                {(bundle.shipping_order?.status === 'refund_pending' ||
+                  bundle.shipping_order?.status === 'refund_rejected' ||
+                  bundle.shipping_order?.status === 'refunded') && (
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
                     {(bundle.shipping_order?.status === 'refund_pending' ||
                       bundle.shipping_order?.status === 'refund_rejected') && (
-                      <div className="pt-1">
-                        <a
-                          href={whatsappSupportHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-xs sm:text-sm shadow-[0_2px_8px_rgba(217,4,41,0.22)] inline-flex items-center justify-center gap-2 transition-colors"
-                        >
-                          <WhatsAppIcon className="w-4 h-4 shrink-0" />
-                          <span>Contact Customer Support</span>
-                        </a>
+                      <a
+                        href={whatsappSupportHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white font-display font-bold text-xs sm:text-sm shadow-[0_2px_10px_rgba(22,163,74,0.28)] inline-flex items-center justify-center gap-2 transition-colors"
+                      >
+                        <WhatsAppIcon className="w-4 h-4 shrink-0" />
+                        <span>Contact Customer Support</span>
+                      </a>
+                    )}
+                    {bundle.refund_requests.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetRefund = bundle.refund_requests[0];
+                          setSelectedRefundId(targetRefund.id);
+                          if (activeRef) {
+                            markOrderSelectedInUi(
+                              userId,
+                              activeRef,
+                              'refund_status',
+                              targetRefund.id
+                            );
+                          }
+                        }}
+                        className="w-full sm:w-auto min-h-[42px] px-4 rounded-full border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5 transition-colors"
+                      >
+                        <span>View Refund Status Card</span>
+                        <ChevronRight className="w-4 h-4 text-[#6B7280]" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 1. Payment Claim Resubmission */}
+              {canResubmitPayment && (
+                <div className="rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3 bg-white">
+                  <div className="space-y-0.5 min-w-0">
+                    <h3 className="font-display text-sm font-bold text-[#111827]">
+                      Update Payment Claim
+                    </h3>
+                    <p className="text-xs text-[#6B7280] truncate">
+                      {bundle.payment_request.wallet_name} ·{' '}
+                      {bundle.payment_request.sender_phone_raw}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError(null);
+                      setResubmitModalOpen(true);
+                      if (activeRef) {
+                        markOrderSelectedInUi(userId, activeRef, 'resubmit');
+                      }
+                    }}
+                    className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap transition-colors"
+                  >
+                    Update Payment Details
+                  </button>
+                </div>
+              )}
+
+              {/* 2. Account Email & Player ID Submission */}
+              {!hasRefundHistory &&
+                (canSubmitAccount || bundle.shipping_order?.customer_email) && (
+                  <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3 bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                        <Mail className="w-4 h-4 text-[#D90429] shrink-0 mt-0.5" />
+                        <div className="space-y-0.5 min-w-0">
+                          <h3 className="font-display text-sm font-bold text-[#111827]">
+                            Account Email &amp; Player ID
+                          </h3>
+                          {bundle.shipping_order?.customer_email ? (
+                            <p className="text-xs text-[#374151] break-all">
+                              <span className="font-semibold text-[#111827]">
+                                {bundle.shipping_order.customer_email}
+                              </span>
+                              {bundle.shipping_order.player_id ? (
+                                <span className="text-[#6B7280] tabular-nums">
+                                  {' '}
+                                  · Player ID: {bundle.shipping_order.player_id}
+                                </span>
+                              ) : null}
+                              <span className="text-[#6B7280]">
+                                {' · '}
+                                {bundle.shipping_order
+                                  .email_verification_status ===
+                                'verified_successfully'
+                                  ? 'Email Verified'
+                                  : bundle.shipping_order
+                                        .email_verification_status ===
+                                      'not_verified'
+                                    ? 'Email Not Verified'
+                                    : 'Pending Staff Verification'}
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="text-xs text-[#6B7280]">
+                              Enter your account email and Player ID in the
+                              centered form.
+                            </p>
+                          )}
+                        </div>
                       </div>
+                      {canSubmitAccount && (
+                        <button
+                          type="button"
+                          onClick={openAccountModal}
+                          className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap transition-colors"
+                        >
+                          {bundle.shipping_order?.customer_email
+                            ? 'Resubmit Email & Player ID'
+                            : 'Enter Email & Player ID'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+              {/* 3. Verification Code Submission */}
+              {showCodeSection && bundle.shipping_order && (
+                <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3 bg-white">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-[#D90429] shrink-0" />
+                      <h3 className="font-display text-sm font-bold text-[#111827]">
+                        Verification Code
+                      </h3>
+                    </div>
+                    {activeCodeRound && (
+                      <span className="text-xs font-semibold text-[#374151] tabular-nums">
+                        Round {activeCodeRound.round_number} of 3 ·{' '}
+                        {activeCodeRound.remaining_attempts} /{' '}
+                        {activeCodeRound.max_attempts} left
+                      </span>
                     )}
                   </div>
 
-                  {/* 1. Payment Claim Resubmission (launches centered single-field step modal) */}
-                  {canResubmitPayment && (
-                    <div className="rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3 bg-white">
-                      <div className="space-y-0.5 min-w-0">
-                        <h3 className="font-display text-sm font-bold text-[#111827]">
-                          Update Payment Claim
-                        </h3>
-                        <p className="text-xs text-[#6B7280] truncate">
-                          {bundle.payment_request.wallet_name} ·{' '}
-                          {bundle.payment_request.sender_phone_raw}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActionError(null);
-                          setResubmitModalOpen(true);
-                        }}
-                        className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap transition-colors"
-                      >
-                        Update Payment Details
-                      </button>
+                  {bundle.shipping_order.code_rounds.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6B7280] tabular-nums">
+                      {bundle.shipping_order.code_rounds.map((r) => (
+                        <span key={r.round_number}>
+                          Round {r.round_number}: {r.attempts_used}/
+                          {r.max_attempts} (
+                          {r.status === 'open'
+                            ? 'Open'
+                            : r.status === 'verified_success'
+                              ? 'Verified'
+                              : r.status === 'exhausted'
+                                ? 'Exhausted'
+                                : r.status === 'closed_by_staff'
+                                  ? 'Closed by Staff'
+                                  : 'Closed'}
+                          )
+                        </span>
+                      ))}
                     </div>
                   )}
 
-                  {/* 2. Account Email & Player ID Submission */}
-                  {!hasRefundHistory &&
-                    (canSubmitAccount ||
-                      bundle.shipping_order?.customer_email) && (
-                    <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3 bg-white">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                          <Mail className="w-4 h-4 text-[#D90429] shrink-0 mt-0.5" />
-                          <div className="space-y-0.5 min-w-0">
-                            <h3 className="font-display text-sm font-bold text-[#111827]">
-                              Account Email &amp; Player ID
-                            </h3>
-                            {bundle.shipping_order?.customer_email ? (
-                              <p className="text-xs text-[#374151] break-all">
-                                <span className="font-semibold text-[#111827]">
-                                  {bundle.shipping_order.customer_email}
-                                </span>
-                                {bundle.shipping_order.player_id ? (
-                                  <span className="text-[#6B7280] tabular-nums">
-                                    {' '}
-                                    · Player ID: {bundle.shipping_order.player_id}
-                                  </span>
-                                ) : null}
-                                <span className="text-[#6B7280]">
-                                  {' · '}
-                                  {bundle.shipping_order.email_verification_status ===
-                                  'verified_successfully'
-                                    ? 'Email Verified'
-                                    : bundle.shipping_order.email_verification_status ===
-                                        'not_verified'
-                                      ? 'Email Not Verified'
-                                      : 'Pending Staff Verification'}
-                                </span>
-                              </p>
-                            ) : (
-                              <p className="text-xs text-[#6B7280]">
-                                Enter your account email and Player ID in the
-                                centered form.
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                        {canSubmitAccount && (
-                          <button
-                            type="button"
-                            onClick={openAccountModal}
-                            className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap transition-colors"
-                          >
-                            {bundle.shipping_order?.customer_email
-                              ? 'Resubmit Email & Player ID'
-                              : 'Enter Email & Player ID'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                  {codeEligibility.allowed ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActionError(null);
+                        setCodeModalOpen(true);
+                        if (activeRef) {
+                          markOrderSelectedInUi(userId, activeRef, 'code');
+                        }
+                      }}
+                      className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                      <span>Enter Verification Code</span>
+                    </button>
+                  ) : codeEligibility.blockedReason ? (
+                    <p className="text-xs text-[#4B5563] bg-[#FAFAFB] rounded-xl px-3 py-2.5 border border-black/[0.06]">
+                      {codeEligibility.blockedReason}
+                    </p>
+                  ) : null}
+                </div>
+              )}
 
-                  {/* 3. Verification Code Submission (5 + 5 + 2 Rounds) */}
-                  {showCodeSection && bundle.shipping_order && (
-                    <div className="rounded-2xl border border-black/[0.08] p-4 space-y-3 bg-white">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <KeyRound className="w-4 h-4 text-[#D90429] shrink-0" />
-                          <h3 className="font-display text-sm font-bold text-[#111827]">
-                            Verification Code
-                          </h3>
-                        </div>
-                        {activeCodeRound && (
-                          <span className="text-xs font-semibold text-[#374151] tabular-nums">
-                            Round {activeCodeRound.round_number} of 3 ·{' '}
-                            {activeCodeRound.remaining_attempts} /{' '}
-                            {activeCodeRound.max_attempts} left
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Clean unboxed round progress */}
-                      {bundle.shipping_order.code_rounds.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6B7280] tabular-nums">
-                          {bundle.shipping_order.code_rounds.map((r) => (
-                            <span key={r.round_number}>
-                              Round {r.round_number}: {r.attempts_used}/
-                              {r.max_attempts} (
-                              {r.status === 'open'
-                                ? 'Open'
-                                : r.status === 'verified_success'
-                                  ? 'Verified'
-                                  : r.status === 'exhausted'
-                                    ? 'Exhausted'
-                                    : r.status === 'closed_by_staff'
-                                      ? 'Closed by Staff'
-                                      : 'Closed'}
-                              )
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {codeEligibility.allowed ? (
+              {/* 4. Existing Refund Requests (customer-safe summary; click opens RefundStatusModal) */}
+              {bundle.refund_requests.length > 0 && (
+                <div className="rounded-2xl border border-black/[0.08] p-4 space-y-2.5 bg-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-display text-sm font-bold text-[#111827]">
+                      Refund Request
+                    </h3>
+                    <span className="text-[11px] font-medium text-[#6B7280]">
+                      Tap to open full status modal
+                    </span>
+                  </div>
+                  <div className="divide-y divide-black/[0.06]">
+                    {bundle.refund_requests.map((r) => {
+                      const isCompleted =
+                        r.status === 'refund_confirmed_completed';
+                      const isRejected =
+                        r.status === 'rejected' || r.status === 'refund_failed';
+                      const statusBadgeClass = isCompleted
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : isRejected
+                          ? 'bg-red-50 text-[#D90429] border-red-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200';
+                      const displayAmount =
+                        r.refund_amount > 0
+                          ? r.refund_amount
+                          : bundle.payment_request.expected_price;
+                      return (
                         <button
+                          key={r.id}
                           type="button"
                           onClick={() => {
-                            setActionError(null);
-                            setCodeModalOpen(true);
-                          }}
-                          className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
-                        >
-                          <KeyRound className="w-4 h-4" />
-                          <span>Enter Verification Code</span>
-                        </button>
-                      ) : codeEligibility.blockedReason ? (
-                        <p className="text-xs text-[#4B5563] bg-[#FAFAFB] rounded-xl px-3 py-2.5 border border-black/[0.06]">
-                          {codeEligibility.blockedReason}
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
-
-                  {/* 4. Existing Refund Requests */}
-                  {bundle.refund_requests.length > 0 && (
-                    <div className="rounded-2xl border border-black/[0.08] p-4 space-y-2.5 bg-white">
-                      <h3 className="font-display text-sm font-bold text-[#111827]">
-                        Refund Request
-                      </h3>
-                      <div className="divide-y divide-black/[0.06]">
-                        {bundle.refund_requests.map((r) => {
-                          const isCompleted =
-                            r.status === 'refund_confirmed_completed';
-                          const isRejected =
-                            r.status === 'rejected' ||
-                            r.status === 'refund_failed';
-                          const statusBadgeClass = isCompleted
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                            : isRejected
-                              ? 'bg-red-50 text-[#D90429] border-red-200'
-                              : 'bg-amber-50 text-amber-800 border-amber-200';
-                          return (
-                            <div
-                              key={r.id}
-                              className="py-2.5 first:pt-0 last:pb-0 space-y-2 text-xs"
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-[#111827] tabular-nums">
-                                  {r.id} · {formatUsdPrice(r.refund_amount)}
-                                </span>
-                                <span
-                                  className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusBadgeClass}`}
-                                >
-                                  {formatRefundStatusLabel(r)}
-                                </span>
-                              </div>
-                              <p className="text-[#6B7280] tabular-nums">
-                                Original sender: {r.claimed_sender_phone_raw} ·{' '}
-                                {formatShortTime(r.created_at)}
-                              </p>
-                              {r.status === 'rejected' && (
-                                <p className="rounded-xl border border-red-200 bg-red-50/70 px-3 py-2 text-[#991B1B] font-medium leading-relaxed">
-                                  {r.review_note.trim() ||
-                                    REFUND_REJECTION_FALLBACK_MESSAGE}
-                                </p>
-                              )}
-                              {isCompleted && r.confirmation_note.trim() && (
-                                <p className="text-[#166534] font-medium">
-                                  {r.confirmation_note.trim()}
-                                </p>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 5. Customer Action Bar (Queue Number, Refund, Support) */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    {bundle.shipping_order &&
-                      bundle.shipping_order.queue_bucket === 'active' &&
-                      !isTerminal &&
-                      !hasRefundHistory && (
-                        <button
-                          type="button"
-                          onClick={() => {
+                            setSelectedRefundId(r.id);
                             if (activeRef) {
-                              void loadOrderBundle(activeRef, activeToken, true);
+                              markOrderSelectedInUi(
+                                userId,
+                                activeRef,
+                                'refund_status',
+                                r.id
+                              );
                             }
-                            setQueueModalOpen(true);
                           }}
-                          className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center gap-2 transition-colors"
+                          className="w-full py-2.5 first:pt-0 last:pb-0 space-y-2 text-left text-xs hover:bg-[#FAFAFB] rounded-xl px-1.5 -mx-1.5 transition-colors"
                         >
-                          <Clock className="w-4 h-4 text-[#D90429]" />
-                          <span>Your Queue Number</span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[#111827] tabular-nums">
+                              {bundle.shipping_order?.id ??
+                                bundle.payment_request.id}{' '}
+                              · {formatUsdPrice(displayAmount)} USD
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusBadgeClass}`}
+                              >
+                                {formatRefundStatusLabel(r)}
+                              </span>
+                              <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                            </span>
+                          </div>
+                          <p className="text-[#6B7280] tabular-nums">
+                            {bundle.payment_request.product_name} ·{' '}
+                            {formatShortTime(r.created_at)}
+                          </p>
+                          {r.status === 'rejected' && (
+                            <p className="rounded-xl border border-red-200 bg-red-50/70 px-3 py-2 text-[#991B1B] font-medium leading-relaxed">
+                              {r.review_note.trim() ||
+                                REFUND_REJECTION_FALLBACK_MESSAGE}
+                            </p>
+                          )}
                         </button>
-                      )}
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-                    {canRefund && !showQueueMissedDualChoice && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRefundModalError(null);
-                          setRefundConfirmOpen(true);
-                        }}
-                        className="min-h-[44px] px-4 rounded-xl border border-[#D90429]/25 bg-white hover:bg-[#FEF2F2] text-xs sm:text-sm font-semibold text-[#D90429] whitespace-nowrap inline-flex items-center gap-2 transition-colors"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                        <span>Request Refund</span>
-                      </button>
-                    )}
+              {/* 5. Secondary Customer Action Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                {bundle.shipping_order &&
+                  bundle.shipping_order.queue_bucket === 'active' &&
+                  !isTerminal &&
+                  !hasRefundHistory && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeRef) {
+                          void loadOrderBundle(activeRef, activeToken, true);
+                          markOrderSelectedInUi(userId, activeRef, 'queue');
+                        }
+                        const isFrontReady =
+                          bundle.shipping_order?.queue_bucket === 'active' &&
+                          bundle.shipping_order?.queue_position === 1 &&
+                          canSubmitAccount;
+                        setQueueModalMode(
+                          isFrontReady ? 'your_turn' : 'verified'
+                        );
+                        setQueueModalOpen(true);
+                      }}
+                      className="min-h-[42px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center gap-2 transition-colors"
+                    >
+                      <Clock className="w-4 h-4 text-[#D90429]" />
+                      <span>Your Queue Number</span>
+                    </button>
+                  )}
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionError(null);
+                    setSupportModalOpen(true);
+                    if (activeRef) {
+                      markOrderSelectedInUi(userId, activeRef, 'support');
+                    }
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center gap-2 transition-colors"
+                >
+                  <HelpCircle className="w-4 h-4 text-[#D90429]" />
+                  <span>
+                    Support
+                    {bundle.support_tickets.length > 0
+                      ? ` (${bundle.support_tickets.length})`
+                      : ''}
+                  </span>
+                </button>
+              </div>
+
+              {/* Customer Support Tickets List */}
+              {bundle.support_tickets.length > 0 && (
+                <section className="rounded-2xl border border-black/[0.08] bg-white p-4 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <MessageSquare className="w-4 h-4 text-[#D90429] shrink-0" />
+                      <h3 className="font-display text-sm font-bold text-[#111827]">
+                        Customer Support
+                      </h3>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         setActionError(null);
                         setSupportModalOpen(true);
+                        if (activeRef) {
+                          markOrderSelectedInUi(userId, activeRef, 'support');
+                        }
                       }}
-                      className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center gap-2 transition-colors"
+                      className="min-h-[36px] text-xs font-semibold text-[#D90429] hover:underline whitespace-nowrap shrink-0"
                     >
-                      <HelpCircle className="w-4 h-4 text-[#D90429]" />
-                      <span>
-                        Support
-                        {bundle.support_tickets.length > 0
-                          ? ` (${bundle.support_tickets.length})`
-                          : ''}
-                      </span>
+                      New Ticket
                     </button>
                   </div>
 
-                  {/* Customer Support Tickets List */}
-                  {bundle.support_tickets.length > 0 && (
-                    <section className="rounded-2xl border border-black/[0.08] bg-white p-4 space-y-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <MessageSquare className="w-4 h-4 text-[#D90429] shrink-0" />
-                          <h3 className="font-display text-sm font-bold text-[#111827]">
-                            Customer Support
-                          </h3>
+                  <div className="space-y-3">
+                    {bundle.support_tickets.map((ticket) => (
+                      <div
+                        key={ticket.id}
+                        className="rounded-xl border border-black/[0.07] bg-[#FAFAFB] p-3 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#111827]">
+                            {ticket.subject}
+                          </span>
+                          <span className="text-[11px] font-medium text-[#4B5563] tabular-nums">
+                            {ticket.id} ·{' '}
+                            {formatTicketStatusLabel(ticket.status)}
+                          </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActionError(null);
-                            setSupportModalOpen(true);
-                          }}
-                          className="min-h-[36px] text-xs font-semibold text-[#D90429] hover:underline whitespace-nowrap shrink-0"
-                        >
-                          New Ticket
-                        </button>
-                      </div>
 
-                      <div className="space-y-3">
-                        {bundle.support_tickets.map((ticket) => (
-                          <div
-                            key={ticket.id}
-                            className="rounded-xl border border-black/[0.07] bg-[#FAFAFB] p-3 space-y-2.5"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-[#111827]">
-                                {ticket.subject}
-                              </span>
-                              <span className="text-[11px] font-medium text-[#4B5563] tabular-nums">
-                                {ticket.id} ·{' '}
-                                {formatTicketStatusLabel(ticket.status)}
-                              </span>
+                        <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                          {ticket.messages.map((msg) => (
+                            <div
+                              key={msg.id}
+                              className={`rounded-lg px-3 py-2 text-xs ${
+                                msg.sender_type === 'customer'
+                                  ? 'bg-white border border-black/[0.06]'
+                                  : 'bg-[#F3F4F6] text-[#111827]'
+                              }`}
+                            >
+                              <p className="text-[11px] font-semibold text-[#4B5563] mb-0.5">
+                                {msg.sender_type === 'customer'
+                                  ? 'You'
+                                  : msg.sender_type === 'system'
+                                    ? 'System'
+                                    : msg.sender_display_name ||
+                                      (msg.sender_type === 'admin'
+                                        ? 'Admin'
+                                        : 'Support')}{' '}
+                                · {formatShortTime(msg.created_at)}
+                              </p>
+                              <p className="text-[#111827] whitespace-pre-wrap break-words">
+                                {msg.body}
+                              </p>
                             </div>
+                          ))}
+                        </div>
 
-                            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                              {ticket.messages.map((msg) => (
-                                <div
-                                  key={msg.id}
-                                  className={`rounded-lg px-3 py-2 text-xs ${
-                                    msg.sender_type === 'customer'
-                                      ? 'bg-white border border-black/[0.06]'
-                                      : 'bg-[#F3F4F6] text-[#111827]'
-                                  }`}
-                                >
-                                  <p className="text-[11px] font-semibold text-[#4B5563] mb-0.5">
-                                    {msg.sender_type === 'customer'
-                                      ? 'You'
-                                      : msg.sender_type === 'system'
-                                        ? 'System'
-                                        : msg.sender_display_name ||
-                                          (msg.sender_type === 'admin'
-                                            ? 'Admin'
-                                            : 'Support')}{' '}
-                                    · {formatShortTime(msg.created_at)}
-                                  </p>
-                                  <p className="text-[#111827] whitespace-pre-wrap break-words">
-                                    {msg.body}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-
-                            {ticket.status !== 'closed' && (
-                              <div>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setReplyModalTicketId(ticket.id)
-                                  }
-                                  className="min-h-[36px] px-3.5 rounded-lg bg-[#111827] hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                                >
-                                  <span>Reply to Ticket</span>
-                                </button>
-                              </div>
-                            )}
+                        {ticket.status !== 'closed' && (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => setReplyModalTicketId(ticket.id)}
+                              className="min-h-[36px] px-3.5 rounded-lg bg-[#111827] hover:bg-black text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <span>Reply to Ticket</span>
+                            </button>
                           </div>
-                        ))}
+                        )}
                       </div>
-                    </section>
-                  )}
-                </div>
-              ) : null}
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
+          ) : null}
         </div>
       </CenteredOrderModal>
 
@@ -2387,10 +2852,33 @@ export function CustomerOrderTrackingModal({
 
       <QueueNumberModal
         open={open && queueModalOpen}
+        mode={queueModalMode}
         shippingOrder={bundle?.shipping_order ?? null}
         canSubmitAccount={canSubmitAccount}
-        onClose={() => setQueueModalOpen(false)}
-        onOpenAccountDetails={openAccountModal}
+        onClose={() => {
+          setQueueModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+        onAcknowledgeVerified={() => {
+          const isFrontReady =
+            bundle?.shipping_order?.queue_bucket === 'active' &&
+            bundle.shipping_order.queue_position === 1 &&
+            canSubmitAccount;
+          if (isFrontReady) {
+            setQueueModalMode('your_turn');
+            return;
+          }
+          setQueueModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+        onOpenAccountDetails={() => {
+          setQueueModalOpen(false);
+          openAccountModal();
+        }}
       />
 
       <ResubmitPaymentModal
@@ -2403,7 +2891,12 @@ export function CustomerOrderTrackingModal({
         onChangePhone={setResubmitSenderPhone}
         submitting={submittingAction}
         error={actionError}
-        onClose={() => setResubmitModalOpen(false)}
+        onClose={() => {
+          setResubmitModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
         onSubmit={(e) => void handleResubmitPayment(e)}
       />
 
@@ -2417,13 +2910,35 @@ export function CustomerOrderTrackingModal({
         open={open && accountModalOpen && canSubmitAccount}
         accountEmail={accountEmail}
         accountPlayerId={accountPlayerId}
-        onChangeEmail={setAccountEmail}
+        onChangeEmail={(val) => {
+          setAccountEmail(val);
+          setAccountFormError(null);
+        }}
         onChangePlayerId={setAccountPlayerId}
         shippingOrder={bundle?.shipping_order ?? null}
         submitting={submittingAction}
-        error={actionError}
-        onClose={() => setAccountModalOpen(false)}
+        error={accountFormError}
+        onClose={() => {
+          setAccountModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
         onSubmit={(e) => void handleSubmitAccount(e)}
+      />
+
+      <InvalidEmailModal
+        open={open && invalidEmailModalOpen}
+        onClose={() => {
+          setInvalidEmailModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+        onTryAgain={() => {
+          setInvalidEmailModalOpen(false);
+          openAccountModal();
+        }}
       />
 
       <VerificationCodeModal
@@ -2434,8 +2949,18 @@ export function CustomerOrderTrackingModal({
         shippingOrder={bundle?.shipping_order ?? null}
         submitting={submittingAction}
         error={actionError}
-        onBack={() => setCodeModalOpen(false)}
-        onClose={() => setCodeModalOpen(false)}
+        onBack={() => {
+          setCodeModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+        onClose={() => {
+          setCodeModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
         onSubmit={(e) => void handleSubmitCode(e)}
       />
 
@@ -2456,6 +2981,18 @@ export function CustomerOrderTrackingModal({
         onClose={() => setRefundSubmittedOpen(false)}
       />
 
+      <RefundStatusModal
+        open={open && Boolean(selectedRefund)}
+        refund={selectedRefund}
+        whatsappSupportUrl={resolvedSettings.store_settings.whatsapp_support_url}
+        onClose={() => {
+          setSelectedRefundId(null);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+      />
+
       <SupportTicketModal
         open={open && supportModalOpen && Boolean(bundle)}
         supportContext={supportContext}
@@ -2466,7 +3003,12 @@ export function CustomerOrderTrackingModal({
         onChangeMessage={setSupportMessage}
         submitting={submittingAction}
         error={actionError}
-        onClose={() => setSupportModalOpen(false)}
+        onClose={() => {
+          setSupportModalOpen(false);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
         onSubmit={(e) => void handleCreateSupportTicket(e)}
       />
 

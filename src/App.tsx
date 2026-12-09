@@ -114,6 +114,10 @@ import {
   getUnreadNotificationCount,
   subscribeToNotifications,
 } from './services/notifications';
+import {
+  getOrdersModalOpenSession,
+  setOrdersModalOpenSession,
+} from './services/orderUiPersistence';
 import type {
   AppRoute,
   HomeFeedTab,
@@ -331,14 +335,29 @@ function MainShell() {
 
 
   // Overlays
+  const currentUserId = user?.id ?? null;
   const [searchOpen, setSearchOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [ordersModalOpen, setOrdersModalOpen] = useState(false);
-  const [hasOpenedOrdersModal, setHasOpenedOrdersModal] = useState(false);
+  const [ordersModalOpen, setOrdersModalOpen] = useState(() =>
+    getOrdersModalOpenSession(currentUserId)
+  );
+  const [hasOpenedOrdersModal, setHasOpenedOrdersModal] = useState(() =>
+    getOrdersModalOpenSession(currentUserId)
+  );
   const [activeCommentPost, setActiveCommentPost] =
     useState<PostWithRelations | null>(null);
   const [authPrompt, setAuthPrompt] = useState<PendingAuthPrompt | null>(null);
+
+  useEffect(() => {
+    const shouldRestoreOpen = getOrdersModalOpenSession(currentUserId);
+    if (shouldRestoreOpen) {
+      setHasOpenedOrdersModal(true);
+      setOrdersModalOpen(true);
+    } else {
+      setOrdersModalOpen(false);
+    }
+  }, [currentUserId]);
 
   // Real unread badges (only fetched for authenticated users)
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
@@ -611,8 +630,12 @@ function MainShell() {
   const handleOpenOrders = useCallback(() => {
     setHasOpenedOrdersModal(true);
     setOrdersModalOpen(true);
-  }, []);
-  const handleCloseOrders = useCallback(() => setOrdersModalOpen(false), []);
+    setOrdersModalOpenSession(currentUserId, true);
+  }, [currentUserId]);
+  const handleCloseOrders = useCallback(() => {
+    setOrdersModalOpen(false);
+    setOrdersModalOpenSession(currentUserId, false);
+  }, [currentUserId]);
   const handleOpenComments = useCallback(
     (post: PostWithRelations) => setActiveCommentPost(post),
     []
@@ -686,6 +709,7 @@ function MainShell() {
           onOpenNotifications={handleOpenNotifications}
           onOpenSettings={handleOpenSettings}
           onOpenOrders={handleOpenOrders}
+          ordersOpen={ordersModalOpen}
           onOpenAuth={openDirectAuth}
           unreadNotificationsCount={unreadNotificationsCount}
           unreadMessagesCount={unreadMessagesCount}
@@ -700,6 +724,7 @@ function MainShell() {
               onOpenNotifications={handleOpenNotifications}
               onOpenSettings={handleOpenSettings}
               onOpenOrders={handleOpenOrders}
+              ordersOpen={ordersModalOpen}
               unreadNotificationsCount={unreadNotificationsCount}
             />
           )}

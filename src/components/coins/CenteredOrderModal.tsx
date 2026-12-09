@@ -2,6 +2,27 @@ import React, { useEffect, useState } from 'react';
 
 const MODAL_TRANSITION_MS = 180;
 
+let activeScrollLockCount = 0;
+let savedBodyOverflow: string | null = null;
+
+function acquireBodyScrollLock() {
+  if (typeof document === 'undefined') return;
+  if (activeScrollLockCount === 0) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+  activeScrollLockCount += 1;
+}
+
+function releaseBodyScrollLock() {
+  if (typeof document === 'undefined' || activeScrollLockCount === 0) return;
+  activeScrollLockCount -= 1;
+  if (activeScrollLockCount === 0) {
+    document.body.style.overflow = savedBodyOverflow ?? '';
+    savedBodyOverflow = null;
+  }
+}
+
 interface CenteredOrderModalProps {
   open: boolean;
   onClose?: () => void;
@@ -22,7 +43,7 @@ export function CenteredOrderModal({
   onClose,
   zIndexClass = 'z-50',
   maxWidthClass = 'max-w-md',
-  backdropClassName = 'bg-black/55',
+  backdropClassName = 'bg-black/60 backdrop-blur-[1px]',
   panelClassName = '',
   panelStyle,
   closeOnBackdrop = true,
@@ -33,6 +54,14 @@ export function CenteredOrderModal({
 }: CenteredOrderModalProps) {
   const [shouldRender, setShouldRender] = useState(open);
   const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    acquireBodyScrollLock();
+    return () => {
+      releaseBodyScrollLock();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (open) {
