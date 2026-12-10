@@ -262,22 +262,22 @@ interface QueueNumberModalProps {
   open: boolean;
   mode: QueueModalMode;
   shippingOrder: CustomerShippingOrder | null;
-  canSubmitAccount: boolean;
+  canContinue: boolean;
   onClose: () => void;
   onAcknowledgeVerified: () => void;
   onOpenHelp: () => void;
-  onOpenAccountDetails: () => void;
+  onContinue: () => void;
 }
 
 export function QueueNumberModal({
   open,
   mode,
   shippingOrder,
-  canSubmitAccount,
+  canContinue,
   onClose,
   onAcknowledgeVerified,
   onOpenHelp,
-  onOpenAccountDetails,
+  onContinue,
 }: QueueNumberModalProps) {
   const queuePos =
     shippingOrder &&
@@ -315,19 +315,40 @@ export function QueueNumberModal({
             {queuePos !== null ? queuePos : '—'}
           </p>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (canSubmitAccount) {
-                onOpenAccountDetails();
-              } else {
-                onClose();
-              }
-            }}
-            className="w-full min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm transition-colors"
+          {canContinue && (
+            <button
+              type="button"
+              onClick={onContinue}
+              className="w-full min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm transition-colors"
+            >
+              Continue
+            </button>
+          )}
+
+          <div
+            className={`w-full grid grid-cols-2 gap-3 ${
+              canContinue ? 'mt-2.5' : ''
+            }`}
           >
-            Continue
-          </button>
+            <button
+              type="button"
+              onClick={onOpenHelp}
+              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
+            >
+              Help
+            </button>
+            <button
+              type="button"
+              onClick={onAcknowledgeVerified}
+              className={`min-h-[44px] px-4 rounded-full font-display text-sm whitespace-nowrap transition-colors ${
+                canContinue
+                  ? 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
+                  : 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
+              }`}
+            >
+              Order Details
+            </button>
+          </div>
         </div>
       ) : (
         <div className="px-6 pt-3 pb-7 min-h-[372px] text-center flex flex-col items-center justify-between">
@@ -971,12 +992,14 @@ export function VerificationCodeModal({
   }, [open, activeAttempt]);
 
   const isStageTimerExpired = Boolean(stageTimer?.isExpired);
-  const remainingSec = stageTimer?.remainingSeconds ?? null;
-  const isUrgent = remainingSec !== null && remainingSec > 0 && remainingSec <= 30;
+  const fallbackDurationSec =
+    isPostEditTwoMin || activeAttempt === 3 ? 120 : 300;
+  const remainingSec = stageTimer?.remainingSeconds ?? fallbackDurationSec;
+  const isUrgent = remainingSec > 0 && remainingSec <= 30;
 
   const handleSubmitCodeForm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || isPendingStaffReview) return;
+    if (submitting) return;
     if (isStageTimerExpired) {
       setLocalError(
         'This verification code window has expired. Please use the available recovery options.'
@@ -1024,7 +1047,12 @@ export function VerificationCodeModal({
           <h3 className="font-display text-[19px] font-bold text-[#111827]">
             Enter Verification Code
           </h3>
-          <p className="text-xs text-[#6B7280] tabular-nums">{stageSubtitle}</p>
+          <p className="text-xs text-[#4B5563]">
+            Enter the 6-digit or 8-digit verification code sent to your account.
+          </p>
+          <p className="text-xs font-medium text-[#6B7280] tabular-nums">
+            {stageSubtitle}
+          </p>
         </div>
 
         <div
@@ -1065,79 +1093,76 @@ export function VerificationCodeModal({
           </span>
         </div>
 
-        {isPendingStaffReview ? (
-          <div className="rounded-xl border border-black/[0.08] bg-[#F8F9FA] p-4 text-center space-y-2.5">
-            <Loader2 className="w-6 h-6 animate-spin text-[#D90429] mx-auto" />
-            <p className="text-xs font-semibold text-[#111827]">
-              Checking Verification Code…
-            </p>
-            <p className="text-[11px] text-[#6B7280] leading-relaxed">
-              Your code for Attempt {activeAttempt} is being reviewed. Stay on
-              this window—if another attempt is needed, it will open right here.
+        {isPendingStaffReview && (
+          <div className="rounded-xl border border-black/[0.08] bg-[#F8F9FA] px-3.5 py-2.5 flex items-center gap-2.5 text-left">
+            <Loader2 className="w-4 h-4 animate-spin text-[#D90429] shrink-0" />
+            <p className="text-xs text-[#374151] leading-snug">
+              Checking submitted code for Attempt {activeAttempt}. If another
+              code is requested, enter it below.
             </p>
           </div>
-        ) : (
-          <form onSubmit={handleSubmitCodeForm} className="space-y-4">
-            <label className="space-y-1.5 block">
-              <span className="sr-only">Verification Code (6 or 8 digits)</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="one-time-code"
-                required
-                autoFocus
-                disabled={submitting || isStageTimerExpired}
-                value={codeInput}
-                onChange={(e) => {
-                  const digitsOnly = e.target.value
-                    .replace(/\D/g, '')
-                    .slice(0, 8);
-                  onChangeCode(digitsOnly);
-                  setLocalError(null);
-                }}
-                placeholder="123456 or 12345678"
-                maxLength={8}
-                className="w-full min-h-[46px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base font-mono font-bold tracking-widest text-center text-[#111827] tabular-nums disabled:bg-[#F9FAFB] disabled:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
-              />
-            </label>
-
-            {backendRequiresEmailApproval && !displayError && (
-              <p className="text-[11px] text-[#4B5563] text-center leading-relaxed">
-                Account details saved. Live code submission unlocks as soon as
-                backend verification confirms email readiness.
-              </p>
-            )}
-
-            {displayError && (
-              <p
-                role="alert"
-                className="text-xs text-[#B91C1C] font-medium text-center"
-              >
-                {displayError}
-              </p>
-            )}
-
-            <div className="flex items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={onBack}
-                className="flex-1 min-h-[44px] rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] disabled:opacity-50 transition-colors"
-              >
-                Back
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || isStageTimerExpired}
-                className="flex-[1.4] min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-50 text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
-              >
-                {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>Submit</span>
-              </button>
-            </div>
-          </form>
         )}
+
+        <form noValidate onSubmit={handleSubmitCodeForm} className="space-y-4">
+          <label className="space-y-1.5 block">
+            <span className="sr-only">Verification Code (6 or 8 digits)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="one-time-code"
+              required
+              autoFocus
+              disabled={submitting || isStageTimerExpired}
+              value={codeInput}
+              onChange={(e) => {
+                const digitsOnly = e.target.value
+                  .replace(/\D/g, '')
+                  .slice(0, 8);
+                onChangeCode(digitsOnly);
+                setLocalError(null);
+              }}
+              placeholder="123456 or 12345678"
+              maxLength={8}
+              className="w-full min-h-[46px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base font-mono font-bold tracking-widest text-center text-[#111827] tabular-nums disabled:bg-[#F9FAFB] disabled:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+            />
+          </label>
+
+          {backendRequiresEmailApproval && !displayError && !isPendingStaffReview && (
+            <p className="text-[11px] text-[#4B5563] text-center leading-relaxed">
+              Account details saved. Live code submission requires backend email
+              approval (Migration 016).
+            </p>
+          )}
+
+          {displayError && (
+            <p
+              role="alert"
+              className="text-xs text-[#B91C1C] font-medium text-center"
+            >
+              {displayError}
+            </p>
+          )}
+
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onBack}
+              className="flex-1 min-h-[44px] rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] disabled:opacity-50 transition-colors"
+            >
+              Back
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || isStageTimerExpired}
+              className="flex-[1.4] min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-50 text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Submit</span>
+            </button>
+          </div>
+        </form>
       </div>
     </CenteredOrderModal>
   );

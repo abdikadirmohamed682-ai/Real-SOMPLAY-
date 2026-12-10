@@ -37,7 +37,6 @@ import {
 import type { CustomerOrderBundle } from '../services/customerOrders';
 import {
   markOrderSelectedInUi,
-  readOrdersUiState,
   setOrdersModalOpenSession,
   type PersistedOrderStep,
 } from '../services/orderUiPersistence';
@@ -139,11 +138,7 @@ export function CoinsPacksCategoryPage({
     if (!activeOrder) return;
     const nextRef =
       activeOrder.kind === 'queue' ? activeOrder.orderRef : activeOrder.order.id;
-    const persisted = readOrdersUiState(user?.id ?? null);
-    const nextStep: PersistedOrderStep =
-      persisted.selectedOrderRef === nextRef && persisted.activeStep === 'queue'
-        ? 'queue'
-        : 'detail';
+    const nextStep: PersistedOrderStep = 'queue';
     markOrderSelectedInUi(user?.id ?? null, nextRef, nextStep);
     setOrdersModalOpenSession(user?.id ?? null, true);
     setPreloadedOrderBundle(null);
