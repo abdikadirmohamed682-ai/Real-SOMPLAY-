@@ -115,6 +115,7 @@ import {
   subscribeToNotifications,
 } from './services/notifications';
 import {
+  clearSelectedOrderInUi,
   getOrdersModalOpenSession,
   setOrdersModalOpenSession,
 } from './services/orderUiPersistence';
@@ -345,6 +346,7 @@ function MainShell() {
   const [hasOpenedOrdersModal, setHasOpenedOrdersModal] = useState(() =>
     getOrdersModalOpenSession(currentUserId)
   );
+  const [ordersOpenRequestSeq, setOrdersOpenRequestSeq] = useState(0);
   const [activeCommentPost, setActiveCommentPost] =
     useState<PostWithRelations | null>(null);
   const [authPrompt, setAuthPrompt] = useState<PendingAuthPrompt | null>(null);
@@ -628,6 +630,8 @@ function MainShell() {
   const handleOpenSearch = useCallback(() => setSearchOpen(true), []);
   const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
   const handleOpenOrders = useCallback(() => {
+    clearSelectedOrderInUi(currentUserId);
+    setOrdersOpenRequestSeq((s) => s + 1);
     setHasOpenedOrdersModal(true);
     setOrdersModalOpen(true);
     setOrdersModalOpenSession(currentUserId, true);
@@ -939,6 +943,7 @@ function MainShell() {
           {hasOpenedOrdersModal && (
             <CustomerOrderTrackingModal
               open={ordersModalOpen}
+              inboxRequestSeq={ordersOpenRequestSeq}
               onClose={handleCloseOrders}
             />
           )}

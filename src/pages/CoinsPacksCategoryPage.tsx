@@ -359,7 +359,7 @@ export function CoinsPacksCategoryPage({
               settings={settings}
               onClose={() => setSelectedProduct(null)}
               onOrderCreated={(paymentRequestId) => {
-                markOrderSelectedInUi(user?.id ?? null, paymentRequestId, 'detail');
+                markOrderSelectedInUi(user?.id ?? null, paymentRequestId, 'queue');
                 setSelectedProduct(null);
                 setWaitingPaymentOrderRef(paymentRequestId);
               }}
@@ -371,11 +371,11 @@ export function CoinsPacksCategoryPage({
               open={Boolean(waitingPaymentOrderRef)}
               orderRef={waitingPaymentOrderRef}
               onAdvanceToOrder={(nextRef, nextBundle) => {
-                const targetStep: PersistedOrderStep = nextBundle.shipping_order
-                  ? 'queue'
-                  : nextBundle.payment_request.status === 'rejected'
+                const targetStep: PersistedOrderStep =
+                  !nextBundle.shipping_order &&
+                  nextBundle.payment_request.status === 'rejected'
                     ? 'resubmit'
-                    : 'detail';
+                    : 'queue';
                 markOrderSelectedInUi(user?.id ?? null, nextRef, targetStep);
                 setOrdersModalOpenSession(user?.id ?? null, true);
                 setWaitingPaymentOrderRef(null);

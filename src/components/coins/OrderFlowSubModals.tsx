@@ -256,12 +256,16 @@ export function PaymentVerificationWaitingModal({
 /* States 2 & 3: Verification Successful & Your Turn!                         */
 /* -------------------------------------------------------------------------- */
 
-export type QueueModalMode = 'verified' | 'your_turn';
+export type QueueModalMode = 'verified' | 'your_turn' | 'status';
 
 interface QueueNumberModalProps {
   open: boolean;
   mode: QueueModalMode;
+  bundle?: CustomerOrderBundle | null;
   shippingOrder: CustomerShippingOrder | null;
+  statusTitle?: string | null;
+  statusDescription?: string | null;
+  primaryActionLabel?: string | null;
   canContinue: boolean;
   onClose: () => void;
   onAcknowledgeVerified: () => void;
@@ -272,7 +276,11 @@ interface QueueNumberModalProps {
 export function QueueNumberModal({
   open,
   mode,
+  bundle = null,
   shippingOrder,
+  statusTitle = null,
+  statusDescription = null,
+  primaryActionLabel = null,
   canContinue,
   onClose,
   onAcknowledgeVerified,
@@ -286,17 +294,45 @@ export function QueueNumberModal({
       ? shippingOrder.queue_position
       : null;
 
+  const fallbackQueueDisplay =
+    queuePos !== null
+      ? String(queuePos)
+      : shippingOrder?.queue_position !== null &&
+          shippingOrder?.queue_position !== undefined
+        ? String(shippingOrder.queue_position)
+        : shippingOrder && shippingOrder.daily_order_number > 0
+          ? `#${shippingOrder.daily_order_number}`
+          : '—';
+
+  const queueNumberCaption =
+    queuePos !== null
+      ? 'Your Coin Number'
+      : shippingOrder?.daily_order_number && shippingOrder.daily_order_number > 0
+        ? 'Daily Queue Number'
+        : 'Queue Number';
+
   const isYourTurn = mode === 'your_turn';
+  const isStatusMode = mode === 'status';
+  const showVerifiedContinue = !isYourTurn && !isStatusMode && canContinue && queuePos === 1;
+  const orderDisplayRef =
+    shippingOrder?.id ?? bundle?.payment_request.id ?? null;
+  const productTitle = bundle?.payment_request.product_name ?? null;
 
   return (
     <CenteredOrderModal
-      open={open && Boolean(shippingOrder)}
+      open={open && Boolean(shippingOrder || bundle)}
       onClose={onClose}
       zIndexClass="z-[60]"
       maxWidthClass={isYourTurn ? 'max-w-[350px]' : 'max-w-[360px]'}
       backdropClassName="bg-black/50"
       panelClassName="bg-white overflow-hidden"
-      ariaLabel={isYourTurn ? 'Your Turn!' : 'Verification Successful!'}
+      ariaLabel={
+        isYourTurn
+          ? 'Your Turn!'
+          : isStatusMode
+            ? statusTitle || 'Order Queue Status'
+            : 'Verification Successful!'
+      }
     >
       <MinimalCloseHeader onClose={onClose} />
 
@@ -350,6 +386,70 @@ export function QueueNumberModal({
             </button>
           </div>
         </div>
+      ) : isStatusMode ? (
+        <div className="px-6 pt-2 pb-6 text-center flex flex-col items-center">
+          {(productTitle || orderDisplayRef) && (
+            <p className="text-[11px] font-semibold text-[#6B7280] truncate max-w-full mb-1.5 tabular-nums">
+              {productTitle ? `${productTitle}` : ''}
+              {productTitle && orderDisplayRef ? ' · ' : ''}
+              {orderDisplayRef ? orderDisplayRef : ''}
+            </p>
+          )}
+
+          <h3 className="font-display text-[19px] font-bold text-[#111827] leading-snug">
+            {statusTitle || 'Order Status'}
+          </h3>
+          {statusDescription && (
+            <p className="mt-1.5 text-xs text-[#4B5563] leading-relaxed line-clamp-2 max-w-[300px]">
+              {statusDescription}
+            </p>
+          )}
+
+          <p className="mt-3 text-xs font-medium text-[#6B7280]">
+            {queueNumberCaption}
+          </p>
+
+          <div className="relative my-3.5 w-24 h-24 flex items-center justify-center">
+            <span
+              aria-hidden="true"
+              className="somplay-coin-halo motion-reduce:animate-none pointer-events-none absolute inset-0 rounded-full"
+            />
+            <span className="relative z-10 font-display text-[42px] font-extrabold text-[#D90429] leading-none tracking-tight tabular-nums">
+              {fallbackQueueDisplay}
+            </span>
+          </div>
+
+          {canContinue && (
+            <button
+              type="button"
+              onClick={onContinue}
+              className="w-full min-h-[44px] mb-2.5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm transition-colors"
+            >
+              {primaryActionLabel || 'Continue'}
+            </button>
+          )}
+
+          <div className="w-full grid grid-cols-2 gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onOpenHelp}
+              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
+            >
+              Help
+            </button>
+            <button
+              type="button"
+              onClick={onAcknowledgeVerified}
+              className={`min-h-[44px] px-4 rounded-full font-display text-sm whitespace-nowrap transition-colors ${
+                canContinue
+                  ? 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
+                  : 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
+              }`}
+            >
+              Order Details
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="px-6 pt-3 pb-7 min-h-[372px] text-center flex flex-col items-center justify-between">
           <div className="flex flex-col items-center">
@@ -373,21 +473,37 @@ export function QueueNumberModal({
             </span>
           </div>
 
-          <div className="w-full grid grid-cols-2 gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onOpenHelp}
-              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
-            >
-              Help
-            </button>
-            <button
-              type="button"
-              onClick={onAcknowledgeVerified}
-              className="min-h-[44px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm whitespace-nowrap transition-colors"
-            >
-              Order Details
-            </button>
+          <div className="w-full space-y-2.5 pt-2">
+            {showVerifiedContinue && (
+              <button
+                type="button"
+                onClick={onContinue}
+                className="w-full min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm transition-colors"
+              >
+                Continue
+              </button>
+            )}
+
+            <div className="w-full grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={onOpenHelp}
+                className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
+              >
+                Help
+              </button>
+              <button
+                type="button"
+                onClick={onAcknowledgeVerified}
+                className={`min-h-[44px] px-4 rounded-full font-display text-sm whitespace-nowrap transition-colors ${
+                  showVerifiedContinue
+                    ? 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
+                    : 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
+                }`}
+              >
+                Order Details
+              </button>
+            </div>
           </div>
         </div>
       )}
