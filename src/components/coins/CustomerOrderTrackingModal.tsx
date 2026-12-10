@@ -26,6 +26,7 @@ import {
   InvalidEmailModal,
   OrderLookupModal,
   PaymentVerificationWaitingModal,
+  QueueMissedModal,
   QueueNumberModal,
   RefundConfirmModal,
   RefundStatusModal,
@@ -34,9 +35,19 @@ import {
   SupportTicketModal,
   TicketReplyModal,
   VerificationCodeModal,
+  VerificationFailedModal,
+  VerificationWaitingModal,
   WhatsAppIcon,
   type QueueModalMode,
 } from './OrderFlowSubModals';
+import {
+  MAX_CODE_ATTEMPTS,
+  completePostEditWaitingStage,
+  computeVerificationFlowState,
+  ensureVerificationStageTimer,
+  recordAccountDetailsSubmissionAttempt,
+  resetVerificationFlowForNewQueue,
+} from '../../services/verificationFlow';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
   REFUND_REJECTION_FALLBACK_MESSAGE,
@@ -613,20 +624,33 @@ export function CustomerOrderTrackingModal({
   const [returnToQueueOnCloseDetails, setReturnToQueueOnCloseDetails] =
     useState(false);
   const [supportReturnToQueue, setSupportReturnToQueue] = useState(false);
+  const [supportReturnToModal, setSupportReturnToModal] = useState<
+    'verification_failed' | 'queue_missed' | null
+  >(null);
   const [queueModalOpen, setQueueModalOpen] = useState(false);
   const [queueModalMode, setQueueModalMode] =
     useState<QueueModalMode>('verified');
+  const [queueMissedModalOpen, setQueueMissedModalOpen] = useState(false);
+  const [queueMissedError, setQueueMissedError] = useState<string | null>(null);
   const shownQueueForShpRef = useRef<Set<string>>(new Set());
   const autoOpenedTurnForShpRef = useRef<Set<string>>(new Set());
   const prevShippingOrderIdRef = useRef<string | null>(null);
   const prevQueuePositionRef = useRef<number | null>(null);
   const prevEmailStatusRef = useRef<string | null>(null);
+  const prevCodePendingRef = useRef<boolean>(false);
+  const prevQueuePassStatusRef = useRef<string | null>(null);
+  const prevExhaustedRef = useRef<boolean>(false);
   const [resubmitModalOpen, setResubmitModalOpen] = useState(false);
   const [paymentWaitingOpen, setPaymentWaitingOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [invalidEmailModalOpen, setInvalidEmailModalOpen] = useState(false);
   const [accountFormError, setAccountFormError] = useState<string | null>(null);
+  const [verificationWaitingOpen, setVerificationWaitingOpen] = useState(false);
   const [codeModalOpen, setCodeModalOpen] = useState(false);
+  const [verificationFailedOpen, setVerificationFailedOpen] = useState(false);
+  const [verificationFailedError, setVerificationFailedError] = useState<
+    string | null
+  >(null);
 
   // Payment Resubmit inputs
   const [resubmitWalletId, setResubmitWalletId] =
@@ -643,6 +667,7 @@ export function CustomerOrderTrackingModal({
   // Refund Confirmation, Submitted & Status modals state
   const [refundConfirmOpen, setRefundConfirmOpen] = useState(false);
   const [refundReturnToAccount, setRefundReturnToAccount] = useState(false);
+  const [refundReturnToFailed, setRefundReturnToFailed] = useState(false);
   const [refundSubmittedOpen, setRefundSubmittedOpen] = useState(false);
   const [selectedRefundId, setSelectedRefundId] = useState<string | null>(null);
   const [refundModalError, setRefundModalError] = useState<string | null>(null);
@@ -653,6 +678,7 @@ export function CustomerOrderTrackingModal({
   const [supportMessage, setSupportMessage] = useState('');
   const [supportContext, setSupportContext] =
     useState<SupportSourceContext>('general_store');
+  const [flowRevision, setFlowRevision] = useState(0);
   const [replyModalTicketId, setReplyModalTicketId] = useState<string | null>(
     null
   );
@@ -806,12 +832,13 @@ export function CustomerOrderTrackingModal({
           }
           setSupportContext(resolveSupportSourceContext(fetched));
 
-          // Validate persisted workflow step against authoritative Supabase order state
+          // Validate persisted workflow step against authoritative Supabase + local verification state
           const desiredStep = options?.restoreStep ?? 'detail';
           const liveTimer = computeCustomerCorrectionTimer(
             fetched.shipping_order ?? null,
             Date.now()
           );
+          const liveFlow = computeVerificationFlowState(fetched, Date.now());
           const liveHasRefund = Boolean(
             fetched.refund_requests.length > 0 ||
               fetched.shipping_order?.status === 'refund_pending' ||
@@ -823,19 +850,65 @@ export function CustomerOrderTrackingModal({
           let validatedRefundId: string | null = null;
 
           if (
+            !liveHasRefund &&
+            liveFlow.isQueueMissed &&
+            (desiredStep === 'queue_missed' || desiredStep === 'detail')
+          ) {
+            validatedStep = 'queue_missed';
+            setQueueMissedModalOpen(true);
+            setDetailsWindowOpen(false);
+          } else if (
+            !liveHasRefund &&
+            liveFlow.isVerificationExhausted &&
+            (desiredStep === 'verification_failed' ||
+              desiredStep === 'code' ||
+              desiredStep === 'waiting' ||
+              desiredStep === 'account')
+          ) {
+            validatedStep = 'verification_failed';
+            setVerificationFailedOpen(true);
+            setDetailsWindowOpen(false);
+          } else if (
+            !liveHasRefund &&
+            liveFlow.isPostEditWaiting &&
+            (desiredStep === 'waiting' || desiredStep === 'code')
+          ) {
+            validatedStep = 'waiting';
+            setVerificationWaitingOpen(true);
+            setDetailsWindowOpen(false);
+          } else if (
             desiredStep === 'account' &&
             !liveHasRefund &&
-            canCustomerSubmitAccount(fetched, liveTimer)
+            liveFlow.canSubmitAccountDetails
           ) {
             validatedStep = 'account';
             setAccountModalOpen(true);
           } else if (
             desiredStep === 'code' &&
             !liveHasRefund &&
-            canCustomerSubmitCode(fetched, liveTimer).allowed
+            (canCustomerSubmitCode(fetched, liveTimer).allowed ||
+              liveFlow.isInPostSubmitCodeView ||
+              liveFlow.pendingCodeAttempt)
           ) {
+            if (fetched.shipping_order) {
+              const stageKey =
+                liveFlow.codeTimer?.key ??
+                (liveFlow.activeCodeAttempt === 3
+                  ? 'code_attempt_3'
+                  : liveFlow.activeCodeAttempt === 2
+                    ? 'code_attempt_2'
+                    : 'code_attempt_1');
+              ensureVerificationStageTimer(
+                fetched.shipping_order.id,
+                stageKey,
+                Date.now(),
+                `${fetched.shipping_order.id}:${fetched.shipping_order.queue_pass_count}`
+              );
+              setFlowRevision((v) => v + 1);
+            }
             validatedStep = 'code';
             setCodeModalOpen(true);
+            setDetailsWindowOpen(false);
           } else if (
             desiredStep === 'resubmit' &&
             !liveHasRefund &&
@@ -876,7 +949,13 @@ export function CustomerOrderTrackingModal({
             setSupportModalOpen(true);
           }
 
-          if (validatedStep !== 'queue') {
+          if (
+            validatedStep !== 'queue' &&
+            validatedStep !== 'queue_missed' &&
+            validatedStep !== 'verification_failed' &&
+            validatedStep !== 'waiting' &&
+            validatedStep !== 'code'
+          ) {
             setDetailsWindowOpen(
               options?.openDetails !== undefined ? options.openDetails : true
             );
@@ -920,10 +999,14 @@ export function CustomerOrderTrackingModal({
       prevShippingOrderIdRef.current = null;
       prevQueuePositionRef.current = null;
       prevEmailStatusRef.current = null;
+      prevCodePendingRef.current = false;
+      prevQueuePassStatusRef.current = null;
+      prevExhaustedRef.current = false;
       setSelectedRefundId(null);
       setDetailsWindowOpen(false);
       setReturnToQueueOnCloseDetails(false);
       setSupportReturnToQueue(false);
+      setSupportReturnToModal(null);
       return;
     }
 
@@ -935,19 +1018,26 @@ export function CustomerOrderTrackingModal({
     setLookupModalStep('order_id');
     setQueueModalOpen(false);
     setQueueModalMode('verified');
+    setQueueMissedModalOpen(false);
+    setQueueMissedError(null);
     setResubmitModalOpen(false);
     setPaymentWaitingOpen(false);
     setAccountModalOpen(false);
     setInvalidEmailModalOpen(false);
     setAccountFormError(null);
+    setVerificationWaitingOpen(false);
     setCodeModalOpen(false);
+    setVerificationFailedOpen(false);
+    setVerificationFailedError(null);
     setRefundConfirmOpen(false);
     setRefundReturnToAccount(false);
+    setRefundReturnToFailed(false);
     setRefundSubmittedOpen(false);
     setSelectedRefundId(null);
     setRefundModalError(null);
     setSupportModalOpen(false);
     setSupportReturnToQueue(false);
+    setSupportReturnToModal(null);
     setReturnToQueueOnCloseDetails(false);
     setReplyModalTicketId(null);
 
@@ -1051,18 +1141,28 @@ export function CustomerOrderTrackingModal({
     refreshSavedList,
   ]);
 
-  // Show Verification Successful -> Your Turn -> Enter Details -> Invalid Email transitions
+  // Show Verification Successful -> Your Turn -> Details -> Code (5m/5m/2m) -> Failed / Queue Missed transitions
   useEffect(() => {
     if (!open || !bundle) return;
     const shp = bundle.shipping_order;
     const prevShpId = prevShippingOrderIdRef.current;
     const prevPos = prevQueuePositionRef.current;
     const prevEmailStatus = prevEmailStatusRef.current;
+    const prevCodePending = prevCodePendingRef.current;
+    const prevPassStatus = prevQueuePassStatusRef.current;
+    const prevExhausted = prevExhaustedRef.current;
+
+    const liveFlow = computeVerificationFlowState(bundle, Date.now());
+    const hasPendingCode = liveFlow.pendingCodeAttempt;
+
     prevShippingOrderIdRef.current = shp?.id ?? null;
     prevQueuePositionRef.current = shp?.queue_position ?? null;
     prevEmailStatusRef.current = shp?.email_verification_status ?? null;
+    prevCodePendingRef.current = hasPendingCode;
+    prevQueuePassStatusRef.current = shp?.queue_pass_status ?? null;
+    prevExhaustedRef.current = liveFlow.isVerificationExhausted;
 
-    if (!shp || shp.queue_bucket !== 'active') return;
+    if (!shp) return;
     if (
       shp.status === 'completed' ||
       shp.status === 'refunded' ||
@@ -1073,7 +1173,80 @@ export function CustomerOrderTrackingModal({
       return;
     }
 
-    // Surface Invalid Email modal immediately when staff marks email as not_verified
+    // Separate standalone 2-option modal when queue number is missed
+    const queueJustPassed =
+      liveFlow.isQueueMissed &&
+      prevPassStatus !== shp.queue_pass_status;
+    if (queueJustPassed) {
+      setQueueModalOpen(false);
+      setAccountModalOpen(false);
+      setVerificationWaitingOpen(false);
+      setCodeModalOpen(false);
+      setVerificationFailedOpen(false);
+      setDetailsWindowOpen(false);
+      setQueueMissedError(null);
+      setQueueMissedModalOpen(true);
+      markOrderSelectedInUi(userId, shp.id, 'queue_missed');
+      return;
+    }
+
+    if (shp.queue_bucket !== 'active') return;
+
+    // Close code modal and show standalone 3-option modal when all attempts fail
+    if (liveFlow.isVerificationExhausted && !prevExhausted) {
+      setAccountModalOpen(false);
+      setVerificationWaitingOpen(false);
+      setCodeModalOpen(false);
+      setQueueModalOpen(false);
+      setDetailsWindowOpen(false);
+      setVerificationFailedError(null);
+      setVerificationFailedOpen(true);
+      markOrderSelectedInUi(userId, shp.id, 'verification_failed');
+      return;
+    }
+
+    // If staff rejected code (Attempt 1 -> Attempt 2 [5m], Attempt 2 -> Attempt 3 [2m]),
+    // keep customer inside the SAME VerificationCodeModal and start that attempt's independent timer.
+    const codeJustRejectedWhileAttemptsRemain =
+      prevShpId === shp.id &&
+      prevCodePending &&
+      !hasPendingCode &&
+      shp.status === 'code_not_verified' &&
+      !liveFlow.isVerificationExhausted;
+
+    if (codeJustRejectedWhileAttemptsRemain) {
+      const nextTimerKey =
+        liveFlow.activeCodeAttempt === 3 ? 'code_attempt_3' : 'code_attempt_2';
+      ensureVerificationStageTimer(
+        shp.id,
+        nextTimerKey,
+        Date.now(),
+        `${shp.id}:${shp.queue_pass_count}`
+      );
+      setFlowRevision((v) => v + 1);
+      setCodeInput('');
+      setActionError(
+        `Verification code for Attempt ${liveFlow.activeCodeAttempt - 1} did not match. Enter a new code below.`
+      );
+      setAccountModalOpen(false);
+      setVerificationWaitingOpen(false);
+      setCodeModalOpen(true);
+      setDetailsWindowOpen(false);
+      markOrderSelectedInUi(userId, shp.id, 'code');
+      return;
+    }
+
+    // If verification succeeded into top-up, close verification modals cleanly
+    if (liveFlow.isCodeVerified && (codeModalOpen || verificationWaitingOpen || accountModalOpen)) {
+      setCodeModalOpen(false);
+      setVerificationWaitingOpen(false);
+      setAccountModalOpen(false);
+      setDetailsWindowOpen(true);
+      markOrderSelectedInUi(userId, shp.id, 'detail');
+      return;
+    }
+
+    // Surface Invalid Email modal if staff explicitly marks email as not_verified
     const emailJustRejected =
       prevShpId === shp.id &&
       prevEmailStatus !== 'not_verified' &&
@@ -1082,6 +1255,8 @@ export function CustomerOrderTrackingModal({
 
     if (emailJustRejected) {
       setAccountModalOpen(false);
+      setVerificationWaitingOpen(false);
+      setCodeModalOpen(false);
       setQueueModalOpen(false);
       setInvalidEmailModalOpen(true);
       return;
@@ -1131,7 +1306,7 @@ export function CustomerOrderTrackingModal({
       setQueueModalOpen(true);
       markOrderSelectedInUi(userId, shp.id, 'queue');
     }
-  }, [open, bundle, userId]);
+  }, [open, bundle, userId, codeModalOpen, verificationWaitingOpen, accountModalOpen]);
 
   useEffect(() => {
     if (!open || !isSupabaseConfigured || settings !== DEFAULT_SETTINGS_BUNDLE) {
@@ -1160,12 +1335,27 @@ export function CustomerOrderTrackingModal({
     }
   }, [paymentWaitingOpen, bundle]);
 
-  // Exact-deadline expiry refresh
+  // Exact-deadline expiry refresh + 1s live countdown tick for verification & waiting modals
   const isTerminal = isCustomerOrderTerminal(bundle);
   const hasShippingOrder = Boolean(bundle?.shipping_order);
   const correctionExpiresAt =
     bundle?.shipping_order?.correction_phase_expires_at ?? null;
   const correctionPhase = bundle?.shipping_order?.correction_phase ?? 'none';
+
+  useEffect(() => {
+    if (!open || !hasShippingOrder) return;
+    const now = Date.now();
+    setNowMs(now);
+
+    const shouldLiveTick =
+      verificationWaitingOpen || codeModalOpen || accountModalOpen;
+    if (!shouldLiveTick) return;
+
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [open, hasShippingOrder, verificationWaitingOpen, codeModalOpen, accountModalOpen]);
 
   useEffect(() => {
     if (!open || !hasShippingOrder) return;
@@ -1400,6 +1590,62 @@ export function CustomerOrderTrackingModal({
     bundle?.shipping_order ?? null,
     nowMs
   );
+  const verificationFlow = useMemo(() => {
+    void flowRevision;
+    return computeVerificationFlowState(bundle, nowMs);
+  }, [bundle, nowMs, flowRevision]);
+
+  // Automatically move from finished 5-minute Waiting Modal to 2-minute Code Entry Modal
+  useEffect(() => {
+    if (
+      !open ||
+      !bundle?.shipping_order ||
+      !verificationFlow.isPostEditWaiting ||
+      !verificationFlow.waitingTimer?.isExpired
+    ) {
+      return;
+    }
+    const shp = bundle.shipping_order;
+    completePostEditWaitingStage(
+      shp.id,
+      nowMs,
+      `${shp.id}:${shp.queue_pass_count}`
+    );
+    setFlowRevision((v) => v + 1);
+    setVerificationWaitingOpen(false);
+    setActionError(null);
+    setCodeModalOpen(true);
+    setDetailsWindowOpen(false);
+    markOrderSelectedInUi(userId, shp.id, 'code');
+  }, [
+    open,
+    bundle,
+    verificationFlow.isPostEditWaiting,
+    verificationFlow.waitingTimer?.isExpired,
+    nowMs,
+    userId,
+  ]);
+
+  // Automatically open standalone 3-option modal if final 2m timer expires while Code Modal is open
+  useEffect(() => {
+    if (
+      !open ||
+      !bundle?.shipping_order ||
+      !verificationFlow.isVerificationExhausted ||
+      !codeModalOpen
+    ) {
+      return;
+    }
+    const shp = bundle.shipping_order;
+    setCodeModalOpen(false);
+    setVerificationWaitingOpen(false);
+    setAccountModalOpen(false);
+    setDetailsWindowOpen(false);
+    setVerificationFailedError(null);
+    setVerificationFailedOpen(true);
+    markOrderSelectedInUi(userId, shp.id, 'verification_failed');
+  }, [open, bundle, verificationFlow.isVerificationExhausted, codeModalOpen, userId]);
+
   const stage = bundle
     ? getStageSummary(bundle, timerState.isExpired)
     : null;
@@ -1413,8 +1659,19 @@ export function CustomerOrderTrackingModal({
   const canResubmitPayment =
     !hasRefundHistory && canCustomerResubmitPayment(bundle);
   const canSubmitAccount =
-    !hasRefundHistory && canCustomerSubmitAccount(bundle, timerState);
+    !hasRefundHistory &&
+    (canCustomerSubmitAccount(bundle, timerState) ||
+      verificationFlow.canSubmitAccountDetails);
   const codeEligibility = canCustomerSubmitCode(bundle, timerState);
+  const canShowCodeModal = Boolean(
+    !hasRefundHistory &&
+      !verificationFlow.isVerificationExhausted &&
+      !verificationFlow.isQueueMissed &&
+      !verificationFlow.isCodeVerified &&
+      (codeEligibility.allowed ||
+        verificationFlow.isInPostSubmitCodeView ||
+        verificationFlow.pendingCodeAttempt)
+  );
   const activeCodeRound = getActiveCustomerCodeRound(
     bundle?.shipping_order ?? null
   );
@@ -1462,11 +1719,14 @@ export function CustomerOrderTrackingModal({
   const hasVisibleSubModal = Boolean(
     lookupModalOpen ||
       (queueModalOpen && isActiveQueueModalEligible) ||
+      (queueMissedModalOpen && verificationFlow.isQueueMissed) ||
       (resubmitModalOpen && canResubmitPayment) ||
       paymentWaitingOpen ||
       (accountModalOpen && canSubmitAccount) ||
       invalidEmailModalOpen ||
-      (codeModalOpen && codeEligibility.allowed) ||
+      (verificationWaitingOpen && verificationFlow.isPostEditWaiting) ||
+      (codeModalOpen && canShowCodeModal) ||
+      (verificationFailedOpen && !hasRefundHistory && !verificationFlow.isCodeVerified) ||
       refundConfirmOpen ||
       refundSubmittedOpen ||
       selectedRefund ||
@@ -1481,8 +1741,11 @@ export function CustomerOrderTrackingModal({
       return;
     }
     setQueueModalOpen(false);
+    setQueueMissedModalOpen(false);
     setAccountModalOpen(false);
+    setVerificationWaitingOpen(false);
     setCodeModalOpen(false);
+    setVerificationFailedOpen(false);
     setResubmitModalOpen(false);
     setDetailsWindowOpen(true);
     if (activeRef) {
@@ -1581,6 +1844,11 @@ export function CustomerOrderTrackingModal({
     setActionError(null);
     setAccountFormError(null);
     setInvalidEmailModalOpen(false);
+    setQueueModalOpen(false);
+    setQueueMissedModalOpen(false);
+    setVerificationWaitingOpen(false);
+    setCodeModalOpen(false);
+    setVerificationFailedOpen(false);
     if (bundle?.shipping_order) {
       setAccountEmail(bundle.shipping_order.customer_email ?? '');
       setAccountPlayerId(bundle.shipping_order.player_id ?? '');
@@ -1604,36 +1872,90 @@ export function CustomerOrderTrackingModal({
       return;
     }
 
+    const shp = bundle.shipping_order;
+    const now = Date.now();
+    const flowSnapshot = computeVerificationFlowState(bundle, now);
+
+    if (flowSnapshot.emailAttemptsRemaining <= 0) {
+      setAccountFormError(
+        'Maximum of 3 account details submission attempts reached.'
+      );
+      return;
+    }
+
+    const recorded = recordAccountDetailsSubmissionAttempt(
+      shp.id,
+      shp,
+      flowSnapshot.hasCodeFailure,
+      now
+    );
+    if (!recorded.allowed) {
+      setAccountFormError(
+        'Maximum of 3 account details submission attempts reached.'
+      );
+      return;
+    }
+    setFlowRevision((v) => v + 1);
+
     setSubmittingAction(true);
     try {
-      const updated = await submitCustomerShippingAccount({
-        shippingOrderId: bundle.shipping_order.id,
-        accessToken: activeToken,
-        customerEmail: accountEmail,
-        playerId: accountPlayerId || null,
-      });
-      setBundle(updated);
+      let latestBundle = bundle;
+      const backendAllowsAccountSubmit = canCustomerSubmitAccount(
+        bundle,
+        timerState
+      );
+
+      if (backendAllowsAccountSubmit) {
+        try {
+          latestBundle = await submitCustomerShippingAccount({
+            shippingOrderId: shp.id,
+            accessToken: activeToken,
+            customerEmail: accountEmail,
+            playerId: accountPlayerId || null,
+          });
+          setBundle(latestBundle);
+        } catch (err) {
+          const readable = toReadableCustomerOrderError(
+            err,
+            'Could not submit account email.'
+          );
+          if (/invalid email|valid email/i.test(readable)) {
+            setAccountModalOpen(false);
+            setInvalidEmailModalOpen(true);
+            return;
+          }
+          // If backend rejects stage because DB is awaiting staff email verification/migration,
+          // surface clear error if no code failure flow is active yet; otherwise allow UI stage preparation.
+          if (!flowSnapshot.hasCodeFailure && shp.email_verification_status === 'not_submitted') {
+            setAccountFormError(readable);
+            return;
+          }
+        }
+      }
+
+      const nextRef =
+        latestBundle.shipping_order?.id ?? latestBundle.payment_request.id;
       setAccountModalOpen(false);
       setInvalidEmailModalOpen(false);
-      setDetailsWindowOpen(true);
-      setActionSuccess('Account email submitted for staff verification.');
-      markOrderSelectedInUi(
-        userId,
-        updated.shipping_order?.id ?? updated.payment_request.id,
-        'detail'
-      );
-      refreshSavedList();
-    } catch (err) {
-      const readable = toReadableCustomerOrderError(
-        err,
-        'Could not submit account email.'
-      );
-      if (/email/i.test(readable)) {
-        setAccountModalOpen(false);
-        setInvalidEmailModalOpen(true);
+      setDetailsWindowOpen(false);
+
+      if (recorded.nextMode === 'waiting_5m') {
+        setCodeModalOpen(false);
+        setVerificationWaitingOpen(true);
+        markOrderSelectedInUi(userId, nextRef, 'waiting');
       } else {
-        setAccountFormError(readable);
+        ensureVerificationStageTimer(
+          shp.id,
+          'code_attempt_1',
+          now,
+          `${shp.id}:${shp.queue_pass_count}`
+        );
+        setFlowRevision((v) => v + 1);
+        setVerificationWaitingOpen(false);
+        setCodeModalOpen(true);
+        markOrderSelectedInUi(userId, nextRef, 'code');
       }
+      refreshSavedList();
     } finally {
       setSubmittingAction(false);
     }
@@ -1645,6 +1967,15 @@ export function CustomerOrderTrackingModal({
     setActionError(null);
     setActionSuccess(null);
 
+    const shp = bundle.shipping_order;
+    const liveFlow = computeVerificationFlowState(bundle, Date.now());
+    if (liveFlow.codeTimer?.isExpired) {
+      setActionError(
+        'This verification code window has expired. Please use the recovery options.'
+      );
+      return;
+    }
+
     const trimmedCode = codeInput.trim();
     if (!/^\d{6}$|^\d{8}$/.test(trimmedCode)) {
       setActionError(
@@ -1653,24 +1984,32 @@ export function CustomerOrderTrackingModal({
       return;
     }
 
+    if (!codeEligibility.allowed) {
+      setActionError(
+        codeEligibility.blockedReason ||
+          'Account details are saved, but live code submission requires backend verification readiness (Migration 016 / staff email approval).'
+      );
+      return;
+    }
+
     setSubmittingAction(true);
     try {
       const updated = await submitCustomerVerificationCode({
-        shippingOrderId: bundle.shipping_order.id,
+        shippingOrderId: shp.id,
         accessToken: activeToken,
         code: trimmedCode,
       });
       setBundle(updated);
       setCodeInput('');
-      setCodeModalOpen(false);
-      setDetailsWindowOpen(true);
+      setDetailsWindowOpen(false);
+      setCodeModalOpen(true);
       setActionSuccess(
-        'Verification code submitted for manual employee review.'
+        'Verification code submitted for review.'
       );
       markOrderSelectedInUi(
         userId,
         updated.shipping_order?.id ?? updated.payment_request.id,
-        'detail'
+        'code'
       );
       refreshSavedList();
     } catch (err) {
@@ -1682,26 +2021,43 @@ export function CustomerOrderTrackingModal({
     }
   };
 
-  const handleRequestNewQueue = async () => {
-    if (!bundle?.shipping_order || submittingAction || !canNewQueueNumber) {
+  const handleRequestNewQueue = async (
+    source: 'queue_missed' | 'verification_failed' | 'details' = 'details'
+  ) => {
+    if (!bundle?.shipping_order || submittingAction) {
+      return;
+    }
+    if (source === 'details' && !canNewQueueNumber) {
       return;
     }
     setActionError(null);
     setActionSuccess(null);
+    setQueueMissedError(null);
+    setVerificationFailedError(null);
     setSubmittingAction(true);
     try {
       const updated = await requestNewQueueNumber(
         bundle.shipping_order.id,
         activeToken
       );
+      const nextRef = updated.shipping_order?.id ?? updated.payment_request.id;
+      if (updated.shipping_order) {
+        resetVerificationFlowForNewQueue(
+          updated.shipping_order.id,
+          `${updated.shipping_order.id}:${updated.shipping_order.queue_pass_count}`
+        );
+        setFlowRevision((v) => v + 1);
+      }
       setBundle(updated);
+      setQueueMissedModalOpen(false);
+      setVerificationFailedOpen(false);
+      setDetailsWindowOpen(false);
       const assignedPos = updated.shipping_order?.queue_position;
       setActionSuccess(
         assignedPos
           ? `New queue number assigned: #${assignedPos}. You are back in the active queue.`
           : 'You have been placed back in the active queue.'
       );
-      const nextRef = updated.shipping_order?.id ?? updated.payment_request.id;
       if (assignedPos) {
         const updatedTimer = computeCustomerCorrectionTimer(
           updated.shipping_order ?? null,
@@ -1715,16 +2071,25 @@ export function CustomerOrderTrackingModal({
         setQueueModalOpen(true);
         markOrderSelectedInUi(userId, nextRef, 'queue');
       } else {
+        setDetailsWindowOpen(true);
         markOrderSelectedInUi(userId, nextRef, 'detail');
       }
       refreshSavedList();
     } catch (err) {
-      setActionError(
-        toReadableCustomerOrderError(
-          err,
-          'Could not request a new queue number.'
-        )
+      const readable = toReadableCustomerOrderError(
+        err,
+        'Could not request a new queue number.'
       );
+      const friendlyMsg = /queue turn has passed|passed_once/i.test(readable)
+        ? 'Reassigning a new queue number after verification failure requires the database update (Migration 016). Your payment and order data remain safely preserved.'
+        : readable;
+      if (source === 'queue_missed') {
+        setQueueMissedError(friendlyMsg);
+      } else if (source === 'verification_failed') {
+        setVerificationFailedError(friendlyMsg);
+      } else {
+        setActionError(friendlyMsg);
+      }
     } finally {
       setSubmittingAction(false);
     }
@@ -1749,6 +2114,7 @@ export function CustomerOrderTrackingModal({
       setBundle(updated);
       setRefundConfirmOpen(false);
       setRefundReturnToAccount(false);
+      setRefundReturnToFailed(false);
       // Never persist confirmation/success steps — restoring always opens live order detail
       markOrderSelectedInUi(
         userId,
@@ -1802,8 +2168,16 @@ export function CustomerOrderTrackingModal({
         bundle.shipping_order?.queue_bucket === 'active' &&
         !isCustomerOrderTerminal(bundle) &&
         bundle.refund_requests.length === 0;
+      const returnModal = supportReturnToModal;
       setSupportReturnToQueue(false);
-      if (shouldReturnToQueue) {
+      setSupportReturnToModal(null);
+      if (returnModal === 'verification_failed') {
+        setVerificationFailedOpen(true);
+        markOrderSelectedInUi(userId, nextRef, 'verification_failed');
+      } else if (returnModal === 'queue_missed') {
+        setQueueMissedModalOpen(true);
+        markOrderSelectedInUi(userId, nextRef, 'queue_missed');
+      } else if (shouldReturnToQueue) {
         setQueueModalMode('verified');
         setQueueModalOpen(true);
         markOrderSelectedInUi(userId, nextRef, 'queue');
@@ -1892,16 +2266,23 @@ export function CustomerOrderTrackingModal({
     setDetailsWindowOpen(true);
     setReturnToQueueOnCloseDetails(false);
     setSupportReturnToQueue(false);
+    setSupportReturnToModal(null);
     setQueueModalOpen(false);
     setQueueModalMode('verified');
+    setQueueMissedModalOpen(false);
+    setQueueMissedError(null);
     setResubmitModalOpen(false);
     setPaymentWaitingOpen(false);
     setAccountModalOpen(false);
     setInvalidEmailModalOpen(false);
     setAccountFormError(null);
+    setVerificationWaitingOpen(false);
     setCodeModalOpen(false);
+    setVerificationFailedOpen(false);
+    setVerificationFailedError(null);
     setRefundConfirmOpen(false);
     setRefundReturnToAccount(false);
+    setRefundReturnToFailed(false);
     setRefundSubmittedOpen(false);
     setSelectedRefundId(null);
     setRefundModalError(null);
@@ -1910,6 +2291,9 @@ export function CustomerOrderTrackingModal({
     prevShippingOrderIdRef.current = null;
     prevQueuePositionRef.current = null;
     prevEmailStatusRef.current = null;
+    prevCodePendingRef.current = false;
+    prevQueuePassStatusRef.current = null;
+    prevExhaustedRef.current = false;
     if (user && isSupabaseConfigured) {
       void refreshAccountHistory();
     }
@@ -1919,14 +2303,15 @@ export function CustomerOrderTrackingModal({
   const showCodeSection = Boolean(
     !hasRefundHistory &&
       bundle?.shipping_order &&
-      bundle.shipping_order.email_verification_status ===
-        'verified_successfully' &&
-      (bundle.shipping_order.status === 'awaiting_verification_code' ||
-        bundle.shipping_order.status === 'verifying_code' ||
-        bundle.shipping_order.status === 'code_not_verified' ||
-        bundle.shipping_order.code_rounds.length > 0) &&
       bundle.shipping_order.status !== 'completed' &&
-      bundle.shipping_order.status !== 'refunded'
+      bundle.shipping_order.status !== 'refunded' &&
+      (canShowCodeModal ||
+        (bundle.shipping_order.email_verification_status ===
+          'verified_successfully' &&
+          (bundle.shipping_order.status === 'awaiting_verification_code' ||
+            bundle.shipping_order.status === 'verifying_code' ||
+            bundle.shipping_order.status === 'code_not_verified' ||
+            bundle.shipping_order.code_rounds.length > 0)))
   );
 
   const activeOrderRef =
@@ -2502,13 +2887,11 @@ export function CustomerOrderTrackingModal({
 
                   <div className="col-span-2 sm:col-span-1 rounded-2xl border border-black/[0.08] bg-white px-3.5 py-2.5">
                     <p className="text-[11px] text-[#6B7280]">
-                      Code Attempts
+                      Verification Attempts
                     </p>
                     <p className="text-sm font-bold text-[#111827] tabular-nums">
-                      {bundle.shipping_order.total_code_attempts_used} / 12
-                      {bundle.shipping_order.active_code_round > 0
-                        ? ` (R${bundle.shipping_order.active_code_round}/3)`
-                        : ''}
+                      Code {Math.min(MAX_CODE_ATTEMPTS, bundle.shipping_order.total_code_attempts_used)} / {MAX_CODE_ATTEMPTS} · Details{' '}
+                      {verificationFlow.emailAttemptsUsed} / 3
                     </p>
                   </div>
                 </div>
@@ -2533,46 +2916,45 @@ export function CustomerOrderTrackingModal({
                         {bundle.shipping_order.queue_pass_status ===
                         'new_number_requested'
                           ? 'Your order is queued for a new position in the active queue.'
-                          : 'Your payment is already verified. Choose whether to get a new queue number or request a refund.'}
+                          : 'Your payment is already verified. Choose whether to get a new queue number or contact support.'}
                       </p>
                     </div>
                   </div>
 
-                  {(canNewQueueNumber || canRefund) && (
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      {canNewQueueNumber && (
-                        <button
-                          type="button"
-                          disabled={submittingAction}
-                          onClick={() => void handleRequestNewQueue()}
-                          className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D97706] hover:bg-[#B45309] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
-                        >
-                          {submittingAction ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <RotateCcw className="w-4 h-4" />
-                          )}
-                          <span>Get a New Queue Number</span>
-                        </button>
-                      )}
-
-                      {canRefund && (
-                        <button
-                          type="button"
-                          disabled={submittingAction}
-                          onClick={() => {
-                            setRefundModalError(null);
-                            setRefundReturnToAccount(false);
-                            setRefundConfirmOpen(true);
-                          }}
-                          className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors shadow-[0_2px_8px_rgba(217,4,41,0.2)]"
-                        >
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {canNewQueueNumber && (
+                      <button
+                        type="button"
+                        disabled={submittingAction}
+                        onClick={() => void handleRequestNewQueue('details')}
+                        className="w-full sm:w-auto min-h-[42px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
+                      >
+                        {submittingAction ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
                           <RotateCcw className="w-4 h-4" />
-                          <span>Request Refund</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
+                        )}
+                        <span>Get a New Number</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={submittingAction}
+                      onClick={() => {
+                        setActionError(null);
+                        setSupportContext('shipping_queue_passed');
+                        setSupportModalOpen(true);
+                        if (activeRef) {
+                          markOrderSelectedInUi(userId, activeRef, 'support');
+                        }
+                      }}
+                      className="w-full sm:w-auto min-h-[42px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <HelpCircle className="w-4 h-4 text-[#D90429]" />
+                      <span>Help</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -2791,10 +3173,33 @@ export function CustomerOrderTrackingModal({
                     </div>
                   )}
 
-                  {codeEligibility.allowed ? (
+                  {canShowCodeModal ? (
                     <button
                       type="button"
                       onClick={() => {
+                        if (verificationFlow.isPostEditWaiting) {
+                          setVerificationWaitingOpen(true);
+                          if (activeRef) {
+                            markOrderSelectedInUi(userId, activeRef, 'waiting');
+                          }
+                          return;
+                        }
+                        if (bundle.shipping_order) {
+                          const k =
+                            verificationFlow.codeTimer?.key ??
+                            (verificationFlow.activeCodeAttempt === 3
+                              ? 'code_attempt_3'
+                              : verificationFlow.activeCodeAttempt === 2
+                                ? 'code_attempt_2'
+                                : 'code_attempt_1');
+                          ensureVerificationStageTimer(
+                            bundle.shipping_order.id,
+                            k,
+                            Date.now(),
+                            `${bundle.shipping_order.id}:${bundle.shipping_order.queue_pass_count}`
+                          );
+                          setFlowRevision((v) => v + 1);
+                        }
                         setActionError(null);
                         setCodeModalOpen(true);
                         if (activeRef) {
@@ -2804,7 +3209,26 @@ export function CustomerOrderTrackingModal({
                       className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
                     >
                       <KeyRound className="w-4 h-4" />
-                      <span>Enter Verification Code</span>
+                      <span>
+                        {verificationFlow.isPostEditWaiting
+                          ? 'Open Processing Wait'
+                          : 'Enter Verification Code'}
+                      </span>
+                    </button>
+                  ) : verificationFlow.isVerificationExhausted ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVerificationFailedError(null);
+                        setVerificationFailedOpen(true);
+                        if (activeRef) {
+                          markOrderSelectedInUi(userId, activeRef, 'verification_failed');
+                        }
+                      }}
+                      className="w-full sm:w-auto min-h-[42px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display text-xs sm:text-sm font-bold whitespace-nowrap inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <AlertCircle className="w-4 h-4" />
+                      <span>Open Recovery Options</span>
                     </button>
                   ) : codeEligibility.blockedReason ? (
                     <p className="text-xs text-[#4B5563] bg-[#FAFAFB] rounded-xl px-3 py-2.5 border border-black/[0.06]">
@@ -3071,6 +3495,7 @@ export function CustomerOrderTrackingModal({
           setQueueModalOpen(false);
           setActionError(null);
           setSupportReturnToQueue(!detailsWindowOpen);
+          setSupportReturnToModal(null);
           setSupportModalOpen(true);
           if (activeRef) {
             markOrderSelectedInUi(userId, activeRef, 'support');
@@ -3079,6 +3504,34 @@ export function CustomerOrderTrackingModal({
         onOpenAccountDetails={() => {
           setQueueModalOpen(false);
           openAccountModal();
+        }}
+      />
+
+      <QueueMissedModal
+        open={open && queueMissedModalOpen && verificationFlow.isQueueMissed}
+        queuePassCount={bundle?.shipping_order?.queue_pass_count ?? 1}
+        submitting={submittingAction}
+        error={queueMissedError}
+        onRequestNewNumber={() => void handleRequestNewQueue('queue_missed')}
+        onOpenHelp={() => {
+          setQueueMissedModalOpen(false);
+          setActionError(null);
+          setSupportContext('shipping_queue_passed');
+          setSupportReturnToModal('queue_missed');
+          setSupportModalOpen(true);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'support');
+          }
+        }}
+        onClose={() => {
+          setQueueMissedModalOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
         }}
       />
 
@@ -3124,6 +3577,9 @@ export function CustomerOrderTrackingModal({
         }}
         onChangePlayerId={setAccountPlayerId}
         shippingOrder={bundle?.shipping_order ?? null}
+        attemptsUsed={verificationFlow.emailAttemptsUsed}
+        attemptsRemaining={verificationFlow.emailAttemptsRemaining}
+        hasCodeFailure={verificationFlow.hasCodeFailure}
         submitting={submittingAction}
         error={accountFormError}
         canRequestRefund={canRefund}
@@ -3131,6 +3587,7 @@ export function CustomerOrderTrackingModal({
           if (!canRefund || submittingAction) return;
           setRefundModalError(null);
           setRefundReturnToAccount(true);
+          setRefundReturnToFailed(false);
           setAccountModalOpen(false);
           setRefundConfirmOpen(true);
         }}
@@ -3165,22 +3622,54 @@ export function CustomerOrderTrackingModal({
         }}
       />
 
+      <VerificationWaitingModal
+        open={
+          open && verificationWaitingOpen && verificationFlow.isPostEditWaiting
+        }
+        timer={verificationFlow.waitingTimer}
+        customerEmail={accountEmail || bundle?.shipping_order?.customer_email}
+        onBackToDetails={
+          verificationFlow.canSubmitAccountDetails
+            ? () => {
+                setVerificationWaitingOpen(false);
+                openAccountModal();
+              }
+            : undefined
+        }
+        onClose={() => {
+          setVerificationWaitingOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+      />
+
       <VerificationCodeModal
-        open={open && codeModalOpen && codeEligibility.allowed}
+        open={open && codeModalOpen && canShowCodeModal}
         codeInput={codeInput}
         onChangeCode={setCodeInput}
+        activeAttempt={verificationFlow.activeCodeAttempt}
+        stageTimer={verificationFlow.codeTimer}
+        isPendingStaffReview={verificationFlow.pendingCodeAttempt}
+        isPostEditTwoMin={
+          verificationFlow.codeTimer?.key === 'post_edit_code'
+        }
+        backendRequiresEmailApproval={Boolean(
+          bundle?.shipping_order &&
+            bundle.shipping_order.email_verification_status !==
+              'verified_successfully'
+        )}
         activeCodeRound={activeCodeRound}
         shippingOrder={bundle?.shipping_order ?? null}
         submitting={submittingAction}
         error={actionError}
         onBack={() => {
           setCodeModalOpen(false);
-          if (!detailsWindowOpen) {
-            setDetailsWindowOpen(true);
-          }
-          if (activeRef) {
-            markOrderSelectedInUi(userId, activeRef, 'detail');
-          }
+          openAccountModal();
         }}
         onClose={() => {
           setCodeModalOpen(false);
@@ -3195,6 +3684,49 @@ export function CustomerOrderTrackingModal({
         onSubmit={(e) => void handleSubmitCode(e)}
       />
 
+      <VerificationFailedModal
+        open={
+          open &&
+          verificationFailedOpen &&
+          !hasRefundHistory &&
+          !verificationFlow.isCodeVerified
+        }
+        reason={verificationFlow.exhaustedReason}
+        submitting={submittingAction}
+        error={verificationFailedError}
+        onRequestNewQueue={() =>
+          void handleRequestNewQueue('verification_failed')
+        }
+        onRequestRefund={() => {
+          setVerificationFailedError(null);
+          setRefundModalError(null);
+          setRefundReturnToAccount(false);
+          setRefundReturnToFailed(true);
+          setVerificationFailedOpen(false);
+          setRefundConfirmOpen(true);
+        }}
+        onOpenHelp={() => {
+          setVerificationFailedOpen(false);
+          setActionError(null);
+          setSupportContext('code_verification');
+          setSupportReturnToModal('verification_failed');
+          setSupportModalOpen(true);
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'support');
+          }
+        }}
+        onClose={() => {
+          setVerificationFailedOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
+            return;
+          }
+          if (activeRef) {
+            markOrderSelectedInUi(userId, activeRef, 'detail');
+          }
+        }}
+      />
+
       <RefundConfirmModal
         open={open && refundConfirmOpen}
         submitting={submittingAction}
@@ -3202,7 +3734,13 @@ export function CustomerOrderTrackingModal({
         onCancel={() => {
           setRefundConfirmOpen(false);
           setRefundModalError(null);
-          if (refundReturnToAccount) {
+          if (refundReturnToFailed) {
+            setRefundReturnToFailed(false);
+            setVerificationFailedOpen(true);
+            if (activeRef) {
+              markOrderSelectedInUi(userId, activeRef, 'verification_failed');
+            }
+          } else if (refundReturnToAccount) {
             setRefundReturnToAccount(false);
             setAccountModalOpen(true);
             if (activeRef) {
@@ -3254,6 +3792,22 @@ export function CustomerOrderTrackingModal({
         error={actionError}
         onClose={() => {
           setSupportModalOpen(false);
+          const returnTarget = supportReturnToModal;
+          setSupportReturnToModal(null);
+          if (returnTarget === 'verification_failed') {
+            setVerificationFailedOpen(true);
+            if (activeRef) {
+              markOrderSelectedInUi(userId, activeRef, 'verification_failed');
+            }
+            return;
+          }
+          if (returnTarget === 'queue_missed') {
+            setQueueMissedModalOpen(true);
+            if (activeRef) {
+              markOrderSelectedInUi(userId, activeRef, 'queue_missed');
+            }
+            return;
+          }
           if (
             supportReturnToQueue &&
             !detailsWindowOpen &&

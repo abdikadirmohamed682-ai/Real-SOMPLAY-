@@ -430,6 +430,150 @@ export function computeCodeRoundsSummary(
   };
 }
 
+export const STAFF_MAX_CODE_ATTEMPTS = 3;
+
+export const STAFF_CODE_ATTEMPT_WINDOWS: Array<{
+  attempt: 1 | 2 | 3;
+  label: string;
+  durationLabel: string;
+  durationSeconds: number;
+}> = [
+  {
+    attempt: 1,
+    label: 'Attempt 1',
+    durationLabel: '5:00',
+    durationSeconds: 300,
+  },
+  {
+    attempt: 2,
+    label: 'Attempt 2',
+    durationLabel: '5:00',
+    durationSeconds: 300,
+  },
+  {
+    attempt: 3,
+    label: 'Attempt 3',
+    durationLabel: '2:00',
+    durationSeconds: 120,
+  },
+];
+
+export interface StaffVerificationStageItem {
+  attempt: 1 | 2 | 3;
+  label: string;
+  durationLabel: string;
+  state: 'done_failed' | 'verified' | 'active_pending' | 'active_waiting' | 'upcoming';
+}
+
+export interface StaffVerificationFlowSummary {
+  activeAttempt: 1 | 2 | 3;
+  attemptsUsed: number;
+  failedAttemptsCount: number;
+  hasPendingAttempt: boolean;
+  isCodeVerified: boolean;
+  isThreeAttemptsExhausted: boolean;
+  canReviewPendingCode: boolean;
+  currentWindowLabel: string;
+  stages: StaffVerificationStageItem[];
+}
+
+export function computeStaffVerificationFlowSummary(
+  item: Pick<
+    ShippingQueueItem,
+    | 'queue_bucket'
+    | 'status'
+    | 'email_verification_status'
+    | 'active_code_round'
+    | 'total_code_attempts_used'
+  >,
+  attempts?: ShippingCodeAttemptItem[]
+): StaffVerificationFlowSummary {
+  const hasPendingAttempt =
+    item.status === 'verifying_code' ||
+    Boolean(
+      attempts?.some((a) => a.verification_result === 'pending_employee_review')
+    );
+
+  const isCodeVerified =
+    item.status === 'topup_in_progress' ||
+    item.status === 'completed' ||
+    Boolean(
+      attempts?.some((a) => a.verification_result === 'verified_successfully')
+    );
+
+  const rawUsed = Math.max(0, item.total_code_attempts_used);
+  const failedAttemptsCount = Math.max(
+    0,
+    hasPendingAttempt ? rawUsed - 1 : rawUsed
+  );
+
+  const isThreeAttemptsExhausted = Boolean(
+    !isCodeVerified &&
+      !hasPendingAttempt &&
+      failedAttemptsCount >= STAFF_MAX_CODE_ATTEMPTS
+  );
+
+  const activeAttempt: 1 | 2 | 3 =
+    failedAttemptsCount >= 2 || (hasPendingAttempt && rawUsed >= 3)
+      ? 3
+      : failedAttemptsCount === 1 || (hasPendingAttempt && rawUsed === 2)
+        ? 2
+        : 1;
+
+  const canReviewPendingCode = Boolean(
+    item.queue_bucket === 'active' &&
+      item.status === 'verifying_code' &&
+      !isThreeAttemptsExhausted &&
+      rawUsed <= STAFF_MAX_CODE_ATTEMPTS
+  );
+
+  const activeMeta =
+    STAFF_CODE_ATTEMPT_WINDOWS.find((w) => w.attempt === activeAttempt) ??
+    STAFF_CODE_ATTEMPT_WINDOWS[0];
+
+  const currentWindowLabel = isCodeVerified
+    ? 'Verified'
+    : isThreeAttemptsExhausted
+      ? 'Exhausted (3/3)'
+      : `${activeMeta.label} · ${activeMeta.durationLabel}`;
+
+  const stages: StaffVerificationStageItem[] = STAFF_CODE_ATTEMPT_WINDOWS.map(
+    (win) => {
+      let state: StaffVerificationStageItem['state'] = 'upcoming';
+      if (isCodeVerified && win.attempt === activeAttempt) {
+        state = 'verified';
+      } else if (win.attempt <= failedAttemptsCount) {
+        state = 'done_failed';
+      } else if (isThreeAttemptsExhausted) {
+        state = 'done_failed';
+      } else if (win.attempt === activeAttempt) {
+        state = hasPendingAttempt ? 'active_pending' : 'active_waiting';
+      }
+      return {
+        attempt: win.attempt,
+        label: win.label,
+        durationLabel: win.durationLabel,
+        state,
+      };
+    }
+  );
+
+  return {
+    activeAttempt,
+    attemptsUsed: Math.min(STAFF_MAX_CODE_ATTEMPTS, rawUsed),
+    failedAttemptsCount: Math.min(
+      STAFF_MAX_CODE_ATTEMPTS,
+      failedAttemptsCount
+    ),
+    hasPendingAttempt,
+    isCodeVerified,
+    isThreeAttemptsExhausted,
+    canReviewPendingCode,
+    currentWindowLabel,
+    stages,
+  };
+}
+
 function normalizeQueueItem(raw: Record<string, unknown>): ShippingQueueItem {
   return {
     id: String(raw.id ?? ''),

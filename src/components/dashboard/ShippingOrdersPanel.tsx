@@ -29,6 +29,7 @@ import {
   completeShippingOrder,
   computeCodeRoundsSummary,
   computeCorrectionTimerState,
+  computeStaffVerificationFlowSummary,
   CORRECTION_CYCLE_STAGES,
   flagExpiredCorrectionTimer,
   getAvailableCorrectionWindowPhases,
@@ -40,6 +41,7 @@ import {
   manageShippingQueue,
   openNextCodeRound,
   setCorrectionWindow,
+  STAFF_MAX_CODE_ATTEMPTS,
   subscribeToShippingSyncSignals,
   toReadableShippingError,
   TOTAL_CORRECTION_CYCLE_SECONDS,
@@ -1067,6 +1069,10 @@ export function ShippingOrdersPanel({
                 row,
                 isSelected ? detail?.code_attempts : undefined
               );
+              const verifFlow = computeStaffVerificationFlowSummary(
+                row,
+                isSelected ? detail?.code_attempts : undefined
+              );
 
               return (
                 <div key={row.id} className="p-4 space-y-3">
@@ -1174,20 +1180,27 @@ export function ShippingOrdersPanel({
 
                     <div>
                       <p className="text-[11px] text-[#6B7280]">
-                        Code Rounds (5+5+2 = 12)
+                        Code Sequence (5m · 5m · 2m)
                       </p>
-                      <p className="font-semibold text-[#111827] mt-0.5 tabular-nums">
-                        {codeSummary.activeRound === 0
-                          ? 'Round 0/3 · Not opened'
-                          : `Round ${codeSummary.activeRound}/3 · ${codeSummary.roundAttemptsUsed}/${codeSummary.roundMaxAttempts} used (${codeSummary.roundAttemptsRemaining} left)`}
+                      <p
+                        className={`font-semibold mt-0.5 tabular-nums ${
+                          verifFlow.isThreeAttemptsExhausted
+                            ? 'text-[#B91C1C]'
+                            : verifFlow.isCodeVerified
+                              ? 'text-emerald-700'
+                              : 'text-[#111827]'
+                        }`}
+                      >
+                        {verifFlow.isThreeAttemptsExhausted
+                          ? `3/${STAFF_MAX_CODE_ATTEMPTS} Failed · Exhausted`
+                          : verifFlow.isCodeVerified
+                            ? `Verified · Attempt ${verifFlow.activeAttempt}/${STAFF_MAX_CODE_ATTEMPTS}`
+                            : `Attempt ${verifFlow.activeAttempt}/${STAFF_MAX_CODE_ATTEMPTS} · ${verifFlow.currentWindowLabel}`}
                       </p>
-                      {codeSummary.activeRound > 0 && (
-                        <p className="text-[11px] text-[#6B7280] tabular-nums">
-                          Total {codeSummary.totalAttemptsUsed}/
-                          {TOTAL_MAX_CODE_ATTEMPTS} used ·{' '}
-                          {codeSummary.totalAttemptsRemaining} remaining
-                        </p>
-                      )}
+                      <p className="text-[11px] text-[#6B7280] tabular-nums">
+                        DB Round {codeSummary.activeRound}/3 ·{' '}
+                        {codeSummary.totalAttemptsUsed} total logged
+                      </p>
                     </div>
 
                     <div>
@@ -1583,11 +1596,67 @@ export function ShippingOrdersPanel({
                             </div>
                           )}
 
-                          {/* Verification Code Rounds & Attempts History (5 + 5 + 2 = 12) */}
-                          <div className="space-y-2.5 pt-2 border-t border-black/[0.06]">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
+                          {/* Synced 3-Attempt Verification Flow (5m -> 5m -> 2m) + Legacy DB Rounds */}
+                          <div className="space-y-3 pt-2 border-t border-black/[0.06]">
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs font-bold text-[#111827]">
+                                  Customer Verification Sequence (3 Attempts · 5m → 5m → 2m)
+                                </p>
+                                <p className="text-[11px] font-semibold text-[#374151] tabular-nums">
+                                  {verifFlow.currentWindowLabel}
+                                </p>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] tabular-nums">
+                                {verifFlow.stages.map((stg) => (
+                                  <div
+                                    key={stg.attempt}
+                                    className={`rounded-xl border px-3 py-2 ${
+                                      stg.state === 'verified'
+                                        ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900'
+                                        : stg.state === 'active_pending'
+                                          ? 'border-blue-300 bg-blue-50/70 text-blue-900'
+                                          : stg.state === 'active_waiting'
+                                            ? 'border-[#D90429] bg-red-50/40 text-[#111827]'
+                                            : stg.state === 'done_failed'
+                                              ? 'border-red-200 bg-red-50/60 text-[#B91C1C]'
+                                              : 'border-black/[0.06] bg-white text-[#6B7280]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-bold">
+                                        {stg.label}
+                                      </span>
+                                      <span className="font-mono font-bold">
+                                        {stg.durationLabel}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10.5px] mt-0.5">
+                                      {stg.state === 'verified'
+                                        ? 'Verified Successfully'
+                                        : stg.state === 'active_pending'
+                                          ? 'Pending Staff Review'
+                                          : stg.state === 'active_waiting'
+                                            ? 'Current Active Stage'
+                                            : stg.state === 'done_failed'
+                                              ? 'Not Verified'
+                                              : 'Upcoming Stage'}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+
+                              {verifFlow.isThreeAttemptsExhausted && (
+                                <p className="text-xs font-bold text-[#B91C1C]">
+                                  Verification Failed (3/3 attempts exhausted). Further code reviews are blocked in this cycle — awaiting customer recovery (New Queue / Refund / Help) or staff move to Incomplete / Frozen / Support.
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/[0.05]">
                               <p className="text-xs font-bold text-[#111827]">
-                                Verification Code Rounds (5 + 5 + 2 = 12)
+                                Live DB Code Rounds (5 + 5 + 2 = 12)
                               </p>
                               <p className="text-[11px] text-[#6B7280] tabular-nums">
                                 Round {codeSummary.activeRound}/3 ·{' '}
@@ -1649,7 +1718,7 @@ export function ShippingOrdersPanel({
 
                             {codeSummary.all12AttemptsExhausted && (
                               <p className="text-xs font-bold text-[#B91C1C]">
-                                All 12 verification code attempts (5 + 5 + 2)
+                                All 12 legacy DB verification code attempts (5 + 5 + 2)
                                 are exhausted. Move to Incomplete, Frozen, or
                                 Escalate to Support.
                               </p>
@@ -1885,10 +1954,9 @@ export function ShippingOrdersPanel({
                                     </>
                                   )}
 
-                                {/* Code Attempt Verification */}
+                                {/* Code Attempt Verification (UI guarded to max 3 attempts) */}
                                 {caps.canVerifyCode &&
-                                  row.queue_bucket === 'active' &&
-                                  row.status === 'verifying_code' &&
+                                  verifFlow.canReviewPendingCode &&
                                   !timerState.isLateActionBlocked &&
                                   (isAdmin || !isLockedByOther) && (
                                     <>
@@ -1936,6 +2004,15 @@ export function ShippingOrdersPanel({
                                         <span>Code Not Verified</span>
                                       </button>
                                     </>
+                                  )}
+
+                                {caps.canVerifyCode &&
+                                  row.queue_bucket === 'active' &&
+                                  row.status === 'verifying_code' &&
+                                  !verifFlow.canReviewPendingCode && (
+                                    <span className="text-xs font-bold text-[#B91C1C]">
+                                      Blocked: 3-attempt code review limit reached in updated UI flow.
+                                    </span>
                                   )}
 
                                 {/* Open Next Code Round (5 + 5 + 2 — explicit employee decision only) */}

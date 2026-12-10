@@ -2,7 +2,10 @@ export type PersistedOrderStep =
   | 'inbox'
   | 'detail'
   | 'account'
+  | 'waiting'
   | 'code'
+  | 'verification_failed'
+  | 'queue_missed'
   | 'resubmit'
   | 'queue'
   | 'refund_status'
@@ -23,7 +26,10 @@ const VALID_STEPS = new Set<PersistedOrderStep>([
   'inbox',
   'detail',
   'account',
+  'waiting',
   'code',
+  'verification_failed',
+  'queue_missed',
   'resubmit',
   'queue',
   'refund_status',
