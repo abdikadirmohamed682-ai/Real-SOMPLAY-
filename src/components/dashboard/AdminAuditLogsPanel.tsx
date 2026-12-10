@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -14,6 +14,15 @@ import {
   type SystemAuditEntityType,
   type SystemAuditLogRecord,
 } from '../../services/auditLogs';
+import {
+  createCoalescedAsyncRunner,
+  subscribeToAllOrderSyncSignals,
+  subscribeToRealtimeCatchUp,
+  type CoalescedAsyncRunner,
+} from '../../services/dashboardRealtime';
+import { subscribeToStaffWorkSessions } from '../../services/storeManagement';
+import { subscribeToStoreOrdersRealtime } from '../../services/storeOrders';
+import { subscribeToStoreProducts } from '../../services/storeProducts';
 
 interface AdminAuditLogsPanelProps {
   isAdmin?: boolean;
@@ -36,7 +45,7 @@ export function AdminAuditLogsPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadLogs = useCallback(
+  const loadLogsRaw = useCallback(
     async (silent = false) => {
       if (!isAdmin) {
         setLogs([]);
@@ -65,9 +74,65 @@ export function AdminAuditLogsPanel({
     [appliedEntityId, entityType, isAdmin, limit]
   );
 
+  const loadLogsRawRef = useRef(loadLogsRaw);
+  loadLogsRawRef.current = loadLogsRaw;
+
+  const silentRunnerRef = useRef<CoalescedAsyncRunner | null>(null);
+
   useEffect(() => {
-    void loadLogs(false);
-  }, [loadLogs]);
+    const runner = createCoalescedAsyncRunner(() =>
+      loadLogsRawRef.current(true)
+    );
+    silentRunnerRef.current = runner;
+    return () => {
+      runner.cancel();
+      if (silentRunnerRef.current === runner) {
+        silentRunnerRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadLogs = useCallback((silent = false) => {
+    if (silent && silentRunnerRef.current) {
+      return silentRunnerRef.current.trigger();
+    }
+    return loadLogsRawRef.current(false);
+  }, []);
+
+  useEffect(() => {
+    void loadLogsRaw(false);
+  }, [loadLogsRaw]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const triggerSilent = () => {
+      void loadLogs(true);
+    };
+    const unsubSignals = subscribeToAllOrderSyncSignals(triggerSilent);
+    const unsubOrders = subscribeToStoreOrdersRealtime(triggerSilent);
+    const unsubProducts = subscribeToStoreProducts(triggerSilent);
+    const unsubSessions = subscribeToStaffWorkSessions(triggerSilent);
+    const unsubCatchUp = subscribeToRealtimeCatchUp(triggerSilent);
+
+    const fallbackIntervalId = window.setInterval(() => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      triggerSilent();
+    }, 20_000);
+
+    return () => {
+      unsubSignals();
+      unsubOrders();
+      unsubProducts();
+      unsubSessions();
+      unsubCatchUp();
+      window.clearInterval(fallbackIntervalId);
+    };
+  }, [isAdmin, loadLogs]);
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

@@ -63,8 +63,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loadedProfileUserIdRef = useRef<string | null>(null);
 
   const loadProfileForUser = useCallback(
-    async (authUser: User, options?: { force?: boolean }) => {
+    async (
+      authUser: User,
+      options?: { force?: boolean; silent?: boolean }
+    ) => {
       const force = options?.force ?? false;
+      const silent = options?.silent ?? false;
       if (!force && inFlightProfileRef.current?.userId === authUser.id) {
         return inFlightProfileRef.current.promise;
       }
@@ -83,7 +87,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           loadedProfileUserIdRef.current = authUser.id;
           setProfile(userProfile);
         } catch {
-          setProfile(null);
+          if (!silent) {
+            setProfile(null);
+          }
         } finally {
           if (inFlightProfileRef.current?.userId === authUser.id) {
             inFlightProfileRef.current = null;
@@ -190,19 +196,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loadProfileForUser]);
 
-  // Update real last_seen_at presence timestamp periodically while signed in and visible
+  const lastProfileSyncAtRef = useRef<number>(0);
+
+  // Update real last_seen_at presence timestamp and keep permissions/role synced silently
   useEffect(() => {
     if (!user || !isSupabaseConfigured) return;
+
+    const syncPresenceAndProfile = (syncProfile: boolean) => {
+      if (document.visibilityState === 'hidden') return;
+      void touchLastSeen(user.id);
+      if (syncProfile) {
+        const now = Date.now();
+        if (now - lastProfileSyncAtRef.current >= 5_000) {
+          lastProfileSyncAtRef.current = now;
+          void loadProfileForUser(user, { force: true, silent: true });
+        }
+      }
+    };
+
     if (document.visibilityState !== 'hidden') {
       void touchLastSeen(user.id);
     }
-    const interval = window.setInterval(() => {
-      if (document.visibilityState !== 'hidden') {
-        void touchLastSeen(user.id);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncPresenceAndProfile(true);
       }
+    };
+    const onFocus = () => syncPresenceAndProfile(true);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+
+    const interval = window.setInterval(() => {
+      syncPresenceAndProfile(true);
     }, 60_000);
-    return () => window.clearInterval(interval);
-  }, [user]);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(interval);
+    };
+  }, [user, loadProfileForUser]);
 
   const refreshProfile = useCallback(async () => {
     if (!user) return;

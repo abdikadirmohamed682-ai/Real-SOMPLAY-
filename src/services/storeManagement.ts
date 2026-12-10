@@ -5,6 +5,7 @@ import {
   requireSupabase,
   supabase,
 } from '../lib/supabase';
+import { createManagedRealtimeSubscription } from './dashboardRealtime';
 import type {
   EmployeeAccount,
   PaymentConfigSettings,
@@ -33,8 +34,10 @@ export const DEFAULT_STAFF_PERMISSIONS: StaffPermissions = {
   can_view_audit_logs: false,
 };
 
-export const DEFAULT_WHATSAPP_SUPPORT_URL =
+export const CUSTOMER_HELP_WHATSAPP_URL =
   'https://wa.me/message/X4WU6UTJLK2ID1';
+
+export const DEFAULT_WHATSAPP_SUPPORT_URL = CUSTOMER_HELP_WHATSAPP_URL;
 
 export function isValidWhatsAppSupportUrl(value: string): boolean {
   const clean = value.trim();
@@ -701,4 +704,51 @@ export function formatDurationMs(ms: number): string {
   const minutes = totalMinutes % 60;
   if (hours === 0) return `${minutes}m`;
   return `${hours}h ${minutes}m`;
+}
+
+const workSessionListeners = new Set<() => void>();
+let disposeWorkSessionChannel: (() => void) | null = null;
+let workSessionDebounceTimer: number | null = null;
+
+export function subscribeToStaffWorkSessions(onUpdate: () => void): () => void {
+  const client = supabase;
+  if (!client) return () => {};
+
+  workSessionListeners.add(onUpdate);
+
+  if (!disposeWorkSessionChannel) {
+    disposeWorkSessionChannel = createManagedRealtimeSubscription(
+      'staff-work-sessions',
+      (channel) =>
+        channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'staff_work_sessions' },
+          () => {
+            if (workSessionDebounceTimer !== null) {
+              window.clearTimeout(workSessionDebounceTimer);
+            }
+            workSessionDebounceTimer = window.setTimeout(() => {
+              workSessionDebounceTimer = null;
+              for (const listener of Array.from(workSessionListeners)) {
+                listener();
+              }
+            }, 200);
+          }
+        )
+    );
+  }
+
+  return () => {
+    workSessionListeners.delete(onUpdate);
+    if (workSessionListeners.size === 0) {
+      if (workSessionDebounceTimer !== null) {
+        window.clearTimeout(workSessionDebounceTimer);
+        workSessionDebounceTimer = null;
+      }
+      if (disposeWorkSessionChannel) {
+        disposeWorkSessionChannel();
+        disposeWorkSessionChannel = null;
+      }
+    }
+  };
 }

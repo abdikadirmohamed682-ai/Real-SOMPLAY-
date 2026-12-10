@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, RefreshCw, WifiOff } from 'lucide-react';
 import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel';
 import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
 import { RefundRequestsPanel } from '../components/dashboard/RefundRequestsPanel';
@@ -8,7 +8,14 @@ import { StoreProductsManagerPanel } from '../components/dashboard/StoreProducts
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
 import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+  subscribeToRealtimeConnectionState,
+  type RealtimeConnectionState,
+} from '../services/dashboardRealtime';
+import {
   getStoreProducts,
+  subscribeToStoreProducts,
   toReadableStoreError,
 } from '../services/storeProducts';
 import type { StoreProduct } from '../types/database';
@@ -58,9 +65,11 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [realtimeState, setRealtimeState] =
+    useState<RealtimeConnectionState>('connected');
 
-  const loadProducts = useCallback(async () => {
-    setLoading(true);
+  const loadProductsRaw = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const data = await getStoreProducts({ includeInactive: true, force: true });
@@ -70,17 +79,59 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
         toReadableStoreError(err, 'Unable to load store products.')
       );
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
+  const silentProductsRunnerRef = useRef<ReturnType<
+    typeof createCoalescedAsyncRunner
+  > | null>(null);
+  const loadProductsRef = useRef(loadProductsRaw);
+  loadProductsRef.current = loadProductsRaw;
+
+  if (!silentProductsRunnerRef.current) {
+    silentProductsRunnerRef.current = createCoalescedAsyncRunner(() =>
+      loadProductsRef.current(true)
+    );
+  }
+
+  useEffect(() => {
+    const runner = silentProductsRunnerRef.current;
+    return () => runner?.cancel();
+  }, []);
+
+  const loadProducts = useCallback(
+    () => loadProductsRaw(false),
+    [loadProductsRaw]
+  );
+
+  useEffect(() => {
+    if (!hasStaffAccess) return;
+    const unsubConn = subscribeToRealtimeConnectionState(setRealtimeState);
+    const unsubProducts = canProductsTab
+      ? subscribeToStoreProducts(() => {
+          void silentProductsRunnerRef.current?.trigger();
+        })
+      : () => {};
+    const unsubCatchUp = canProductsTab
+      ? subscribeToRealtimeCatchUp(() => {
+          void silentProductsRunnerRef.current?.trigger();
+        })
+      : () => {};
+    return () => {
+      unsubConn();
+      unsubProducts();
+      unsubCatchUp();
+    };
+  }, [hasStaffAccess, canProductsTab]);
+
   useEffect(() => {
     if (hasStaffAccess && canProductsTab) {
-      void loadProducts();
+      void loadProductsRaw(false);
     } else {
       setLoading(false);
     }
-  }, [hasStaffAccess, canProductsTab, loadProducts]);
+  }, [hasStaffAccess, canProductsTab, loadProductsRaw]);
 
   if (!hasStaffAccess || !user) {
     return (
@@ -125,13 +176,31 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
 
         <button
           type="button"
-          onClick={() => void loadProducts()}
+          onClick={() => void loadProductsRaw(false)}
           className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] inline-flex items-center gap-1.5"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
         </button>
       </div>
+
+      {(realtimeState === 'reconnecting' || realtimeState === 'offline') && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 flex items-center gap-2"
+        >
+          {realtimeState === 'offline' ? (
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+          )}
+          <span>
+            {realtimeState === 'offline'
+              ? 'Connection offline — live updates will resume automatically when back online.'
+              : 'Reconnecting live updates...'}
+          </span>
+        </div>
+      )}
 
       {/* Staff Section Switcher: Orders | Products (Products gated by Admin or product/image staff permissions) */}
       {canProductsTab ? (

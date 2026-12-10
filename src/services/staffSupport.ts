@@ -1,8 +1,5 @@
-import {
-  createRealtimeChannelName,
-  requireSupabase,
-  supabase,
-} from '../lib/supabase';
+import { requireSupabase, supabase } from '../lib/supabase';
+import { createManagedRealtimeSubscription } from './dashboardRealtime';
 import type { StaffPermissions } from '../types/database';
 
 export type StaffSupportTicketStatus =
@@ -246,8 +243,7 @@ export async function processStaffSupportTicket(params: {
 }
 
 const supportSyncListeners = new Set<() => void>();
-let supportSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
-  null;
+let disposeSupportSyncChannel: (() => void) | null = null;
 let supportSyncDebounceTimer: number | null = null;
 
 export function subscribeToSupportSyncSignals(
@@ -258,30 +254,31 @@ export function subscribeToSupportSyncSignals(
 
   supportSyncListeners.add(onSignal);
 
-  if (!supportSyncChannel) {
-    supportSyncChannel = client
-      .channel(createRealtimeChannelName('support-sync-signals'))
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'order_sync_signals',
-          filter: 'domain=eq.support',
-        },
-        () => {
-          if (supportSyncDebounceTimer !== null) {
-            window.clearTimeout(supportSyncDebounceTimer);
-          }
-          supportSyncDebounceTimer = window.setTimeout(() => {
-            supportSyncDebounceTimer = null;
-            for (const listener of Array.from(supportSyncListeners)) {
-              listener();
+  if (!disposeSupportSyncChannel) {
+    disposeSupportSyncChannel = createManagedRealtimeSubscription(
+      'support-sync-signals',
+      (channel) =>
+        channel.on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'order_sync_signals',
+            filter: 'domain=eq.support',
+          },
+          () => {
+            if (supportSyncDebounceTimer !== null) {
+              window.clearTimeout(supportSyncDebounceTimer);
             }
-          }, 250);
-        }
-      )
-      .subscribe();
+            supportSyncDebounceTimer = window.setTimeout(() => {
+              supportSyncDebounceTimer = null;
+              for (const listener of Array.from(supportSyncListeners)) {
+                listener();
+              }
+            }, 220);
+          }
+        )
+    );
   }
 
   return () => {
@@ -291,9 +288,9 @@ export function subscribeToSupportSyncSignals(
         window.clearTimeout(supportSyncDebounceTimer);
         supportSyncDebounceTimer = null;
       }
-      if (supportSyncChannel) {
-        void client.removeChannel(supportSyncChannel);
-        supportSyncChannel = null;
+      if (disposeSupportSyncChannel) {
+        disposeSupportSyncChannel();
+        disposeSupportSyncChannel = null;
       }
     }
   };

@@ -20,8 +20,13 @@ import {
 } from 'lucide-react';
 import { CopyValueButton } from './CopyValueButton';
 import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+} from '../../services/dashboardRealtime';
+import {
   listPaymentVerificationRequests,
   pingStaffPresence,
+  subscribeToPaymentSyncSignals,
   type PaymentVerificationRequest,
 } from '../../services/paymentVerification';
 import {
@@ -60,7 +65,11 @@ import {
   type ShippingQueueItem,
 } from '../../services/shippingOrders';
 import { sanitizeSafeImageUrl } from '../../services/storeManagement';
-import { formatUsdPrice, getStoreProducts } from '../../services/storeProducts';
+import {
+  formatUsdPrice,
+  getStoreProducts,
+  subscribeToStoreProducts,
+} from '../../services/storeProducts';
 import type {
   EmployeeAccount,
   StaffPermissions,
@@ -454,8 +463,11 @@ export function ShippingOrdersPanel({
     [currentUserId, employeeNameById]
   );
 
-  const loadQueue = useCallback(
-    async (silent = false) => {
+  const loadQueueRaw = useCallback(
+    async (
+      silent = false,
+      options?: { refreshPayments?: boolean; refreshProducts?: boolean }
+    ) => {
       if (!caps.canViewQueue) {
         setItems([]);
         setLoading(false);
@@ -473,9 +485,14 @@ export function ShippingOrdersPanel({
         const shouldFetchPayments =
           (caps.canViewPaymentPhone || isAdmin) &&
           !hasExternalPayments &&
-          (!silent || !paymentsMetadataLoadedRef.current);
+          (options?.refreshPayments === true ||
+            !silent ||
+            !paymentsMetadataLoadedRef.current);
         const shouldFetchProducts =
-          !hasExternalProducts && (!silent || !productsMetadataLoadedRef.current);
+          !hasExternalProducts &&
+          (options?.refreshProducts === true ||
+            !silent ||
+            !productsMetadataLoadedRef.current);
 
         const [rows, prqs, storeProducts] = await Promise.all([
           skipQueueRpc
@@ -488,7 +505,7 @@ export function ShippingOrdersPanel({
             ? listPaymentVerificationRequests({ limit: 300 }).catch(() => [])
             : Promise.resolve(null),
           shouldFetchProducts
-            ? getStoreProducts({ includeInactive: true }).catch(() =>
+            ? getStoreProducts({ includeInactive: true, force: options?.refreshProducts }).catch(() =>
                 getStoreProducts().catch(() => [] as StoreProduct[])
               )
             : Promise.resolve(null),
@@ -529,6 +546,15 @@ export function ShippingOrdersPanel({
         }
         if (rows) {
           setItems(rows);
+          const openId = selectedOrderIdRef.current;
+          if (openId && !rows.some((r) => r.id === openId)) {
+            setSelectedOrderId(null);
+            setDetail(null);
+            setDetailError(null);
+            setNotice((prev) =>
+              prev ?? `Order ${openId} moved out of the current queue view.`
+            );
+          }
         }
       } catch (err) {
         setError(
@@ -549,21 +575,115 @@ export function ShippingOrdersPanel({
     ]
   );
 
-  const loadOrderDetail = useCallback(async (shippingOrderId: string) => {
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      const result = await getShippingOrderDetail(shippingOrderId);
-      setDetail(result);
-    } catch (err) {
-      setDetail(null);
-      setDetailError(
-        toReadableShippingError(err, 'Unable to load shipping order details.')
-      );
-    } finally {
-      setDetailLoading(false);
-    }
+  const loadOrderDetailRaw = useCallback(
+    async (shippingOrderId: string, silent = false) => {
+      if (!silent) {
+        setDetailLoading(true);
+        setDetailError(null);
+      }
+      try {
+        const result = await getShippingOrderDetail(shippingOrderId);
+        if (selectedOrderIdRef.current !== shippingOrderId) return;
+        setDetail(result);
+        setDetailError(null);
+      } catch (err) {
+        if (selectedOrderIdRef.current !== shippingOrderId) return;
+        if (!silent) {
+          setDetail(null);
+          setDetailError(
+            toReadableShippingError(
+              err,
+              'Unable to load shipping order details.'
+            )
+          );
+        }
+      } finally {
+        if (!silent && selectedOrderIdRef.current === shippingOrderId) {
+          setDetailLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  const loadQueueRawRef = useRef(loadQueueRaw);
+  loadQueueRawRef.current = loadQueueRaw;
+  const loadOrderDetailRawRef = useRef(loadOrderDetailRaw);
+  loadOrderDetailRawRef.current = loadOrderDetailRaw;
+  const pendingMetaFlagsRef = useRef({
+    refreshPayments: false,
+    refreshProducts: false,
+  });
+
+  const silentQueueRunnerRef = useRef<ReturnType<
+    typeof createCoalescedAsyncRunner
+  > | null>(null);
+  const silentDetailRunnerRef = useRef<ReturnType<
+    typeof createCoalescedAsyncRunner
+  > | null>(null);
+
+  if (!silentQueueRunnerRef.current) {
+    silentQueueRunnerRef.current = createCoalescedAsyncRunner(async () => {
+      const opts = {
+        refreshPayments: pendingMetaFlagsRef.current.refreshPayments,
+        refreshProducts: pendingMetaFlagsRef.current.refreshProducts,
+      };
+      pendingMetaFlagsRef.current = {
+        refreshPayments: false,
+        refreshProducts: false,
+      };
+      await loadQueueRawRef.current(true, opts);
+    });
+  }
+  if (!silentDetailRunnerRef.current) {
+    silentDetailRunnerRef.current = createCoalescedAsyncRunner(async () => {
+      const currentOrderId = selectedOrderIdRef.current;
+      if (currentOrderId) {
+        await loadOrderDetailRawRef.current(currentOrderId, true);
+      }
+    });
+  }
+
+  useEffect(() => {
+    const qRunner = silentQueueRunnerRef.current;
+    const dRunner = silentDetailRunnerRef.current;
+    return () => {
+      qRunner?.cancel();
+      dRunner?.cancel();
+    };
   }, []);
+
+  const loadQueue = useCallback(
+    (
+      silent = false,
+      options?: { refreshPayments?: boolean; refreshProducts?: boolean }
+    ) => {
+      if (silent && silentQueueRunnerRef.current) {
+        if (options?.refreshPayments) {
+          pendingMetaFlagsRef.current.refreshPayments = true;
+        }
+        if (options?.refreshProducts) {
+          pendingMetaFlagsRef.current.refreshProducts = true;
+        }
+        return silentQueueRunnerRef.current.trigger();
+      }
+      return loadQueueRawRef.current(false, options);
+    },
+    []
+  );
+
+  const loadOrderDetail = useCallback(
+    (shippingOrderId: string, silent = false) => {
+      if (silent && selectedOrderIdRef.current === shippingOrderId) {
+        return (
+          silentDetailRunnerRef.current?.trigger() ??
+          loadOrderDetailRawRef.current(shippingOrderId, true)
+        );
+      }
+      return loadOrderDetailRawRef.current(shippingOrderId, false);
+    },
+    []
+  );
 
   useEffect(() => {
     setSelectedOrderId(null);
@@ -572,8 +692,8 @@ export function ShippingOrdersPanel({
     setActionNote('');
     setResumeTargetStatus('');
     setFocusFilter('all');
-    void loadQueue(false);
-  }, [loadQueue]);
+    void loadQueueRaw(false);
+  }, [loadQueueRaw]);
 
   const loadQueueRef = useRef(loadQueue);
   loadQueueRef.current = loadQueue;
@@ -590,14 +710,45 @@ export function ShippingOrdersPanel({
       void loadQueueRef.current(true);
       const currentOrderId = selectedOrderIdRef.current;
       if (currentOrderId) {
-        void loadOrderDetailRef.current(currentOrderId);
+        void loadOrderDetailRef.current(currentOrderId, true);
+      }
+    });
+    const unsubPayments =
+      !hasExternalPayments && (caps.canViewPaymentPhone || isAdmin)
+        ? subscribeToPaymentSyncSignals(() => {
+            void loadQueueRef.current(true, { refreshPayments: true });
+          })
+        : () => {};
+    const unsubProducts = !hasExternalProducts
+      ? subscribeToStoreProducts(() => {
+          void loadQueueRef.current(true, { refreshProducts: true });
+        })
+      : () => {};
+    const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
+      void loadQueueRef.current(true, {
+        refreshPayments:
+          !hasExternalPayments && (caps.canViewPaymentPhone || isAdmin),
+        refreshProducts: !hasExternalProducts,
+      });
+      const currentOrderId = selectedOrderIdRef.current;
+      if (currentOrderId) {
+        void loadOrderDetailRef.current(currentOrderId, true);
       }
     });
     return () => {
       window.clearInterval(heartbeatId);
       unsubSignals();
+      unsubPayments();
+      unsubProducts();
+      unsubCatchUp();
     };
-  }, [caps.canViewQueue]);
+  }, [
+    caps.canViewQueue,
+    caps.canViewPaymentPhone,
+    hasExternalPayments,
+    hasExternalProducts,
+    isAdmin,
+  ]);
 
   // Exact-deadline wake-up so panel expiry flags/banners update once at the earliest deadline without 1s full-panel re-renders
   useEffect(() => {
@@ -797,8 +948,8 @@ export function ShippingOrdersPanel({
         setDetail(null);
       }
       await loadQueue(true);
-      if (!movedBuckets && selectedOrderId === orderId) {
-        await loadOrderDetail(orderId);
+      if (!movedBuckets && selectedOrderIdRef.current === orderId) {
+        await loadOrderDetail(orderId, true);
       }
       await onQueueMutated?.();
     } catch (err) {

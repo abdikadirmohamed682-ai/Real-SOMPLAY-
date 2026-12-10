@@ -18,6 +18,7 @@ import {
   Truck,
   UserCheck,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel';
@@ -31,6 +32,12 @@ import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel
 import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
+import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+  subscribeToRealtimeConnectionState,
+  type RealtimeConnectionState,
+} from '../services/dashboardRealtime';
 import {
   listPaymentVerificationRequests,
   subscribeToPaymentSyncSignals,
@@ -53,6 +60,7 @@ import {
   getAdminStoreSettings,
   getSiteVisitsForAdmin,
   listWorkSessions,
+  subscribeToStaffWorkSessions,
   toReadableStoreSettingsError,
 } from '../services/storeManagement';
 import {
@@ -76,6 +84,24 @@ import type {
   StoreProduct,
   StoreSettingsBundle,
 } from '../types/database';
+
+function getShippingCustomerStamp(row: {
+  status: string;
+  email_verification_status: string;
+  active_code_round: number;
+  total_code_attempts_used: number;
+  queue_bucket: string;
+  correction_phase: string;
+}): string {
+  return [
+    row.status,
+    row.email_verification_status,
+    row.active_code_round,
+    row.total_code_attempts_used,
+    row.queue_bucket,
+    row.correction_phase,
+  ].join('|');
+}
 
 export type AdminSection =
   | 'overview'
@@ -178,10 +204,13 @@ export function AdminDashboardPage({
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [realtimeState, setRealtimeState] =
+    useState<RealtimeConnectionState>('connected');
   const [addProductResetTrigger, setAddProductResetTrigger] = useState(0);
   const sectionRef = useRef<AdminSection>(section);
   sectionRef.current = section;
   const shippingDirtyRef = useRef(false);
+  const shpCustomerStampByIdRef = useRef<Record<string, string>>({});
 
   const markLoaded = useCallback(
     (key: keyof typeof loadedFlags, value = true) => {
@@ -193,7 +222,7 @@ export function AdminDashboardPage({
     []
   );
 
-  const refreshPaymentQueue = useCallback(async () => {
+  const refreshPaymentQueueRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
     const rows = await listPaymentVerificationRequests({ limit: 300 }).catch(
       () => null
@@ -204,7 +233,7 @@ export function AdminDashboardPage({
     }
   }, [user, isAdmin, markLoaded]);
 
-  const refreshShippingQueue = useCallback(async () => {
+  const refreshShippingQueueRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
     shippingDirtyRef.current = false;
     const rows = await listShippingQueue({ bucket: null, limit: 300 }).catch(
@@ -213,10 +242,32 @@ export function AdminDashboardPage({
     if (rows) {
       setShippingOrders(rows);
       markLoaded('shippingOrders', true);
+      const changedIds: string[] = [];
+      for (const r of rows) {
+        const prevStamp = shpCustomerStampByIdRef.current[r.id];
+        const nextStamp = getShippingCustomerStamp(r);
+        if (prevStamp && prevStamp !== nextStamp) {
+          changedIds.push(r.id);
+        }
+      }
+      if (changedIds.length > 0) {
+        setShpCustomerInfoById((prev) => {
+          let mutated = false;
+          const next = { ...prev };
+          for (const id of changedIds) {
+            if (id in next) {
+              delete next[id];
+              delete shpCustomerStampByIdRef.current[id];
+              mutated = true;
+            }
+          }
+          return mutated ? next : prev;
+        });
+      }
     }
   }, [user, isAdmin, markLoaded]);
 
-  const refreshRefundQueue = useCallback(async () => {
+  const refreshRefundQueueRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
     const rows = await listStaffRefundRequests({ limit: 300 }).catch(
       () => null
@@ -227,7 +278,7 @@ export function AdminDashboardPage({
     }
   }, [user, isAdmin, markLoaded]);
 
-  const refreshLegacyOrders = useCallback(
+  const refreshLegacyOrdersRaw = useCallback(
     async (includeEvents = true) => {
       if (!user || !isAdmin) return;
       const [ordRows, evRows] = await Promise.all([
@@ -248,7 +299,7 @@ export function AdminDashboardPage({
     [user, isAdmin, markLoaded]
   );
 
-  const refreshProducts = useCallback(async () => {
+  const refreshProductsRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
     const rows = await getStoreProducts({
       includeInactive: true,
@@ -260,9 +311,179 @@ export function AdminDashboardPage({
     }
   }, [user, isAdmin, markLoaded]);
 
+  const refreshEmployeesRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    const rows = await adminListEmployees().catch(() => null);
+    if (rows) {
+      setEmployees(rows);
+      markLoaded('employees', true);
+    }
+  }, [user, isAdmin, markLoaded]);
+
+  const refreshSessionsRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    const rows = await listWorkSessions().catch(() => null);
+    if (rows) {
+      setSessions(rows);
+      markLoaded('sessions', true);
+    }
+  }, [user, isAdmin, markLoaded]);
+
+  const refreshVisitsRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    const rows = await getSiteVisitsForAdmin().catch(() => null);
+    if (rows) {
+      setVisits(rows);
+      markLoaded('visits', true);
+    }
+  }, [user, isAdmin, markLoaded]);
+
+  const refreshSettingsRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    const latest = await getAdminStoreSettings().catch(() => null);
+    if (latest) {
+      setSettings(latest);
+      loadedRef.current.settings = true;
+      setSettingsLoaded(true);
+    }
+  }, [user, isAdmin]);
+
+  const refreshRunnersRef = useRef<{
+    payment: ReturnType<typeof createCoalescedAsyncRunner>;
+    shipping: ReturnType<typeof createCoalescedAsyncRunner>;
+    refund: ReturnType<typeof createCoalescedAsyncRunner>;
+    legacy: ReturnType<typeof createCoalescedAsyncRunner>;
+    products: ReturnType<typeof createCoalescedAsyncRunner>;
+    employees: ReturnType<typeof createCoalescedAsyncRunner>;
+    sessions: ReturnType<typeof createCoalescedAsyncRunner>;
+    visits: ReturnType<typeof createCoalescedAsyncRunner>;
+    settings: ReturnType<typeof createCoalescedAsyncRunner>;
+  } | null>(null);
+
+  const latestRawRef = useRef({
+    refreshPaymentQueueRaw,
+    refreshShippingQueueRaw,
+    refreshRefundQueueRaw,
+    refreshLegacyOrdersRaw,
+    refreshProductsRaw,
+    refreshEmployeesRaw,
+    refreshSessionsRaw,
+    refreshVisitsRaw,
+    refreshSettingsRaw,
+  });
+  latestRawRef.current = {
+    refreshPaymentQueueRaw,
+    refreshShippingQueueRaw,
+    refreshRefundQueueRaw,
+    refreshLegacyOrdersRaw,
+    refreshProductsRaw,
+    refreshEmployeesRaw,
+    refreshSessionsRaw,
+    refreshVisitsRaw,
+    refreshSettingsRaw,
+  };
+
+  if (!refreshRunnersRef.current) {
+    refreshRunnersRef.current = {
+      payment: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshPaymentQueueRaw()
+      ),
+      shipping: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshShippingQueueRaw()
+      ),
+      refund: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshRefundQueueRaw()
+      ),
+      legacy: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshLegacyOrdersRaw(loadedRef.current.events)
+      ),
+      products: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshProductsRaw()
+      ),
+      employees: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshEmployeesRaw()
+      ),
+      sessions: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshSessionsRaw()
+      ),
+      visits: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshVisitsRaw()
+      ),
+      settings: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshSettingsRaw()
+      ),
+    };
+  }
+
+  useEffect(() => {
+    const runners = refreshRunnersRef.current;
+    return () => {
+      if (!runners) return;
+      Object.values(runners).forEach((r) => r.cancel());
+    };
+  }, []);
+
+  const refreshPaymentQueue = useCallback(
+    () =>
+      refreshRunnersRef.current?.payment.trigger() ??
+      latestRawRef.current.refreshPaymentQueueRaw(),
+    []
+  );
+  const refreshShippingQueue = useCallback(
+    () =>
+      refreshRunnersRef.current?.shipping.trigger() ??
+      latestRawRef.current.refreshShippingQueueRaw(),
+    []
+  );
+  const refreshRefundQueue = useCallback(
+    () =>
+      refreshRunnersRef.current?.refund.trigger() ??
+      latestRawRef.current.refreshRefundQueueRaw(),
+    []
+  );
+  const refreshLegacyOrders = useCallback(
+    () =>
+      refreshRunnersRef.current?.legacy.trigger() ??
+      latestRawRef.current.refreshLegacyOrdersRaw(loadedRef.current.events),
+    []
+  );
+  const refreshProducts = useCallback(
+    () =>
+      refreshRunnersRef.current?.products.trigger() ??
+      latestRawRef.current.refreshProductsRaw(),
+    []
+  );
+  const refreshEmployees = useCallback(
+    () =>
+      refreshRunnersRef.current?.employees.trigger() ??
+      latestRawRef.current.refreshEmployeesRaw(),
+    []
+  );
+  const refreshSessions = useCallback(
+    () =>
+      refreshRunnersRef.current?.sessions.trigger() ??
+      latestRawRef.current.refreshSessionsRaw(),
+    []
+  );
+  const refreshVisits = useCallback(
+    () =>
+      refreshRunnersRef.current?.visits.trigger() ??
+      latestRawRef.current.refreshVisitsRaw(),
+    []
+  );
+  const refreshSettings = useCallback(
+    () =>
+      refreshRunnersRef.current?.settings.trigger() ??
+      latestRawRef.current.refreshSettingsRaw(),
+    []
+  );
+
   const handleShippingPanelMutated = useCallback(() => {
     shippingDirtyRef.current = true;
-  }, []);
+    if (loadedRef.current.shippingOrders) {
+      void refreshShippingQueue();
+    }
+  }, [refreshShippingQueue]);
 
   const loadSectionDependencies = useCallback(
     async (targetSection: AdminSection, forceReload = false): Promise<void> => {
@@ -489,6 +710,7 @@ export function AdminDashboardPage({
   useEffect(() => {
     if (!isAdmin) return;
 
+    const unsubConn = subscribeToRealtimeConnectionState(setRealtimeState);
     const unsubPayment = subscribeToPaymentSyncSignals(() => {
       if (sectionRef.current === 'payment_verification') return;
       if (!loadedRef.current.paymentRequests) return;
@@ -497,7 +719,6 @@ export function AdminDashboardPage({
     const unsubShipping = subscribeToShippingSyncSignals(() => {
       if (sectionRef.current === 'shipping_orders') {
         shippingDirtyRef.current = true;
-        return;
       }
       if (!loadedRef.current.shippingOrders) return;
       void refreshShippingQueue();
@@ -510,19 +731,57 @@ export function AdminDashboardPage({
     const unsubLegacy = subscribeToStoreOrdersRealtime(() => {
       if (sectionRef.current === 'orders') return;
       if (!loadedRef.current.orders && !loadedRef.current.events) return;
-      void refreshLegacyOrders(loadedRef.current.events);
+      void refreshLegacyOrders();
     });
     const unsubProducts = subscribeToStoreProducts(() => {
       if (!loadedRef.current.products) return;
       void refreshProducts();
     });
+    const unsubWorkSessions = subscribeToStaffWorkSessions(() => {
+      if (!loadedRef.current.sessions) return;
+      void refreshSessions();
+    });
+
+    const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
+      const loaded = loadedRef.current;
+      if (loaded.paymentRequests && sectionRef.current !== 'payment_verification') {
+        void refreshPaymentQueue();
+      }
+      if (loaded.shippingOrders) {
+        void refreshShippingQueue();
+      }
+      if (loaded.refundRequests && sectionRef.current !== 'refund_requests') {
+        void refreshRefundQueue();
+      }
+      if ((loaded.orders || loaded.events) && sectionRef.current !== 'orders') {
+        void refreshLegacyOrders();
+      }
+      if (loaded.products) {
+        void refreshProducts();
+      }
+      if (loaded.employees) {
+        void refreshEmployees();
+      }
+      if (loaded.sessions) {
+        void refreshSessions();
+      }
+      if (loaded.visits) {
+        void refreshVisits();
+      }
+      if (loaded.settings) {
+        void refreshSettings();
+      }
+    });
 
     return () => {
+      unsubConn();
       unsubPayment();
       unsubShipping();
       unsubRefund();
       unsubLegacy();
       unsubProducts();
+      unsubWorkSessions();
+      unsubCatchUp();
     };
   }, [
     isAdmin,
@@ -531,7 +790,40 @@ export function AdminDashboardPage({
     refreshRefundQueue,
     refreshLegacyOrders,
     refreshProducts,
+    refreshEmployees,
+    refreshSessions,
+    refreshVisits,
+    refreshSettings,
   ]);
+
+  // Lightweight visible-tab sync strictly for tables excluded from supabase_realtime in existing DB schema
+  // (site_visits, profiles, store_settings)
+  useEffect(() => {
+    if (!isAdmin) return;
+    const needsVisitsPoll = section === 'overview' || section === 'analytics';
+    const needsEmployeesPoll = section === 'employees';
+    const needsSettingsPoll =
+      section === 'website_editor' || section === 'settings';
+
+    if (!needsVisitsPoll && !needsEmployeesPoll && !needsSettingsPoll) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
+      if (needsVisitsPoll && loadedRef.current.visits) {
+        void refreshVisits();
+      }
+      if (needsEmployeesPoll && loadedRef.current.employees) {
+        void refreshEmployees();
+      }
+      if (needsSettingsPoll && loadedRef.current.settings) {
+        void refreshSettings();
+      }
+    }, 20_000);
+
+    return () => window.clearInterval(intervalId);
+  }, [isAdmin, section, refreshVisits, refreshEmployees, refreshSettings]);
 
   const unifiedOrders = useMemo(
     () =>
@@ -567,6 +859,7 @@ export function AdminDashboardPage({
               shpId,
               email: detail?.shipping_order.customer_email ?? null,
               playerId: detail?.shipping_order.player_id ?? null,
+              stamp: detail ? getShippingCustomerStamp(detail.shipping_order) : '',
             };
           })
         );
@@ -574,6 +867,9 @@ export function AdminDashboardPage({
           const next = { ...prev };
           for (const r of results) {
             next[r.shpId] = { email: r.email, playerId: r.playerId };
+            if (r.stamp) {
+              shpCustomerStampByIdRef.current[r.shpId] = r.stamp;
+            }
           }
           return next;
         });
@@ -888,6 +1184,24 @@ export function AdminDashboardPage({
           })}
         </div>
 
+        {(realtimeState === 'reconnecting' || realtimeState === 'offline') && (
+          <div
+            role="status"
+            className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 flex items-center gap-2"
+          >
+            {realtimeState === 'offline' ? (
+              <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            )}
+            <span>
+              {realtimeState === 'offline'
+                ? 'Connection offline — live updates will resume automatically when back online.'
+                : 'Reconnecting live updates...'}
+            </span>
+          </div>
+        )}
+
         {error && (
           <div
             role="alert"
@@ -1007,6 +1321,10 @@ export function AdminDashboardPage({
             onOrdersChanged={(rows) => {
               setOrders(rows);
               markLoaded('orders', true);
+            }}
+            onEventsChanged={(evRows) => {
+              setEvents(evRows);
+              markLoaded('events', true);
             }}
           />
         )}

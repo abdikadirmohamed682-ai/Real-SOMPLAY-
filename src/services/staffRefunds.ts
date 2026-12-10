@@ -1,8 +1,5 @@
-import {
-  createRealtimeChannelName,
-  requireSupabase,
-  supabase,
-} from '../lib/supabase';
+import { requireSupabase, supabase } from '../lib/supabase';
+import { createManagedRealtimeSubscription } from './dashboardRealtime';
 import type { StaffPermissions } from '../types/database';
 
 export type RefundRequestStatus =
@@ -206,8 +203,7 @@ export async function adminDecideRefundRequest(params: {
 }
 
 const refundSyncListeners = new Set<() => void>();
-let refundSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
-  null;
+let disposeRefundSyncChannel: (() => void) | null = null;
 let refundSyncDebounceTimer: number | null = null;
 
 export function subscribeToRefundSyncSignals(onSignal: () => void): () => void {
@@ -216,30 +212,31 @@ export function subscribeToRefundSyncSignals(onSignal: () => void): () => void {
 
   refundSyncListeners.add(onSignal);
 
-  if (!refundSyncChannel) {
-    refundSyncChannel = client
-      .channel(createRealtimeChannelName('refund-sync-signals'))
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'order_sync_signals',
-          filter: 'domain=eq.refund',
-        },
-        () => {
-          if (refundSyncDebounceTimer !== null) {
-            window.clearTimeout(refundSyncDebounceTimer);
-          }
-          refundSyncDebounceTimer = window.setTimeout(() => {
-            refundSyncDebounceTimer = null;
-            for (const listener of Array.from(refundSyncListeners)) {
-              listener();
+  if (!disposeRefundSyncChannel) {
+    disposeRefundSyncChannel = createManagedRealtimeSubscription(
+      'refund-sync-signals',
+      (channel) =>
+        channel.on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'order_sync_signals',
+            filter: 'domain=eq.refund',
+          },
+          () => {
+            if (refundSyncDebounceTimer !== null) {
+              window.clearTimeout(refundSyncDebounceTimer);
             }
-          }, 250);
-        }
-      )
-      .subscribe();
+            refundSyncDebounceTimer = window.setTimeout(() => {
+              refundSyncDebounceTimer = null;
+              for (const listener of Array.from(refundSyncListeners)) {
+                listener();
+              }
+            }, 220);
+          }
+        )
+    );
   }
 
   return () => {
@@ -249,9 +246,9 @@ export function subscribeToRefundSyncSignals(onSignal: () => void): () => void {
         window.clearTimeout(refundSyncDebounceTimer);
         refundSyncDebounceTimer = null;
       }
-      if (refundSyncChannel) {
-        void client.removeChannel(refundSyncChannel);
-        refundSyncChannel = null;
+      if (disposeRefundSyncChannel) {
+        disposeRefundSyncChannel();
+        disposeRefundSyncChannel = null;
       }
     }
   };

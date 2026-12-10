@@ -27,7 +27,7 @@ import {
   type CustomerShippingOrder,
   type SupportSourceContext,
 } from '../../services/customerOrders';
-import { buildWhatsAppSupportHref } from '../../services/storeManagement';
+import { CUSTOMER_HELP_WHATSAPP_URL } from '../../services/storeManagement';
 import { STORE_WALLETS, type WalletId } from '../../services/storeOrders';
 import type { StoreSettingsBundle } from '../../types/database';
 import {
@@ -269,7 +269,6 @@ interface QueueNumberModalProps {
   canContinue: boolean;
   onClose: () => void;
   onAcknowledgeVerified: () => void;
-  onOpenHelp: () => void;
   onContinue: () => void;
 }
 
@@ -284,9 +283,9 @@ export function QueueNumberModal({
   canContinue,
   onClose,
   onAcknowledgeVerified,
-  onOpenHelp,
   onContinue,
 }: QueueNumberModalProps) {
+  const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   const queuePos =
     shippingOrder &&
     shippingOrder.queue_bucket === 'active' &&
@@ -366,13 +365,14 @@ export function QueueNumberModal({
               canContinue ? 'mt-2.5' : ''
             }`}
           >
-            <button
-              type="button"
-              onClick={onOpenHelp}
-              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
+            <a
+              href={supportHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
             >
               Help
-            </button>
+            </a>
             <button
               type="button"
               onClick={onAcknowledgeVerified}
@@ -430,13 +430,14 @@ export function QueueNumberModal({
           )}
 
           <div className="w-full grid grid-cols-2 gap-3 pt-1">
-            <button
-              type="button"
-              onClick={onOpenHelp}
-              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
+            <a
+              href={supportHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
             >
               Help
-            </button>
+            </a>
             <button
               type="button"
               onClick={onAcknowledgeVerified}
@@ -485,13 +486,14 @@ export function QueueNumberModal({
             )}
 
             <div className="w-full grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={onOpenHelp}
-                className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap transition-colors"
+              <a
+                href={supportHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
               >
                 Help
-              </button>
+              </a>
               <button
                 type="button"
                 onClick={onAcknowledgeVerified}
@@ -825,10 +827,9 @@ interface RefundSubmittedModalProps {
 
 export function RefundSubmittedModal({
   open,
-  whatsappSupportUrl,
   onClose,
 }: RefundSubmittedModalProps) {
-  const supportHref = buildWhatsAppSupportHref(whatsappSupportUrl);
+  const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
 
   return (
     <CenteredOrderModal
@@ -882,10 +883,9 @@ interface RefundStatusModalProps {
 export function RefundStatusModal({
   open,
   refund,
-  whatsappSupportUrl,
   onClose,
 }: RefundStatusModalProps) {
-  const supportHref = buildWhatsAppSupportHref(whatsappSupportUrl);
+  const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   const isCompleted = refund?.status === 'refund_confirmed_completed';
   const isRejected = refund?.status === 'rejected';
   const isFailed = refund?.status === 'refund_failed';
@@ -1295,7 +1295,6 @@ interface VerificationFailedModalProps {
   error: string | null;
   onRequestNewQueue: () => void;
   onRequestRefund: () => void;
-  onOpenHelp: () => void;
   onClose: () => void;
 }
 
@@ -1306,9 +1305,9 @@ export function VerificationFailedModal({
   error,
   onRequestNewQueue,
   onRequestRefund,
-  onOpenHelp,
   onClose,
 }: VerificationFailedModalProps) {
+  const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   return (
     <CenteredOrderModal
       open={open}
@@ -1368,14 +1367,20 @@ export function VerificationFailedModal({
             Request a Refund
           </button>
 
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onOpenHelp}
-            className="w-full min-h-[42px] px-4 rounded-full border border-black/[0.08] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-sm font-semibold text-[#374151] disabled:opacity-50 transition-colors"
+          <a
+            href={supportHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              if (submitting) e.preventDefault();
+            }}
+            aria-disabled={submitting || undefined}
+            className={`w-full min-h-[42px] px-4 rounded-full border border-black/[0.08] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-sm font-semibold text-[#374151] inline-flex items-center justify-center transition-colors ${
+              submitting ? 'pointer-events-none opacity-50' : ''
+            }`}
           >
             Help / Contact Support
-          </button>
+          </a>
         </div>
       </div>
     </CenteredOrderModal>
@@ -1392,7 +1397,6 @@ interface QueueMissedModalProps {
   submitting: boolean;
   error: string | null;
   onRequestNewNumber: () => void;
-  onOpenHelp: () => void;
   onClose: () => void;
 }
 
@@ -1402,9 +1406,9 @@ export function QueueMissedModal({
   submitting,
   error,
   onRequestNewNumber,
-  onOpenHelp,
   onClose,
 }: QueueMissedModalProps) {
+  const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   return (
     <CenteredOrderModal
       open={open}
@@ -1457,14 +1461,20 @@ export function QueueMissedModal({
             <span>Get a New Number</span>
           </button>
 
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onOpenHelp}
-            className="w-full min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] disabled:opacity-50 transition-colors"
+          <a
+            href={supportHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              if (submitting) e.preventDefault();
+            }}
+            aria-disabled={submitting || undefined}
+            className={`w-full min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] inline-flex items-center justify-center transition-colors ${
+              submitting ? 'pointer-events-none opacity-50' : ''
+            }`}
           >
             Help
-          </button>
+          </a>
         </div>
       </div>
     </CenteredOrderModal>

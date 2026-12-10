@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Square,
   Truck,
+  WifiOff,
 } from 'lucide-react';
 import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel';
 import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
@@ -21,6 +22,12 @@ import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel
 import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
+import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+  subscribeToRealtimeConnectionState,
+  type RealtimeConnectionState,
+} from '../services/dashboardRealtime';
 import {
   listPaymentVerificationRequests,
   subscribeToPaymentSyncSignals,
@@ -41,6 +48,7 @@ import {
   clockOutStaff,
   formatDurationMs,
   listWorkSessions,
+  subscribeToStaffWorkSessions,
 } from '../services/storeManagement';
 import {
   listStoreOrderEvents,
@@ -110,6 +118,8 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   const [loading, setLoading] = useState(false);
   const [clockBusy, setClockBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [realtimeState, setRealtimeState] =
+    useState<RealtimeConnectionState>('connected');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const markLoaded = useCallback(
@@ -218,7 +228,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   activeTabRef.current = activeTab;
   const shippingDirtyRef = useRef(false);
 
-  const refreshWorkSessions = useCallback(async () => {
+  const refreshWorkSessionsRaw = useCallback(async () => {
     if (!user || !hasAccess) return;
     const rows = await listWorkSessions(user.id).catch(() => null);
     if (rows) {
@@ -227,7 +237,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     }
   }, [user, hasAccess, markLoaded]);
 
-  const refreshPaymentQueue = useCallback(async () => {
+  const refreshPaymentQueueRaw = useCallback(async () => {
     if (!user || !hasAccess || !canAccessPayment) return;
     const rows = await listPaymentVerificationRequests({ limit: 300 }).catch(
       () => null
@@ -238,7 +248,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     }
   }, [user, hasAccess, canAccessPayment, markLoaded]);
 
-  const refreshShippingQueue = useCallback(async () => {
+  const refreshShippingQueueRaw = useCallback(async () => {
     if (!user || !hasAccess || !canAccessShipping) return;
     shippingDirtyRef.current = false;
     const rows = await listShippingQueue({ bucket: null, limit: 300 }).catch(
@@ -250,7 +260,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     }
   }, [user, hasAccess, canAccessShipping, markLoaded]);
 
-  const refreshRefundQueue = useCallback(async () => {
+  const refreshRefundQueueRaw = useCallback(async () => {
     if (!user || !hasAccess || !canAccessRefunds) return;
     const rows = await listStaffRefundRequests({ limit: 300 }).catch(
       () => null
@@ -261,7 +271,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     }
   }, [user, hasAccess, canAccessRefunds, markLoaded]);
 
-  const refreshLegacyOrdersAndEvents = useCallback(
+  const refreshLegacyOrdersAndEventsRaw = useCallback(
     async (includeOrders = true, includeEvents = true) => {
       if (!user || !hasAccess) return;
       const [ordList, evList] = await Promise.all([
@@ -284,7 +294,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     [user, hasAccess, markLoaded]
   );
 
-  const refreshProducts = useCallback(async () => {
+  const refreshProductsRaw = useCallback(async () => {
     if (!user || !hasAccess || !canAccessProducts) return;
     const rows = await getStoreProducts({
       includeInactive: true,
@@ -296,9 +306,112 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     }
   }, [user, hasAccess, canAccessProducts, markLoaded]);
 
+  const runnersRef = useRef<{
+    sessions: ReturnType<typeof createCoalescedAsyncRunner>;
+    payment: ReturnType<typeof createCoalescedAsyncRunner>;
+    shipping: ReturnType<typeof createCoalescedAsyncRunner>;
+    refund: ReturnType<typeof createCoalescedAsyncRunner>;
+    legacy: ReturnType<typeof createCoalescedAsyncRunner>;
+    products: ReturnType<typeof createCoalescedAsyncRunner>;
+  } | null>(null);
+
+  const latestRawRef = useRef({
+    refreshWorkSessionsRaw,
+    refreshPaymentQueueRaw,
+    refreshShippingQueueRaw,
+    refreshRefundQueueRaw,
+    refreshLegacyOrdersAndEventsRaw,
+    refreshProductsRaw,
+  });
+  latestRawRef.current = {
+    refreshWorkSessionsRaw,
+    refreshPaymentQueueRaw,
+    refreshShippingQueueRaw,
+    refreshRefundQueueRaw,
+    refreshLegacyOrdersAndEventsRaw,
+    refreshProductsRaw,
+  };
+
+  if (!runnersRef.current) {
+    runnersRef.current = {
+      sessions: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshWorkSessionsRaw()
+      ),
+      payment: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshPaymentQueueRaw()
+      ),
+      shipping: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshShippingQueueRaw()
+      ),
+      refund: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshRefundQueueRaw()
+      ),
+      legacy: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshLegacyOrdersAndEventsRaw(
+          loadedRef.current.legacyOrders,
+          loadedRef.current.events
+        )
+      ),
+      products: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshProductsRaw()
+      ),
+    };
+  }
+
+  useEffect(() => {
+    const runners = runnersRef.current;
+    return () => {
+      if (!runners) return;
+      Object.values(runners).forEach((r) => r.cancel());
+    };
+  }, []);
+
+  const refreshWorkSessions = useCallback(
+    () =>
+      runnersRef.current?.sessions.trigger() ??
+      latestRawRef.current.refreshWorkSessionsRaw(),
+    []
+  );
+  const refreshPaymentQueue = useCallback(
+    () =>
+      runnersRef.current?.payment.trigger() ??
+      latestRawRef.current.refreshPaymentQueueRaw(),
+    []
+  );
+  const refreshShippingQueue = useCallback(
+    () =>
+      runnersRef.current?.shipping.trigger() ??
+      latestRawRef.current.refreshShippingQueueRaw(),
+    []
+  );
+  const refreshRefundQueue = useCallback(
+    () =>
+      runnersRef.current?.refund.trigger() ??
+      latestRawRef.current.refreshRefundQueueRaw(),
+    []
+  );
+  const refreshLegacyOrdersAndEvents = useCallback(
+    () =>
+      runnersRef.current?.legacy.trigger() ??
+      latestRawRef.current.refreshLegacyOrdersAndEventsRaw(
+        loadedRef.current.legacyOrders,
+        loadedRef.current.events
+      ),
+    []
+  );
+  const refreshProducts = useCallback(
+    () =>
+      runnersRef.current?.products.trigger() ??
+      latestRawRef.current.refreshProductsRaw(),
+    []
+  );
+
   const handleShippingPanelMutated = useCallback(() => {
     shippingDirtyRef.current = true;
-  }, []);
+    if (loadedRef.current.shippingOrders) {
+      void refreshShippingQueue();
+    }
+  }, [refreshShippingQueue]);
 
   const loadTabDependencies = useCallback(
     async (tab: EmployeeTab, forceReload = false) => {
@@ -474,6 +587,8 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
 
   useEffect(() => {
     if (!hasAccess) return;
+
+    const unsubConn = subscribeToRealtimeConnectionState(setRealtimeState);
     const unsubPayment = canAccessPayment
       ? subscribeToPaymentSyncSignals(() => {
           if (activeTabRef.current === 'payment_queue') return;
@@ -485,7 +600,6 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
       ? subscribeToShippingSyncSignals(() => {
           if (activeTabRef.current === 'shipping_queue') {
             shippingDirtyRef.current = true;
-            return;
           }
           if (!loadedRef.current.shippingOrders) return;
           void refreshShippingQueue();
@@ -501,10 +615,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     const unsubLegacy = subscribeToStoreOrdersRealtime(() => {
       if (activeTabRef.current === 'legacy_orders') return;
       if (!loadedRef.current.legacyOrders && !loadedRef.current.events) return;
-      void refreshLegacyOrdersAndEvents(
-        loadedRef.current.legacyOrders,
-        loadedRef.current.events
-      );
+      void refreshLegacyOrdersAndEvents();
     });
     const unsubProducts = canAccessProducts
       ? subscribeToStoreProducts(() => {
@@ -512,12 +623,50 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           void refreshProducts();
         })
       : () => {};
+    const unsubWorkSessions = subscribeToStaffWorkSessions(() => {
+      void refreshWorkSessions();
+    });
+
+    const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
+      const loaded = loadedRef.current;
+      void refreshWorkSessions();
+      if (
+        canAccessPayment &&
+        loaded.paymentRequests &&
+        activeTabRef.current !== 'payment_queue'
+      ) {
+        void refreshPaymentQueue();
+      }
+      if (canAccessShipping && loaded.shippingOrders) {
+        void refreshShippingQueue();
+      }
+      if (
+        canAccessRefunds &&
+        loaded.refundRequests &&
+        activeTabRef.current !== 'refunds'
+      ) {
+        void refreshRefundQueue();
+      }
+      if (
+        (loaded.legacyOrders || loaded.events) &&
+        activeTabRef.current !== 'legacy_orders'
+      ) {
+        void refreshLegacyOrdersAndEvents();
+      }
+      if (canAccessProducts && loaded.products) {
+        void refreshProducts();
+      }
+    });
+
     return () => {
+      unsubConn();
       unsubPayment();
       unsubShipping();
       unsubRefund();
       unsubLegacy();
       unsubProducts();
+      unsubWorkSessions();
+      unsubCatchUp();
     };
   }, [
     hasAccess,
@@ -525,6 +674,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     canAccessShipping,
     canAccessRefunds,
     canAccessProducts,
+    refreshWorkSessions,
     refreshPaymentQueue,
     refreshShippingQueue,
     refreshRefundQueue,
@@ -763,6 +913,24 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         </div>
       </div>
 
+      {(realtimeState === 'reconnecting' || realtimeState === 'offline') && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 flex items-center gap-2"
+        >
+          {realtimeState === 'offline' ? (
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+          )}
+          <span>
+            {realtimeState === 'offline'
+              ? 'Connection offline — live updates will resume automatically when back online.'
+              : 'Reconnecting live updates...'}
+          </span>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -889,6 +1057,10 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           onOrdersChanged={(rows) => {
             setLegacyOrders(rows);
             markLoaded('legacyOrders', true);
+          }}
+          onEventsChanged={(evRows) => {
+            setEvents(evRows);
+            markLoaded('events', true);
           }}
         />
       )}

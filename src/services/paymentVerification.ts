@@ -1,8 +1,5 @@
-import {
-  createRealtimeChannelName,
-  requireSupabase,
-  supabase,
-} from '../lib/supabase';
+import { requireSupabase, supabase } from '../lib/supabase';
+import { createManagedRealtimeSubscription } from './dashboardRealtime';
 import type { StorePlatform, StoreProductType } from '../types/database';
 
 export type PaymentRequestStatus =
@@ -265,8 +262,7 @@ export async function pingStaffPresence(): Promise<void> {
 }
 
 const paymentSyncListeners = new Set<() => void>();
-let paymentSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
-  null;
+let disposePaymentSyncChannel: (() => void) | null = null;
 let paymentSyncDebounceTimer: number | null = null;
 
 export function subscribeToPaymentSyncSignals(
@@ -277,30 +273,31 @@ export function subscribeToPaymentSyncSignals(
 
   paymentSyncListeners.add(onSignal);
 
-  if (!paymentSyncChannel) {
-    paymentSyncChannel = client
-      .channel(createRealtimeChannelName('payment-sync-signals'))
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'order_sync_signals',
-          filter: 'domain=eq.payment',
-        },
-        () => {
-          if (paymentSyncDebounceTimer !== null) {
-            window.clearTimeout(paymentSyncDebounceTimer);
-          }
-          paymentSyncDebounceTimer = window.setTimeout(() => {
-            paymentSyncDebounceTimer = null;
-            for (const listener of Array.from(paymentSyncListeners)) {
-              listener();
+  if (!disposePaymentSyncChannel) {
+    disposePaymentSyncChannel = createManagedRealtimeSubscription(
+      'payment-sync-signals',
+      (channel) =>
+        channel.on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'order_sync_signals',
+            filter: 'domain=eq.payment',
+          },
+          () => {
+            if (paymentSyncDebounceTimer !== null) {
+              window.clearTimeout(paymentSyncDebounceTimer);
             }
-          }, 250);
-        }
-      )
-      .subscribe();
+            paymentSyncDebounceTimer = window.setTimeout(() => {
+              paymentSyncDebounceTimer = null;
+              for (const listener of Array.from(paymentSyncListeners)) {
+                listener();
+              }
+            }, 220);
+          }
+        )
+    );
   }
 
   return () => {
@@ -310,9 +307,9 @@ export function subscribeToPaymentSyncSignals(
         window.clearTimeout(paymentSyncDebounceTimer);
         paymentSyncDebounceTimer = null;
       }
-      if (paymentSyncChannel) {
-        void client.removeChannel(paymentSyncChannel);
-        paymentSyncChannel = null;
+      if (disposePaymentSyncChannel) {
+        disposePaymentSyncChannel();
+        disposePaymentSyncChannel = null;
       }
     }
   };

@@ -25,7 +25,6 @@ import {
   RefundStatusModal,
   RefundSubmittedModal,
   ResubmitPaymentModal,
-  SupportTicketModal,
   TicketReplyModal,
   VerificationCodeModal,
   VerificationFailedModal,
@@ -46,7 +45,6 @@ import {
   canCustomerSubmitAccount,
   canCustomerSubmitCode,
   computeCustomerCorrectionTimer,
-  createCustomerSupportTicket,
   getCustomerOrderBundle,
   getCustomerRefundEligibility,
   getCustomerSupportTicket,
@@ -61,7 +59,6 @@ import {
   replyCustomerSupportTicket,
   requestCustomerRefund,
   requestNewQueueNumber,
-  resolveSupportSourceContext,
   resubmitCustomerPaymentClaim,
   submitCustomerShippingAccount,
   submitCustomerVerificationCode,
@@ -71,7 +68,6 @@ import {
   type CustomerOrderSummary,
   type CustomerSupportTicket,
   type SavedCustomerOrderRecord,
-  type SupportSourceContext,
 } from '../../services/customerOrders';
 import {
   clearSelectedOrderInUi,
@@ -618,10 +614,6 @@ export function CustomerOrderTrackingModal({
   const lastInboxRequestSeqRef = useRef(inboxRequestSeq);
   const [returnToQueueOnCloseDetails, setReturnToQueueOnCloseDetails] =
     useState(false);
-  const [supportReturnToQueue, setSupportReturnToQueue] = useState(false);
-  const [supportReturnToModal, setSupportReturnToModal] = useState<
-    'verification_failed' | 'queue_missed' | null
-  >(null);
   const [queueModalOpen, setQueueModalOpen] = useState(false);
   const [queueModalMode, setQueueModalMode] =
     useState<QueueModalMode>('verified');
@@ -667,12 +659,7 @@ export function CustomerOrderTrackingModal({
   const [selectedRefundId, setSelectedRefundId] = useState<string | null>(null);
   const [refundModalError, setRefundModalError] = useState<string | null>(null);
 
-  // Support centered modal & reply modal state
-  const [supportModalOpen, setSupportModalOpen] = useState(false);
-  const [supportSubject, setSupportSubject] = useState('');
-  const [supportMessage, setSupportMessage] = useState('');
-  const [supportContext, setSupportContext] =
-    useState<SupportSourceContext>('general_store');
+  // Support ticket reply modal state
   const [flowRevision, setFlowRevision] = useState(0);
   const [replyModalTicketId, setReplyModalTicketId] = useState<string | null>(
     null
@@ -833,13 +820,13 @@ export function CustomerOrderTrackingModal({
           if (fetched.shipping_order?.player_id) {
             setAccountPlayerId(fetched.shipping_order.player_id);
           }
-          setSupportContext(resolveSupportSourceContext(fetched));
-
           // Validate workflow step against authoritative Supabase + local verification state.
           // Order Details NEVER opens automatically from loadOrderBundle.
           const rawDesiredStep = options?.restoreStep ?? 'queue';
           const desiredStep: PersistedOrderStep =
-            rawDesiredStep === 'detail' || rawDesiredStep === 'inbox'
+            rawDesiredStep === 'detail' ||
+            rawDesiredStep === 'inbox' ||
+            rawDesiredStep === 'support'
               ? 'queue'
               : rawDesiredStep;
 
@@ -934,9 +921,6 @@ export function CustomerOrderTrackingModal({
             validatedStep = 'refund_status';
             validatedRefundId = resolvedRefund.id;
             setSelectedRefundId(resolvedRefund.id);
-          } else if (desiredStep === 'support') {
-            validatedStep = 'support';
-            setSupportModalOpen(true);
           } else if (
             options?.preferWaitingIfPendingPayment &&
             !fetched.shipping_order &&
@@ -1038,8 +1022,6 @@ export function CustomerOrderTrackingModal({
       setInboxOpen(false);
       setDetailsWindowOpen(false);
       setReturnToQueueOnCloseDetails(false);
-      setSupportReturnToQueue(false);
-      setSupportReturnToModal(null);
       return;
     }
 
@@ -1068,9 +1050,6 @@ export function CustomerOrderTrackingModal({
     setRefundSubmittedOpen(false);
     setSelectedRefundId(null);
     setRefundModalError(null);
-    setSupportModalOpen(false);
-    setSupportReturnToQueue(false);
-    setSupportReturnToModal(null);
     setReturnToQueueOnCloseDetails(false);
     setReplyModalTicketId(null);
     setInboxOpen(false);
@@ -1099,7 +1078,8 @@ export function CustomerOrderTrackingModal({
       const effectiveStep: PersistedOrderStep =
         !initialOrderStep ||
         initialOrderStep === 'detail' ||
-        initialOrderStep === 'inbox'
+        initialOrderStep === 'inbox' ||
+        initialOrderStep === 'support'
           ? 'queue'
           : initialOrderStep;
       setLookupRef(explicitRef);
@@ -1138,7 +1118,6 @@ export function CustomerOrderTrackingModal({
         setActiveToken(tokenToUse);
         setLookupRef(resolvedRef);
         setLoadingBundle(false);
-        setSupportContext(resolveSupportSourceContext(initialBundle));
         setResubmitWalletId(initialBundle.payment_request.wallet_id);
         setResubmitSenderPhone(initialBundle.payment_request.sender_phone_raw);
         if (shp?.customer_email) {
@@ -1882,7 +1861,6 @@ export function CustomerOrderTrackingModal({
       refundConfirmOpen ||
       refundSubmittedOpen ||
       selectedRefund ||
-      (supportModalOpen && Boolean(bundle)) ||
       replyModalTicketId
   );
 
@@ -2264,72 +2242,6 @@ export function CustomerOrderTrackingModal({
     }
   };
 
-  const handleCreateSupportTicket = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!bundle || submittingAction) return;
-    setActionError(null);
-    setActionSuccess(null);
-
-    if (!supportSubject.trim() || !supportMessage.trim()) {
-      setActionError('Please provide both a subject and a message.');
-      return;
-    }
-
-    setSubmittingAction(true);
-    try {
-      const latestRefundId = bundle.refund_requests[0]?.id ?? null;
-      const res = await createCustomerSupportTicket({
-        orderRef: bundle.shipping_order?.id ?? bundle.payment_request.id,
-        accessToken: activeToken,
-        subject: supportSubject,
-        message: supportMessage,
-        sourceContext: supportContext,
-        refundRequestId:
-          supportContext === 'refund_dispute' ? latestRefundId : null,
-      });
-      setSupportSubject('');
-      setSupportMessage('');
-      setSupportModalOpen(false);
-      const nextRef = bundle.shipping_order?.id ?? bundle.payment_request.id;
-      const shouldReturnToQueue =
-        supportReturnToQueue && !detailsWindowOpen;
-      const returnModal = supportReturnToModal;
-      setSupportReturnToQueue(false);
-      setSupportReturnToModal(null);
-      if (returnModal === 'verification_failed') {
-        setVerificationFailedOpen(true);
-        markOrderSelectedInUi(userId, nextRef, 'verification_failed');
-      } else if (returnModal === 'queue_missed') {
-        setQueueMissedModalOpen(true);
-        markOrderSelectedInUi(userId, nextRef, 'queue_missed');
-      } else if (shouldReturnToQueue) {
-        setQueueModalMode(
-          isActiveQueueOrder
-            ? isFrontReadyForQueue
-              ? 'your_turn'
-              : 'verified'
-            : 'status'
-        );
-        setQueueModalOpen(true);
-        markOrderSelectedInUi(userId, nextRef, 'queue');
-      } else {
-        setDetailsWindowOpen(true);
-        markOrderSelectedInUi(userId, nextRef, 'detail');
-      }
-      setActionSuccess(`Support ticket ${res.ticket_id} opened.`);
-      await loadOrderBundle(nextRef, activeToken, true);
-      if (user) {
-        void refreshAccountHistory();
-      }
-    } catch (err) {
-      setActionError(
-        toReadableCustomerOrderError(err, 'Could not create support ticket.')
-      );
-    } finally {
-      setSubmittingAction(false);
-    }
-  };
-
   const handleOpenAccountTicket = async (ticket: CustomerSupportTicket) => {
     if (expandedAccountTicket?.id === ticket.id) {
       setExpandedAccountTicket(null);
@@ -2398,8 +2310,6 @@ export function CustomerOrderTrackingModal({
     setDetailsWindowOpen(false);
     setInboxOpen(true);
     setReturnToQueueOnCloseDetails(false);
-    setSupportReturnToQueue(false);
-    setSupportReturnToModal(null);
     setQueueModalOpen(false);
     setQueueModalMode('verified');
     setQueueMissedModalOpen(false);
@@ -2419,7 +2329,6 @@ export function CustomerOrderTrackingModal({
     setRefundSubmittedOpen(false);
     setSelectedRefundId(null);
     setRefundModalError(null);
-    setSupportModalOpen(false);
     setReplyModalTicketId(null);
     prevShippingOrderIdRef.current = null;
     prevQueuePositionRef.current = null;
@@ -3237,16 +3146,6 @@ export function CustomerOrderTrackingModal({
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
         }}
-        onOpenHelp={() => {
-          setQueueModalOpen(false);
-          setActionError(null);
-          setSupportReturnToQueue(!detailsWindowOpen);
-          setSupportReturnToModal(null);
-          setSupportModalOpen(true);
-          if (activeRef) {
-            markOrderSelectedInUi(userId, activeRef, 'support');
-          }
-        }}
         onContinue={handleContinueFromQueueModal}
       />
 
@@ -3256,16 +3155,6 @@ export function CustomerOrderTrackingModal({
         submitting={submittingAction}
         error={queueMissedError}
         onRequestNewNumber={() => void handleRequestNewQueue('queue_missed')}
-        onOpenHelp={() => {
-          setQueueMissedModalOpen(false);
-          setActionError(null);
-          setSupportContext('shipping_queue_passed');
-          setSupportReturnToModal('queue_missed');
-          setSupportModalOpen(true);
-          if (activeRef) {
-            markOrderSelectedInUi(userId, activeRef, 'support');
-          }
-        }}
         onClose={() => {
           setQueueMissedModalOpen(false);
           if (!detailsWindowOpen) {
@@ -3448,16 +3337,6 @@ export function CustomerOrderTrackingModal({
           setVerificationFailedOpen(false);
           setRefundConfirmOpen(true);
         }}
-        onOpenHelp={() => {
-          setVerificationFailedOpen(false);
-          setActionError(null);
-          setSupportContext('code_verification');
-          setSupportReturnToModal('verification_failed');
-          setSupportModalOpen(true);
-          if (activeRef) {
-            markOrderSelectedInUi(userId, activeRef, 'support');
-          }
-        }}
         onClose={() => {
           setVerificationFailedOpen(false);
           if (!detailsWindowOpen) {
@@ -3521,65 +3400,6 @@ export function CustomerOrderTrackingModal({
             markOrderSelectedInUi(userId, activeRef, 'detail');
           }
         }}
-      />
-
-      <SupportTicketModal
-        open={open && supportModalOpen && Boolean(bundle)}
-        supportContext={supportContext}
-        supportSubject={supportSubject}
-        supportMessage={supportMessage}
-        onChangeContext={setSupportContext}
-        onChangeSubject={setSupportSubject}
-        onChangeMessage={setSupportMessage}
-        submitting={submittingAction}
-        error={actionError}
-        onClose={() => {
-          setSupportModalOpen(false);
-          const returnTarget = supportReturnToModal;
-          setSupportReturnToModal(null);
-          if (returnTarget === 'verification_failed') {
-            setVerificationFailedOpen(true);
-            if (activeRef) {
-              markOrderSelectedInUi(userId, activeRef, 'verification_failed');
-            }
-            return;
-          }
-          if (returnTarget === 'queue_missed') {
-            setQueueMissedModalOpen(true);
-            if (activeRef) {
-              markOrderSelectedInUi(userId, activeRef, 'queue_missed');
-            }
-            return;
-          }
-          if (
-            supportReturnToQueue &&
-            !detailsWindowOpen &&
-            bundle
-          ) {
-            setSupportReturnToQueue(false);
-            setQueueModalMode(
-              isActiveQueueOrder
-                ? isFrontReadyForQueue
-                  ? 'your_turn'
-                  : 'verified'
-                : 'status'
-            );
-            setQueueModalOpen(true);
-            if (activeRef) {
-              markOrderSelectedInUi(userId, activeRef, 'queue');
-            }
-            return;
-          }
-          setSupportReturnToQueue(false);
-          if (!detailsWindowOpen) {
-            onClose();
-            return;
-          }
-          if (activeRef) {
-            markOrderSelectedInUi(userId, activeRef, 'detail');
-          }
-        }}
-        onSubmit={(e) => void handleCreateSupportTicket(e)}
       />
 
       <TicketReplyModal

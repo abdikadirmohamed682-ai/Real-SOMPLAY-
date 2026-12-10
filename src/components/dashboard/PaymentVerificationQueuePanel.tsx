@@ -11,6 +11,10 @@ import {
 } from 'lucide-react';
 import { CopyValueButton } from './CopyValueButton';
 import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+} from '../../services/dashboardRealtime';
+import {
   approvePaymentVerificationRequest,
   correctVerifiedSenderPhone,
   listPaymentVerificationRequests,
@@ -130,7 +134,7 @@ export function PaymentVerificationQueuePanel({
   const onRequestsLoadedRef = useRef(onRequestsLoaded);
   onRequestsLoadedRef.current = onRequestsLoaded;
 
-  const loadQueue = useCallback(
+  const loadQueueRaw = useCallback(
     async (silent = false) => {
       if (!canVerifyPayment) {
         setRequests([]);
@@ -162,6 +166,32 @@ export function PaymentVerificationQueuePanel({
     [canVerifyPayment]
   );
 
+  const loadQueueRawRef = useRef(loadQueueRaw);
+  loadQueueRawRef.current = loadQueueRaw;
+  const silentQueueRunnerRef = useRef<ReturnType<
+    typeof createCoalescedAsyncRunner
+  > | null>(null);
+  if (!silentQueueRunnerRef.current) {
+    silentQueueRunnerRef.current = createCoalescedAsyncRunner(() =>
+      loadQueueRawRef.current(true)
+    );
+  }
+
+  useEffect(() => {
+    const runner = silentQueueRunnerRef.current;
+    return () => runner?.cancel();
+  }, []);
+
+  const loadQueue = useCallback(
+    (silent = false) => {
+      if (silent && silentQueueRunnerRef.current) {
+        return silentQueueRunnerRef.current.trigger();
+      }
+      return loadQueueRawRef.current(false);
+    },
+    []
+  );
+
   const skippedInitialFetchRef = useRef(hasExternalInitialRequests);
 
   useEffect(() => {
@@ -170,7 +200,7 @@ export function PaymentVerificationQueuePanel({
       return;
     }
     void loadQueue(false);
-  }, [loadQueue]);
+  }, [loadQueue, canVerifyPayment]);
 
   useEffect(() => {
     if (!canVerifyPayment) return;
@@ -181,11 +211,41 @@ export function PaymentVerificationQueuePanel({
     const unsubSignals = subscribeToPaymentSyncSignals(() => {
       void loadQueue(true);
     });
+    const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
+      void loadQueue(true);
+    });
     return () => {
       window.clearInterval(heartbeatId);
       unsubSignals();
+      unsubCatchUp();
     };
   }, [canVerifyPayment, loadQueue]);
+
+  useEffect(() => {
+    if (!activeAction || submittingId === activeAction.id) return;
+    const row = requests.find((r) => r.id === activeAction.id);
+    if (!row) {
+      setActiveAction(null);
+      setPhoneInput('');
+      setNoteInput('');
+      return;
+    }
+    const isPending =
+      row.status === 'pending_verification' || row.status === 'resubmitted';
+    if (
+      (activeAction.type === 'approve' ||
+        activeAction.type === 'reject' ||
+        activeAction.type === 'verify_legacy') &&
+      !isPending
+    ) {
+      setActiveAction(null);
+      setPhoneInput('');
+      setNoteInput('');
+      setNotice(
+        `${row.id} changed status to "${STATUS_META[row.status]?.label ?? row.status}" in real time.`
+      );
+    }
+  }, [requests, activeAction, submittingId]);
 
   const counts = useMemo(() => {
     const c: Record<FilterTab, number> = {

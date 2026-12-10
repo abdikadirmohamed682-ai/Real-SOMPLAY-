@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import { CenteredOrderModal } from '../coins/CenteredOrderModal';
 import { CopyValueButton } from './CopyValueButton';
+import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+} from '../../services/dashboardRealtime';
 import { pingStaffPresence } from '../../services/paymentVerification';
 import {
   adminDecideRefundRequest,
@@ -29,8 +33,8 @@ import type { EmployeeAccount, StaffPermissions } from '../../types/database';
 type FilterTab = 'pending' | 'completed' | 'rejected' | 'all';
 
 type ModalDecisionState =
-  | { type: 'completed'; row: StaffRefundRequest }
-  | { type: 'rejected'; row: StaffRefundRequest }
+  | { type: 'completed'; id: string }
+  | { type: 'rejected'; id: string }
   | null;
 
 interface RefundRequestsPanelProps {
@@ -151,7 +155,7 @@ export function RefundRequestsPanel({
   const onRequestsLoadedRef = useRef(onRequestsLoaded);
   onRequestsLoadedRef.current = onRequestsLoaded;
 
-  const loadRefunds = useCallback(
+  const loadRefundsRaw = useCallback(
     async (silent = false) => {
       if (!isAdmin) {
         setRequests([]);
@@ -180,6 +184,29 @@ export function RefundRequestsPanel({
     [isAdmin]
   );
 
+  const loadRefundsRawRef = useRef(loadRefundsRaw);
+  loadRefundsRawRef.current = loadRefundsRaw;
+  const silentRefundRunnerRef = useRef<ReturnType<
+    typeof createCoalescedAsyncRunner
+  > | null>(null);
+  if (!silentRefundRunnerRef.current) {
+    silentRefundRunnerRef.current = createCoalescedAsyncRunner(() =>
+      loadRefundsRawRef.current(true)
+    );
+  }
+
+  useEffect(() => {
+    const runner = silentRefundRunnerRef.current;
+    return () => runner?.cancel();
+  }, []);
+
+  const loadRefunds = useCallback((silent = false) => {
+    if (silent && silentRefundRunnerRef.current) {
+      return silentRefundRunnerRef.current.trigger();
+    }
+    return loadRefundsRawRef.current(false);
+  }, []);
+
   const skippedInitialFetchRef = useRef(hasExternalInitialRequests);
 
   useEffect(() => {
@@ -188,7 +215,7 @@ export function RefundRequestsPanel({
       return;
     }
     void loadRefunds(false);
-  }, [loadRefunds]);
+  }, [loadRefunds, isAdmin]);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -199,9 +226,13 @@ export function RefundRequestsPanel({
     const unsubscribe = subscribeToRefundSyncSignals(() => {
       void loadRefunds(true);
     });
+    const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
+      void loadRefunds(true);
+    });
     return () => {
       window.clearInterval(heartbeatId);
       unsubscribe();
+      unsubCatchUp();
     };
   }, [isAdmin, loadRefunds]);
 
@@ -267,6 +298,28 @@ export function RefundRequestsPanel({
     [requests, selectedRefundId]
   );
 
+  const modalDecisionRow = useMemo(
+    () =>
+      modalDecision
+        ? requests.find((row) => row.id === modalDecision.id) ?? null
+        : null,
+    [requests, modalDecision]
+  );
+
+  useEffect(() => {
+    if (!modalDecision || submittingId) return;
+    if (!modalDecisionRow || !isPendingRefundStatus(modalDecisionRow.status)) {
+      setModalDecision(null);
+      setDecisionNote('');
+      setModalError(null);
+      if (modalDecisionRow) {
+        setNotice(
+          `${modalDecisionRow.id} was updated to ${getStatusMeta(modalDecisionRow.status).label} in real time.`
+        );
+      }
+    }
+  }, [modalDecision, modalDecisionRow, submittingId]);
+
   const openDetailModal = (row: StaffRefundRequest) => {
     setSelectedRefundId(row.id);
     setError(null);
@@ -282,7 +335,7 @@ export function RefundRequestsPanel({
     type: 'completed' | 'rejected',
     row: StaffRefundRequest
   ) => {
-    setModalDecision({ type, row });
+    setModalDecision({ type, id: row.id });
     setDecisionNote('');
     setModalError(null);
     setError(null);
@@ -297,8 +350,9 @@ export function RefundRequestsPanel({
   };
 
   const handleConfirmModalDecision = async () => {
-    if (!modalDecision) return;
-    const { type, row } = modalDecision;
+    if (!modalDecision || !modalDecisionRow) return;
+    const { type } = modalDecision;
+    const row = modalDecisionRow;
     if (inFlightRef.current.has(row.id)) return;
 
     inFlightRef.current.add(row.id);
@@ -790,7 +844,7 @@ export function RefundRequestsPanel({
 
       {/* Confirmation / Rejection Dialog */}
       <CenteredOrderModal
-        open={Boolean(modalDecision)}
+        open={Boolean(modalDecision && modalDecisionRow)}
         onClose={submittingId ? undefined : closeDecisionModal}
         closeOnBackdrop={!submittingId}
         closeOnEscape={!submittingId}
@@ -804,7 +858,7 @@ export function RefundRequestsPanel({
             : 'Reject Refund Request'
         }
       >
-        {modalDecision && (
+        {modalDecision && modalDecisionRow && (
           <>
             <div className="bg-[#111827] text-white px-5 py-4 flex items-center justify-between gap-3 border-b border-white/10">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -828,11 +882,11 @@ export function RefundRequestsPanel({
                       : 'Reject Refund Request'}
                   </h3>
                   <p className="text-[11px] font-mono text-white/65 tabular-nums truncate">
-                    {modalDecision.row.shipping_order_id ||
-                      modalDecision.row.payment_request_id}{' '}
-                    · {modalDecision.row.id}
-                    {modalDecision.row.refund_amount !== null
-                      ? ` · ${formatUsdPrice(modalDecision.row.refund_amount)} USD`
+                    {modalDecisionRow.shipping_order_id ||
+                      modalDecisionRow.payment_request_id}{' '}
+                    · {modalDecisionRow.id}
+                    {modalDecisionRow.refund_amount !== null
+                      ? ` · ${formatUsdPrice(modalDecisionRow.refund_amount)} USD`
                       : ''}
                   </p>
                 </div>
@@ -858,17 +912,17 @@ export function RefundRequestsPanel({
                   </p>
                   <div className="rounded-xl border-2 border-[#D90429]/30 bg-[#FEF2F2] px-3.5 py-2.5 flex items-center justify-between gap-2">
                     <span className="font-mono text-base sm:text-lg font-extrabold text-[#D90429] tabular-nums break-all">
-                      {modalDecision.row.verified_original_sender_raw?.trim() ||
+                      {modalDecisionRow.verified_original_sender_raw?.trim() ||
                         'Not recorded'}
                     </span>
-                    {modalDecision.row.verified_original_sender_raw?.trim() && (
+                    {modalDecisionRow.verified_original_sender_raw?.trim() && (
                       <CopyValueButton
-                        value={modalDecision.row.verified_original_sender_raw.trim()}
+                        value={modalDecisionRow.verified_original_sender_raw.trim()}
                         label="sender number"
                       />
                     )}
                   </div>
-                  {!modalDecision.row.verified_original_sender_raw?.trim() && (
+                  {!modalDecisionRow.verified_original_sender_raw?.trim() && (
                     <p
                       role="alert"
                       className="rounded-xl border border-[#DC2626]/25 bg-[#FEF2F2] px-3 py-2 text-xs text-[#B91C1C] font-medium"
@@ -935,7 +989,7 @@ export function RefundRequestsPanel({
                   disabled={
                     Boolean(submittingId) ||
                     (modalDecision.type === 'completed' &&
-                      !modalDecision.row.verified_original_sender_raw?.trim())
+                      !modalDecisionRow.verified_original_sender_raw?.trim())
                   }
                   onClick={() => void handleConfirmModalDecision()}
                   className={`flex-[1.3] min-h-[42px] rounded-full text-white font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60 ${

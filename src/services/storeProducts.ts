@@ -1,8 +1,5 @@
-import {
-  createRealtimeChannelName,
-  requireSupabase,
-  supabase,
-} from '../lib/supabase';
+import { requireSupabase, supabase } from '../lib/supabase';
+import { createManagedRealtimeSubscription } from './dashboardRealtime';
 import type {
   StorePlatform,
   StoreProduct,
@@ -367,9 +364,7 @@ export async function deleteStoreProduct(productId: string): Promise<void> {
 }
 
 const storeProductsListeners = new Set<() => void>();
-let storeProductsSharedChannel: ReturnType<
-  NonNullable<typeof supabase>['channel']
-> | null = null;
+let disposeStoreProductsChannel: (() => void) | null = null;
 let storeProductsDebounceTimer: number | null = null;
 
 export function subscribeToStoreProducts(onUpdate: () => void): () => void {
@@ -378,26 +373,27 @@ export function subscribeToStoreProducts(onUpdate: () => void): () => void {
 
   storeProductsListeners.add(onUpdate);
 
-  if (!storeProductsSharedChannel) {
-    storeProductsSharedChannel = client
-      .channel(createRealtimeChannelName('public-store-products'))
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'store_products' },
-        () => {
-          invalidateStoreProductsCache();
-          if (storeProductsDebounceTimer !== null) {
-            window.clearTimeout(storeProductsDebounceTimer);
-          }
-          storeProductsDebounceTimer = window.setTimeout(() => {
-            storeProductsDebounceTimer = null;
-            for (const listener of Array.from(storeProductsListeners)) {
-              listener();
+  if (!disposeStoreProductsChannel) {
+    disposeStoreProductsChannel = createManagedRealtimeSubscription(
+      'public-store-products',
+      (channel) =>
+        channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'store_products' },
+          () => {
+            invalidateStoreProductsCache();
+            if (storeProductsDebounceTimer !== null) {
+              window.clearTimeout(storeProductsDebounceTimer);
             }
-          }, 200);
-        }
-      )
-      .subscribe();
+            storeProductsDebounceTimer = window.setTimeout(() => {
+              storeProductsDebounceTimer = null;
+              for (const listener of Array.from(storeProductsListeners)) {
+                listener();
+              }
+            }, 200);
+          }
+        )
+    );
   }
 
   return () => {
@@ -407,9 +403,9 @@ export function subscribeToStoreProducts(onUpdate: () => void): () => void {
         window.clearTimeout(storeProductsDebounceTimer);
         storeProductsDebounceTimer = null;
       }
-      if (storeProductsSharedChannel) {
-        void client.removeChannel(storeProductsSharedChannel);
-        storeProductsSharedChannel = null;
+      if (disposeStoreProductsChannel) {
+        disposeStoreProductsChannel();
+        disposeStoreProductsChannel = null;
       }
     }
   };

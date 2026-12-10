@@ -77,14 +77,40 @@ export function AdminWebsiteEditorPanel({
   const qrFileRef = useRef<HTMLInputElement>(null);
   const tempQrPathsRef = useRef<string[]>([]);
   const tempBannerUrlsRef = useRef<string[]>([]);
+  const lastAppliedSettingsRef = useRef<StoreSettingsBundle>(settings);
 
   useEffect(() => {
-    setDraft(settings);
-    setConfirmingQrRemove(false);
-    setQrPreviewFailed(false);
-    setBannerPreviewFailed(false);
-    tempQrPathsRef.current = [];
-    tempBannerUrlsRef.current = [];
+    const serializeEditable = (bundle: StoreSettingsBundle) =>
+      JSON.stringify({
+        store_settings: bundle.store_settings,
+        payment_settings: bundle.payment_settings,
+        website_content: bundle.website_content,
+      });
+
+    const baseline = lastAppliedSettingsRef.current;
+    const isDirty = serializeEditable(draft) !== serializeEditable(baseline);
+    const remoteUpdated =
+      settings.updated_at !== baseline.updated_at ||
+      serializeEditable(settings) !== serializeEditable(baseline);
+
+    if (!isDirty) {
+      lastAppliedSettingsRef.current = settings;
+      setDraft(settings);
+      setConfirmingQrRemove(false);
+      setQrPreviewFailed(false);
+      setBannerPreviewFailed(false);
+      tempQrPathsRef.current = [];
+      tempBannerUrlsRef.current = [];
+      return;
+    }
+
+    if (remoteUpdated && settings.updated_at !== baseline.updated_at) {
+      lastAppliedSettingsRef.current = settings;
+      setNotice(
+        'Settings were updated elsewhere in Supabase. Click "Reload from Supabase" to view them, or Save Changes to keep your edits.'
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
 
   const openWhatsappModal = () => {
@@ -138,6 +164,7 @@ export function AdminWebsiteEditorPanel({
         website_content: settings.website_content,
       });
 
+      lastAppliedSettingsRef.current = saved;
       setDraft((prev) => ({
         ...prev,
         store_settings: {
@@ -171,7 +198,13 @@ export function AdminWebsiteEditorPanel({
     setNotice(null);
     try {
       const latest = await getAdminStoreSettings();
+      lastAppliedSettingsRef.current = latest;
       setDraft(latest);
+      setConfirmingQrRemove(false);
+      setQrPreviewFailed(false);
+      setBannerPreviewFailed(false);
+      tempQrPathsRef.current = [];
+      tempBannerUrlsRef.current = [];
       onSaved(latest);
       setNotice('Latest settings loaded from Supabase.');
     } catch (err) {
@@ -392,6 +425,7 @@ export function AdminWebsiteEditorPanel({
 
       tempQrPathsRef.current = [];
       tempBannerUrlsRef.current = [];
+      lastAppliedSettingsRef.current = saved;
       setDraft(saved);
       onSaved(saved);
       setNotice('Settings saved to Supabase and published.');

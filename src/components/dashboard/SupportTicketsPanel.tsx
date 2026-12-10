@@ -12,6 +12,10 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
+import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+} from '../../services/dashboardRealtime';
 import { pingStaffPresence } from '../../services/paymentVerification';
 import {
   getStaffSupportTicketDetail,
@@ -168,7 +172,9 @@ export function SupportTicketsPanel({
     [currentUserId, employeeNameById]
   );
 
-  const loadTickets = useCallback(
+  const selectedStatusDirtyRef = useRef(false);
+
+  const loadTicketsRaw = useCallback(
     async (silent = false) => {
       if (!caps.canHandleSupport) {
         setTickets([]);
@@ -196,26 +202,101 @@ export function SupportTicketsPanel({
     [caps.canHandleSupport]
   );
 
-  const loadTicketDetail = useCallback(async (ticketId: string) => {
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      const result = await getStaffSupportTicketDetail(ticketId);
-      setDetail(result);
-      if (result && result.ticket.status !== 'queued') {
-        setSelectedStatus(result.ticket.status as StaffSupportSettableStatus);
-      } else {
-        setSelectedStatus('waiting_on_customer');
+  const loadTicketDetailRaw = useCallback(
+    async (ticketId: string, silent = false) => {
+      if (!silent) {
+        setDetailLoading(true);
+        setDetailError(null);
+        selectedStatusDirtyRef.current = false;
       }
-    } catch (err) {
-      setDetail(null);
-      setDetailError(
-        toReadableSupportError(err, 'Unable to load support ticket details.')
-      );
-    } finally {
-      setDetailLoading(false);
-    }
+      try {
+        const result = await getStaffSupportTicketDetail(ticketId);
+        if (selectedTicketIdRef.current !== ticketId) return;
+        setDetail(result);
+        setDetailError(null);
+        if (!silent || !selectedStatusDirtyRef.current) {
+          if (result && result.ticket.status !== 'queued') {
+            setSelectedStatus(
+              result.ticket.status as StaffSupportSettableStatus
+            );
+          } else {
+            setSelectedStatus('waiting_on_customer');
+          }
+        }
+      } catch (err) {
+        if (selectedTicketIdRef.current !== ticketId) return;
+        if (!silent) {
+          setDetail(null);
+          setDetailError(
+            toReadableSupportError(
+              err,
+              'Unable to load support ticket details.'
+            )
+          );
+        }
+      } finally {
+        if (!silent && selectedTicketIdRef.current === ticketId) {
+          setDetailLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  const loadTicketsRawRef = useRef(loadTicketsRaw);
+  loadTicketsRawRef.current = loadTicketsRaw;
+  const loadTicketDetailRawRef = useRef(loadTicketDetailRaw);
+  loadTicketDetailRawRef.current = loadTicketDetailRaw;
+
+  const silentTicketsRunnerRef = useRef<ReturnType<
+    typeof createCoalescedAsyncRunner
+  > | null>(null);
+  const silentDetailRunnerRef = useRef<ReturnType<
+    typeof createCoalescedAsyncRunner
+  > | null>(null);
+
+  if (!silentTicketsRunnerRef.current) {
+    silentTicketsRunnerRef.current = createCoalescedAsyncRunner(() =>
+      loadTicketsRawRef.current(true)
+    );
+  }
+  if (!silentDetailRunnerRef.current) {
+    silentDetailRunnerRef.current = createCoalescedAsyncRunner(async () => {
+      const currentTicketId = selectedTicketIdRef.current;
+      if (currentTicketId) {
+        await loadTicketDetailRawRef.current(currentTicketId, true);
+      }
+    });
+  }
+
+  useEffect(() => {
+    const tRunner = silentTicketsRunnerRef.current;
+    const dRunner = silentDetailRunnerRef.current;
+    return () => {
+      tRunner?.cancel();
+      dRunner?.cancel();
+    };
   }, []);
+
+  const loadTickets = useCallback((silent = false) => {
+    if (silent && silentTicketsRunnerRef.current) {
+      return silentTicketsRunnerRef.current.trigger();
+    }
+    return loadTicketsRawRef.current(false);
+  }, []);
+
+  const loadTicketDetail = useCallback(
+    (ticketId: string, silent = false) => {
+      if (silent && selectedTicketIdRef.current === ticketId) {
+        return (
+          silentDetailRunnerRef.current?.trigger() ??
+          loadTicketDetailRawRef.current(ticketId, true)
+        );
+      }
+      return loadTicketDetailRawRef.current(ticketId, false);
+    },
+    []
+  );
 
   const loadTicketsRef = useRef(loadTickets);
   loadTicketsRef.current = loadTickets;
@@ -224,7 +305,7 @@ export function SupportTicketsPanel({
 
   useEffect(() => {
     void loadTickets(false);
-  }, [loadTickets]);
+  }, [loadTickets, caps.canHandleSupport]);
 
   useEffect(() => {
     if (!caps.canHandleSupport) return;
@@ -236,12 +317,20 @@ export function SupportTicketsPanel({
       void loadTicketsRef.current(true);
       const currentTicketId = selectedTicketIdRef.current;
       if (currentTicketId) {
-        void loadTicketDetailRef.current(currentTicketId);
+        void loadTicketDetailRef.current(currentTicketId, true);
+      }
+    });
+    const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
+      void loadTicketsRef.current(true);
+      const currentTicketId = selectedTicketIdRef.current;
+      if (currentTicketId) {
+        void loadTicketDetailRef.current(currentTicketId, true);
       }
     });
     return () => {
       window.clearInterval(heartbeatId);
       unsubscribe();
+      unsubCatchUp();
     };
   }, [caps.canHandleSupport]);
 
@@ -325,8 +414,9 @@ export function SupportTicketsPanel({
       setNotice(msg);
       if (clearReply) setReplyText('');
       await loadTickets(true);
-      if (selectedTicketId === ticketId) {
-        await loadTicketDetail(ticketId);
+      if (selectedTicketIdRef.current === ticketId) {
+        selectedStatusDirtyRef.current = false;
+        await loadTicketDetail(ticketId, true);
       }
       await onQueueMutated?.();
     } catch (err) {
@@ -815,12 +905,13 @@ export function SupportTicketsPanel({
                                 aria-label="Support ticket status"
                                 value={selectedStatus}
                                 disabled={isBusy}
-                                onChange={(e) =>
+                                onChange={(e) => {
+                                  selectedStatusDirtyRef.current = true;
                                   setSelectedStatus(
                                     e.target
                                       .value as StaffSupportSettableStatus
-                                  )
-                                }
+                                  );
+                                }}
                                 className="min-h-[42px] px-3 rounded-xl border border-black/[0.15] bg-white text-xs text-[#111827] outline-none focus:border-[#D90429]"
                               >
                                 {SETTABLE_STATUS_OPTIONS.map((opt) => (

@@ -1,8 +1,5 @@
-import {
-  createRealtimeChannelName,
-  requireSupabase,
-  supabase,
-} from '../lib/supabase';
+import { requireSupabase, supabase } from '../lib/supabase';
+import { createManagedRealtimeSubscription } from './dashboardRealtime';
 import type {
   StaffPermissions,
   StorePlatform,
@@ -943,8 +940,7 @@ export async function completeShippingOrder(params: {
 }
 
 const shippingSyncListeners = new Set<() => void>();
-let shippingSyncChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null =
-  null;
+let disposeShippingSyncChannel: (() => void) | null = null;
 let shippingSyncDebounceTimer: number | null = null;
 
 export function subscribeToShippingSyncSignals(
@@ -955,30 +951,31 @@ export function subscribeToShippingSyncSignals(
 
   shippingSyncListeners.add(onSignal);
 
-  if (!shippingSyncChannel) {
-    shippingSyncChannel = client
-      .channel(createRealtimeChannelName('shipping-sync-signals'))
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'order_sync_signals',
-          filter: 'domain=eq.shipping',
-        },
-        () => {
-          if (shippingSyncDebounceTimer !== null) {
-            window.clearTimeout(shippingSyncDebounceTimer);
-          }
-          shippingSyncDebounceTimer = window.setTimeout(() => {
-            shippingSyncDebounceTimer = null;
-            for (const listener of Array.from(shippingSyncListeners)) {
-              listener();
+  if (!disposeShippingSyncChannel) {
+    disposeShippingSyncChannel = createManagedRealtimeSubscription(
+      'shipping-sync-signals',
+      (channel) =>
+        channel.on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'order_sync_signals',
+            filter: 'domain=eq.shipping',
+          },
+          () => {
+            if (shippingSyncDebounceTimer !== null) {
+              window.clearTimeout(shippingSyncDebounceTimer);
             }
-          }, 250);
-        }
-      )
-      .subscribe();
+            shippingSyncDebounceTimer = window.setTimeout(() => {
+              shippingSyncDebounceTimer = null;
+              for (const listener of Array.from(shippingSyncListeners)) {
+                listener();
+              }
+            }, 220);
+          }
+        )
+    );
   }
 
   return () => {
@@ -988,9 +985,9 @@ export function subscribeToShippingSyncSignals(
         window.clearTimeout(shippingSyncDebounceTimer);
         shippingSyncDebounceTimer = null;
       }
-      if (shippingSyncChannel) {
-        void client.removeChannel(shippingSyncChannel);
-        shippingSyncChannel = null;
+      if (disposeShippingSyncChannel) {
+        disposeShippingSyncChannel();
+        disposeShippingSyncChannel = null;
       }
     }
   };

@@ -15,6 +15,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  createCoalescedAsyncRunner,
+  subscribeToRealtimeCatchUp,
+  type CoalescedAsyncRunner,
+} from '../../services/dashboardRealtime';
+import {
   adminAssignStoreOrder,
   listStoreOrderEvents,
   listStoreOrdersForStaff,
@@ -145,6 +150,7 @@ interface StoreOrdersStaffPanelProps {
   initialEvents?: StoreOrderEvent[];
   hasExternalInitialEvents?: boolean;
   onOrdersChanged?: (orders: StoreOrder[]) => void;
+  onEventsChanged?: (events: StoreOrderEvent[]) => void;
 }
 
 export function StoreOrdersStaffPanel({
@@ -159,6 +165,7 @@ export function StoreOrdersStaffPanel({
   initialEvents,
   hasExternalInitialEvents = false,
   onOrdersChanged,
+  onEventsChanged,
 }: StoreOrdersStaffPanelProps) {
   const [orders, setOrders] = useState<StoreOrder[]>(() =>
     hasExternalInitialOrders ? (initialOrders ?? []) : []
@@ -179,29 +186,57 @@ export function StoreOrdersStaffPanel({
     setFilter(initialFilter);
   }, [initialFilter]);
 
-  const loadOrders = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const [data, events] = await Promise.all([
-          listStoreOrdersForStaff(),
-          listStoreOrderEvents().catch(() => [] as StoreOrderEvent[]),
-        ]);
-        setOrders(data);
-        onOrdersChanged?.(data);
+  const onOrdersChangedRef = useRef(onOrdersChanged);
+  onOrdersChangedRef.current = onOrdersChanged;
+  const onEventsChangedRef = useRef(onEventsChanged);
+  onEventsChangedRef.current = onEventsChanged;
 
-        setEventsByOrder(groupOrderEvents(events));
-      } catch (err) {
-        setError(
-          toReadableOrderError(err, 'Unable to load customer orders.')
-        );
-      } finally {
-        setLoading(false);
+  const loadOrdersRaw = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
+    try {
+      const [data, events] = await Promise.all([
+        listStoreOrdersForStaff(),
+        listStoreOrderEvents().catch(() => [] as StoreOrderEvent[]),
+      ]);
+      setOrders(data);
+      onOrdersChangedRef.current?.(data);
+
+      setEventsByOrder(groupOrderEvents(events));
+      onEventsChangedRef.current?.(events);
+    } catch (err) {
+      setError(
+        toReadableOrderError(err, 'Unable to load customer orders.')
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadOrdersRawRef = useRef(loadOrdersRaw);
+  loadOrdersRawRef.current = loadOrdersRaw;
+
+  const silentRunnerRef = useRef<CoalescedAsyncRunner | null>(null);
+
+  useEffect(() => {
+    const runner = createCoalescedAsyncRunner(() =>
+      loadOrdersRawRef.current(true)
+    );
+    silentRunnerRef.current = runner;
+    return () => {
+      runner.cancel();
+      if (silentRunnerRef.current === runner) {
+        silentRunnerRef.current = null;
       }
-    },
-    [onOrdersChanged]
-  );
+    };
+  }, []);
+
+  const loadOrders = useCallback((silent = false) => {
+    if (silent && silentRunnerRef.current) {
+      return silentRunnerRef.current.trigger();
+    }
+    return loadOrdersRawRef.current(false);
+  }, []);
 
   const skippedInitialFetchRef = useRef(hasExternalInitialOrders);
 
@@ -210,7 +245,10 @@ export function StoreOrdersStaffPanel({
       skippedInitialFetchRef.current = false;
       if (!hasExternalInitialEvents) {
         void listStoreOrderEvents()
-          .then((events) => setEventsByOrder(groupOrderEvents(events)))
+          .then((events) => {
+            setEventsByOrder(groupOrderEvents(events));
+            onEventsChangedRef.current?.(events);
+          })
           .catch(() => {});
       }
       return;
@@ -219,9 +257,15 @@ export function StoreOrdersStaffPanel({
   }, [hasExternalInitialEvents, loadOrders]);
 
   useEffect(() => {
-    return subscribeToStoreOrdersRealtime(() => {
+    const triggerSilent = () => {
       void loadOrders(true);
-    });
+    };
+    const unsubOrders = subscribeToStoreOrdersRealtime(triggerSilent);
+    const unsubCatchUp = subscribeToRealtimeCatchUp(triggerSilent);
+    return () => {
+      unsubOrders();
+      unsubCatchUp();
+    };
   }, [loadOrders]);
 
   const handleAction = async (orderId: string, action: StaffOrderAction) => {

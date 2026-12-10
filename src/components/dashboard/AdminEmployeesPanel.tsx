@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -80,7 +80,17 @@ export function AdminEmployeesPanel({
   const [notice, setNotice] = useState<string | null>(null);
 
   const todayIso = new Date().toISOString().slice(0, 10);
-  const nowMs = Date.now();
+  const hasActiveShift = sessions.some((s) => s.clock_out === null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    if (!hasActiveShift) return;
+    const intervalId = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(intervalId);
+  }, [hasActiveShift, sessions]);
 
   const handleCreateEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
