@@ -263,9 +263,9 @@ export function PlayerDetailPage({
           </button>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col px-3.5 sm:px-5 pt-2.5 pb-6 space-y-3.5">
+        <div className="flex-1 flex flex-col px-3 min-[360px]:px-3.5 sm:px-5 pt-2.5 pb-6 space-y-3.5">
           {/* Wide Horizontal Player Banner */}
-          <div className="relative w-full h-[215px] sm:h-[250px] rounded-[20px] overflow-hidden shadow-[0_4px_18px_rgba(15,23,42,0.06)] border border-black/[0.05]">
+          <div className="relative w-full h-[200px] min-[360px]:h-[215px] sm:h-[250px] rounded-[20px] overflow-hidden shadow-[0_4px_18px_rgba(15,23,42,0.06)] border border-black/[0.05]">
             <StadiumBannerBackdrop />
 
             {/* Player Upper-Body Framing */}
@@ -325,7 +325,7 @@ export function PlayerDetailPage({
           </div>
 
           {/* Ten Permanent Development Rows — Icon on Left, Numeric Value on Right */}
-          <div className="rounded-[24px] bg-white border border-black/[0.06] shadow-[0_6px_26px_rgba(15,23,42,0.06)] px-5 py-1 divide-y divide-black/[0.06]">
+          <div className="rounded-[24px] bg-white border border-black/[0.06] shadow-[0_6px_26px_rgba(15,23,42,0.06)] px-4 sm:px-5 py-1 divide-y divide-black/[0.06]">
             {TRAINING_ICON_OPTIONS.map((opt) => {
               const numericValue = attributeValueMap.get(opt.key) ?? 0;
               return (

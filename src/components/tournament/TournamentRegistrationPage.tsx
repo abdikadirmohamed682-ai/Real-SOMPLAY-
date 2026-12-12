@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Lock, UserCheck, UserPlus, Users } from 'lucide-react';
 import { Avatar } from '../Avatar';
+import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   getPlayerDisplayName,
   getRoundLabel,
@@ -287,9 +288,9 @@ export function TournamentRegistrationPage({
               );
 
               return (
-                <li key={reg.id} className="px-5 py-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                <li key={reg.id} className="px-3.5 sm:px-5 py-3.5 space-y-2.5">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3">
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                       <span className="w-6 text-xs font-semibold text-[#6B7280] tabular-nums shrink-0">
                         {index + 1}.
                       </span>
@@ -357,7 +358,7 @@ export function TournamentRegistrationPage({
 
                   {isStaff && isEditingThis && (
                     unresolvedMatch ? (
-                      <div className="ml-9 rounded-xl bg-[#F4F7F5] border border-[#1B4332]/20 p-3 space-y-2.5">
+                      <div className="ml-0 sm:ml-9 rounded-xl bg-[#F4F7F5] border border-[#1B4332]/20 p-3 space-y-2.5">
                         <p className="text-xs font-semibold text-[#111827]">
                           Active Matchup ({getRoundLabel(unresolvedMatch.round_number)} · Match {unresolvedMatch.match_number})
                         </p>
@@ -382,7 +383,7 @@ export function TournamentRegistrationPage({
                         </div>
                       </div>
                     ) : tournament.draw_completed ? (
-                      <div className="ml-9 rounded-xl bg-[#F8F9FA] border border-black/[0.08] p-3 flex items-center justify-between gap-2">
+                      <div className="ml-0 sm:ml-9 rounded-xl bg-[#F8F9FA] border border-black/[0.08] p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                         <p className="text-xs text-[#4B5563]">
                           Registration statuses are locked after the draw. Active matchups are resolved via Walkover in Matches.
                         </p>
@@ -397,7 +398,7 @@ export function TournamentRegistrationPage({
                     ) : (
                       <form
                         onSubmit={(e) => void handleSaveStaffStatus(e)}
-                        className="ml-9 rounded-xl bg-[#F4F7F5] border border-[#1B4332]/15 p-3 space-y-2.5"
+                        className="ml-0 sm:ml-9 rounded-xl bg-[#F4F7F5] border border-[#1B4332]/15 p-3 space-y-2.5"
                       >
                         <div className="flex flex-wrap items-center gap-2">
                           {(
@@ -428,10 +429,16 @@ export function TournamentRegistrationPage({
                             <input
                               type="text"
                               required
+                              enterKeyHint="done"
                               placeholder="Record reason..."
                               value={editReason}
                               onChange={(e) => setEditReason(e.target.value)}
-                              className="w-full min-h-[38px] px-3 rounded-lg border border-black/[0.12] bg-white text-xs text-[#111827] focus:outline-none focus:border-[#1B4332]"
+                              onKeyDown={(e) =>
+                                handleSequentialFieldKeyDown(e, {
+                                  scopeEl: e.currentTarget.form,
+                                })
+                              }
+                              className="w-full min-h-[38px] px-3 rounded-lg border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#1B4332]"
                             />
                           </div>
                         )}

@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Avatar } from '../Avatar';
+import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   formatMatchDate,
   getPlayerDisplayName,
@@ -218,31 +219,31 @@ export function TournamentOverviewPage({
         </div>
 
         {/* Capacity & Progress Summary */}
-        <div className="p-5 space-y-4">
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-xl bg-[#F4F7F5] border border-[#1B4332]/10 p-3">
+        <div className="p-4 sm:p-5 space-y-4">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="rounded-xl bg-[#F4F7F5] border border-[#1B4332]/10 p-2.5 sm:p-3">
               <p className="text-[11px] font-medium text-[#4B5563]">
                 Registered
               </p>
-              <p className="mt-1 font-display text-lg font-bold text-[#1B4332] tabular-nums">
+              <p className="mt-1 font-display text-base sm:text-lg font-bold text-[#1B4332] tabular-nums">
                 {activeCount} / {tournament.max_players}
               </p>
             </div>
 
-            <div className="rounded-xl bg-[#F4F7F5] border border-[#1B4332]/10 p-3">
+            <div className="rounded-xl bg-[#F4F7F5] border border-[#1B4332]/10 p-2.5 sm:p-3">
               <p className="text-[11px] font-medium text-[#4B5563]">
                 Remaining
               </p>
-              <p className="mt-1 font-display text-lg font-bold text-[#111827] tabular-nums">
+              <p className="mt-1 font-display text-base sm:text-lg font-bold text-[#111827] tabular-nums">
                 {remainingSpots}
               </p>
             </div>
 
-            <div className="rounded-xl bg-[#F4F7F5] border border-[#1B4332]/10 p-3">
+            <div className="rounded-xl bg-[#F4F7F5] border border-[#1B4332]/10 p-2.5 sm:p-3">
               <p className="text-[11px] font-medium text-[#4B5563]">
                 Matches Decided
               </p>
-              <p className="mt-1 font-display text-lg font-bold text-[#111827] tabular-nums">
+              <p className="mt-1 font-display text-base sm:text-lg font-bold text-[#111827] tabular-nums">
                 {tournament.draw_completed
                   ? `${completedMatchesCount} / ${matches.length}`
                   : '0 / 31'}
@@ -298,7 +299,7 @@ export function TournamentOverviewPage({
 
       {/* Champion Banner (only when Final winner is confirmed) */}
       {tournament.champion_user_id && tournament.champion_profile && (
-        <div className="bg-white rounded-2xl border border-[#1B4332]/25 p-5 flex items-center justify-between gap-4">
+        <div className="bg-white rounded-2xl border border-[#1B4332]/25 p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="w-11 h-11 rounded-xl bg-[#1B4332] text-white flex items-center justify-center shrink-0">
               <Trophy className="w-5 h-5" />
@@ -523,9 +524,15 @@ export function TournamentOverviewPage({
                     required
                     minLength={2}
                     maxLength={100}
+                    enterKeyHint="next"
                     value={editTitle}
                     onChange={(e) => setEditTitle(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
+                    onKeyDown={(e) =>
+                      handleSequentialFieldKeyDown(e, {
+                        scopeEl: e.currentTarget.form,
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
                   />
                 </div>
                 <div>
@@ -536,7 +543,7 @@ export function TournamentOverviewPage({
                     rows={2}
                     value={editDescription}
                     onChange={(e) => setEditDescription(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
+                    className="w-full px-3 py-2 rounded-lg border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
                   />
                 </div>
                 <div>
@@ -545,9 +552,10 @@ export function TournamentOverviewPage({
                   </label>
                   <input
                     type="date"
+                    enterKeyHint="done"
                     value={editStartDate}
                     onChange={(e) => setEditStartDate(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
                   />
                 </div>
               </div>
@@ -589,10 +597,16 @@ export function TournamentOverviewPage({
                     required
                     minLength={2}
                     maxLength={100}
+                    enterKeyHint="next"
                     placeholder="e.g. SOMPLAY Autumn Cup"
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
+                    onKeyDown={(e) =>
+                      handleSequentialFieldKeyDown(e, {
+                        scopeEl: e.currentTarget.form,
+                      })
+                    }
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
                   />
                 </div>
                 <div>
@@ -604,7 +618,7 @@ export function TournamentOverviewPage({
                     placeholder="Tournament summary and rules..."
                     value={newDescription}
                     onChange={(e) => setNewDescription(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
+                    className="w-full px-3 py-2 rounded-lg border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
                   />
                 </div>
                 <div>
@@ -613,9 +627,10 @@ export function TournamentOverviewPage({
                   </label>
                   <input
                     type="date"
+                    enterKeyHint="done"
                     value={newStartDate}
                     onChange={(e) => setNewStartDate(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"
                   />
                 </div>
               </div>

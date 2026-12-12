@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   Camera,
   ChevronLeft,
+  Heart,
+  LayoutGrid,
   MessageCircle,
+  Pencil,
+  Play,
+  Repeat2,
   UserCheck,
   UserPlus,
   X,
@@ -10,10 +16,17 @@ import {
 import { Avatar } from '../components/Avatar';
 import { LazyImage } from '../components/LazyImage';
 import { PostCard } from '../components/PostCard';
+import { ProfileImageCropModal } from '../components/ProfileImageCropModal';
+import { UsernameField } from '../components/UsernameField';
 import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
+import { useUsernameAvailability } from '../hooks/useUsernameAvailability';
 import { formatCompactCount } from '../lib/formatters';
 import { getFeedPostThumbnailUrl } from '../lib/imageUtils';
+import {
+  focusFieldAndScroll,
+  handleSequentialFieldKeyDown,
+} from '../lib/mobileFormNavigation';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   getRelationshipWithUser,
@@ -26,17 +39,23 @@ import {
   getSavedPostsPage,
   getUserLikedPostsPage,
   getUserPostsPage,
-  getUserRepliedPostsPage,
-  type PostCursor,
-  type PostsPageResult,
+  getUserRepostedPostsPage,
+  MissingBackendFeatureError,
+  REPOST_BACKEND_AVAILABLE,
   togglePostLike,
+  togglePostRepost,
   toggleSavePost,
   voteOnPoll,
+  type PostCursor,
+  type PostsPageResult,
 } from '../services/posts';
 import {
+  formatProfileError,
   getProfileById,
   getProfileStats,
+  isDatabaseUniqueViolation,
   updateProfile,
+  UsernameTakenError,
 } from '../services/profiles';
 import { uploadAvatarImage } from '../services/storage';
 import type {
@@ -60,7 +79,7 @@ interface ProfilePageProps {
   commentCountDelta?: { postId: string; delta: number; seq: number } | null;
 }
 
-type ProfileTab = 'posts' | 'replies' | 'likes' | 'saved';
+type ProfileTab = 'posts' | 'reposts' | 'likes' | 'saved';
 
 export function ProfilePage({
   targetUserId,
@@ -92,21 +111,42 @@ export function ProfilePage({
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [repostFeedbackByPostId, setRepostFeedbackByPostId] = useState<
+    Record<string, string>
+  >({});
 
   // Edit profile modal state
   const [editOpen, setEditOpen] = useState(false);
+  const [editFullName, setEditFullName] = useState('');
   const [editUsername, setEditUsername] = useState('');
   const [editBio, setEditBio] = useState('');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [cropSession, setCropSession] = useState<{
+    open: boolean;
+    file: File | null;
+  }>({ open: false, file: null });
   const [savingProfile, setSavingProfile] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const editFullNameRef = useRef<HTMLInputElement | null>(null);
+  const editUsernameRef = useRef<HTMLInputElement | null>(null);
+  const editBioRef = useRef<HTMLTextAreaElement | null>(null);
+  const uploadedAvatarCacheRef = useRef<{ file: File; url: string } | null>(
+    null
+  );
+  const blobUrlsRef = useRef<string[]>([]);
+
+  const editUsernameCheck = useUsernameAvailability({
+    value: editUsername,
+    displayName: editFullName,
+    excludeUserId: user?.id ?? null,
+    initialUsername: profileData?.username ?? null,
+    enabled: editOpen,
+  });
   const lastCommentDeltaSeqRef = useRef(0);
-  const paginationCursorRef = useRef<{
-    cursor: PostCursor | null;
-    repliedIds: Set<string>;
-  }>({ cursor: null, repliedIds: new Set() });
+  const paginationCursorRef = useRef<PostCursor | null>(null);
   const postsRequestSeqRef = useRef(0);
   const loadingMoreRef = useRef(false);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -114,6 +154,25 @@ export function ProfilePage({
   activeTabRef.current = activeTab;
 
   const PROFILE_PAGE_SIZE = 12;
+
+  const registerBlobUrl = useCallback((url: string) => {
+    if (url.startsWith('blob:')) {
+      blobUrlsRef.current.push(url);
+    }
+  }, []);
+
+  const revokeTempBlobUrls = useCallback(() => {
+    for (const url of blobUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    blobUrlsRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeTempBlobUrls();
+    };
+  }, [revokeTempBlobUrls]);
 
   const loadProfileHeader = useCallback(async () => {
     if (!targetUserId || !isSupabaseConfigured) {
@@ -151,7 +210,7 @@ export function ProfilePage({
   const loadTabPosts = useCallback(
     async (tab: ProfileTab) => {
       const requestSeq = ++postsRequestSeqRef.current;
-      paginationCursorRef.current = { cursor: null, repliedIds: new Set() };
+      paginationCursorRef.current = null;
       loadingMoreRef.current = false;
       setHasMorePosts(false);
       setLoadMoreError(null);
@@ -169,13 +228,10 @@ export function ProfilePage({
           result = await getUserPostsPage(targetUserId, viewerId, {
             limit: PROFILE_PAGE_SIZE,
           });
-        } else if (tab === 'replies') {
-          result = await getUserRepliedPostsPage(targetUserId, viewerId, {
+        } else if (tab === 'reposts') {
+          result = await getUserRepostedPostsPage(targetUserId, viewerId, {
             limit: PROFILE_PAGE_SIZE,
           });
-          paginationCursorRef.current.repliedIds = new Set(
-            result.posts.map((p) => p.id)
-          );
         } else if (tab === 'likes') {
           result = await getUserLikedPostsPage(targetUserId, viewerId, {
             limit: PROFILE_PAGE_SIZE,
@@ -186,7 +242,7 @@ export function ProfilePage({
           });
         }
         if (requestSeq !== postsRequestSeqRef.current) return;
-        paginationCursorRef.current.cursor = result.nextCursor ?? null;
+        paginationCursorRef.current = result.nextCursor ?? null;
         setPosts(result.posts);
         setHasMorePosts(result.hasMore);
       } catch {
@@ -207,7 +263,7 @@ export function ProfilePage({
       loadingMoreRef.current ||
       loadingMorePosts ||
       !hasMorePosts ||
-      !paginationCursorRef.current.cursor ||
+      !paginationCursorRef.current ||
       !targetUserId ||
       !isSupabaseConfigured
     ) {
@@ -215,7 +271,7 @@ export function ProfilePage({
     }
     const requestSeq = postsRequestSeqRef.current;
     const viewerId = user?.id ?? null;
-    const cursor = paginationCursorRef.current.cursor;
+    const cursor = paginationCursorRef.current;
     loadingMoreRef.current = true;
     setLoadingMorePosts(true);
     setLoadMoreError(null);
@@ -226,15 +282,11 @@ export function ProfilePage({
           limit: PROFILE_PAGE_SIZE,
           cursor,
         });
-      } else if (activeTab === 'replies') {
-        result = await getUserRepliedPostsPage(targetUserId, viewerId, {
+      } else if (activeTab === 'reposts') {
+        result = await getUserRepostedPostsPage(targetUserId, viewerId, {
           limit: PROFILE_PAGE_SIZE,
           cursor,
-          excludePostIds: paginationCursorRef.current.repliedIds,
         });
-        for (const p of result.posts) {
-          paginationCursorRef.current.repliedIds.add(p.id);
-        }
       } else if (activeTab === 'likes') {
         result = await getUserLikedPostsPage(targetUserId, viewerId, {
           limit: PROFILE_PAGE_SIZE,
@@ -248,7 +300,7 @@ export function ProfilePage({
       }
 
       if (requestSeq !== postsRequestSeqRef.current) return;
-      paginationCursorRef.current.cursor = result.nextCursor ?? null;
+      paginationCursorRef.current = result.nextCursor ?? null;
       setPosts((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         const appended = result.posts.filter((p) => !seen.has(p.id));
@@ -294,6 +346,7 @@ export function ProfilePage({
 
   useEffect(() => {
     setActiveTab('posts');
+    setRepostFeedbackByPostId({});
     void loadProfileHeader();
   }, [loadProfileHeader]);
 
@@ -301,7 +354,6 @@ export function ProfilePage({
     void loadTabPosts(activeTab);
   }, [activeTab, loadTabPosts]);
 
-  // Keep owner profile synced when AuthContext updates
   useEffect(() => {
     if (isOwner && ownProfile) {
       setProfileData(ownProfile);
@@ -381,56 +433,107 @@ export function ProfilePage({
     }
   };
 
+  const closeEditModal = useCallback(() => {
+    setCropSession({ open: false, file: null });
+    setEditOpen(false);
+    revokeTempBlobUrls();
+  }, [revokeTempBlobUrls]);
+
   const openEditModal = () => {
     if (!profileData) return;
+    revokeTempBlobUrls();
+    uploadedAvatarCacheRef.current = null;
+    setEditFullName(profileData.full_name || '');
     setEditUsername(profileData.username);
     setEditBio(profileData.bio || '');
     setAvatarFile(null);
     setAvatarPreview(profileData.avatar_url);
+    setCropSession({ open: false, file: null });
     setEditError(null);
     setEditOpen(true);
   };
 
   const handleSelectAvatar = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setEditError('Select an image file (JPEG, PNG, WebP, GIF).');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setEditError('Avatar image must be 5 MB or smaller.');
+      setEditError('Profile picture must be 5 MB or smaller.');
       return;
     }
     setEditError(null);
-    setAvatarFile(file);
-    setAvatarPreview(URL.createObjectURL(file));
+    setCropSession({ open: true, file });
+  };
+
+  const handleConfirmCrop = (result: {
+    croppedFile: File;
+    previewUrl: string;
+  }) => {
+    registerBlobUrl(result.previewUrl);
+    uploadedAvatarCacheRef.current = null;
+    setAvatarFile(result.croppedFile);
+    setAvatarPreview(result.previewUrl);
+    setCropSession({ open: false, file: null });
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || savingProfile) return;
-    setSavingProfile(true);
+
     setEditError(null);
+
+    const trimmedFullName = editFullName.trim();
+    if (!trimmedFullName) {
+      setEditError('Display name is required.');
+      focusFieldAndScroll(editFullNameRef.current);
+      return;
+    }
+
+    const verified = await editUsernameCheck.verifyBeforeSubmit();
+    if (!verified.ok) {
+      focusFieldAndScroll(editUsernameRef.current);
+      return;
+    }
+
+    setSavingProfile(true);
     try {
       let nextAvatarUrl = profileData?.avatar_url ?? null;
       if (avatarFile) {
-        nextAvatarUrl = await uploadAvatarImage(user.id, avatarFile);
+        if (uploadedAvatarCacheRef.current?.file === avatarFile) {
+          nextAvatarUrl = uploadedAvatarCacheRef.current.url;
+        } else {
+          nextAvatarUrl = await uploadAvatarImage(user.id, avatarFile);
+          uploadedAvatarCacheRef.current = {
+            file: avatarFile,
+            url: nextAvatarUrl,
+          };
+        }
       }
 
       const updated = await updateProfile(user.id, {
-        username: editUsername,
+        full_name: trimmedFullName,
+        username: verified.normalized,
         bio: editBio,
         avatar_url: nextAvatarUrl,
       });
 
       setProfileData(updated);
       await refreshProfile();
-      setEditOpen(false);
+      closeEditModal();
     } catch (err) {
-      setEditError(
-        err instanceof Error ? err.message : 'Unable to save profile.'
-      );
+      if (err instanceof UsernameTakenError || isDatabaseUniqueViolation(err)) {
+        await editUsernameCheck.markTakenFromServerRace(verified.normalized);
+        focusFieldAndScroll(editUsernameRef.current);
+      } else {
+        setEditError(
+          formatProfileError(err, 'Unable to save profile. Please try again.')
+        );
+        focusFieldAndScroll(editUsernameRef.current);
+      }
     } finally {
       setSavingProfile(false);
     }
@@ -493,6 +596,47 @@ export function ProfilePage({
     [user, onRequireAuth, loadTabPosts]
   );
 
+  const handleToggleRepost = useCallback(
+    async (post: PostWithRelations) => {
+      if (!user) {
+        onRequireAuth('repost posts');
+        return;
+      }
+      try {
+        const nextReposted = await togglePostRepost({
+          postId: post.id,
+          userId: user.id,
+          authorId: post.author_id,
+          currentlyReposted: Boolean(post.is_reposted),
+        });
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === post.id
+              ? {
+                  ...p,
+                  is_reposted: nextReposted,
+                  reposts_count: Math.max(
+                    0,
+                    (p.reposts_count ?? 0) + (nextReposted ? 1 : -1)
+                  ),
+                }
+              : p
+          )
+        );
+      } catch (err) {
+        const message =
+          err instanceof MissingBackendFeatureError || err instanceof Error
+            ? err.message
+            : 'Unable to update repost right now.';
+        setRepostFeedbackByPostId((prev) => ({
+          ...prev,
+          [post.id]: message,
+        }));
+      }
+    },
+    [user, onRequireAuth]
+  );
+
   const handleVotePoll = useCallback(
     async (postId: string, pollId: string, optionId: string) => {
       if (!user) {
@@ -537,7 +681,12 @@ export function ProfilePage({
   const mediaPosts = useMemo(
     () =>
       activeTab === 'posts'
-        ? posts.filter((p) => Boolean(p.image_url))
+        ? posts.filter(
+            (p) =>
+              Boolean(p.image_url) ||
+              Boolean(p.video_url) ||
+              p.post_type === 'video'
+          )
         : [],
     [activeTab, posts]
   );
@@ -551,6 +700,8 @@ export function ProfilePage({
         onOpenProfile={onOpenProfile}
         onToggleLike={handleToggleLike}
         onToggleSave={handleToggleSave}
+        onToggleRepost={handleToggleRepost}
+        repostFeedback={repostFeedbackByPostId[post.id] ?? null}
         onOpenComments={onOpenComments}
         onVotePoll={handleVotePoll}
         onDeletePost={isOwner ? handleDeletePost : undefined}
@@ -561,6 +712,8 @@ export function ProfilePage({
       onOpenProfile,
       handleToggleLike,
       handleToggleSave,
+      handleToggleRepost,
+      repostFeedbackByPostId,
       onOpenComments,
       handleVotePoll,
       isOwner,
@@ -605,14 +758,14 @@ export function ProfilePage({
 
   if (loading) {
     return (
-      <div className="w-full flex-1 flex flex-col p-2.5 md:px-0 md:py-4 space-y-4 animate-pulse">
-        <div className="bg-white rounded-2xl border border-black/[0.06] p-5 space-y-4">
-          <div className="flex items-center gap-4">
-            <div className="w-20 h-20 rounded-full bg-[#E5E7EB]" />
-            <div className="space-y-2 flex-1">
-              <div className="h-5 w-32 bg-[#E5E7EB] rounded" />
+      <div className="w-full flex-1 flex flex-col md:py-4 space-y-4 animate-pulse">
+        <div className="bg-white md:rounded-2xl border-b md:border border-black/[0.06] overflow-hidden p-4 sm:p-6 space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-2 pt-1">
+              <div className="h-5 w-36 bg-[#E5E7EB] rounded" />
               <div className="h-3.5 w-24 bg-[#F3F4F6] rounded" />
             </div>
+            <div className="w-20 h-20 rounded-full bg-[#E5E7EB] shrink-0" />
           </div>
         </div>
       </div>
@@ -640,65 +793,79 @@ export function ProfilePage({
     );
   }
 
-  const tabs: Array<{ id: ProfileTab; label: string }> = [
-    { id: 'posts', label: 'Posts' },
-    { id: 'replies', label: 'Replies' },
-    { id: 'likes', label: 'Likes' },
-    ...(isOwner ? [{ id: 'saved' as const, label: 'Saved' }] : []),
+  const displayName = profileData.full_name?.trim() || profileData.username;
+
+  const tabs: Array<{
+    id: ProfileTab;
+    label: string;
+    icon: typeof LayoutGrid;
+  }> = [
+    { id: 'posts', label: 'Posts', icon: LayoutGrid },
+    { id: 'reposts', label: 'Reposts', icon: Repeat2 },
+    { id: 'likes', label: 'Likes', icon: Heart },
+    ...(isOwner ? [{ id: 'saved' as const, label: 'Saved', icon: Bookmark }] : []),
   ];
 
   return (
     <div className="w-full flex-1 flex flex-col">
       {!isOwner && onBack && (
-        <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] md:top-0 z-20 bg-white border-b border-black/[0.06] px-2 h-12 flex items-center gap-2">
+        <div className="sticky top-14 md:top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-black/[0.06] px-2.5 sm:px-4 h-12 flex items-center gap-2">
           <button
             type="button"
             onClick={onBack}
-            aria-label="Back"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6]"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full hover:bg-[#F3F4F6] text-[#111827] shrink-0"
+            aria-label="Go back"
           >
-            <ChevronLeft className="w-6 h-6" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
-          <span className="font-display font-bold text-base text-[#111827] truncate">
-            {profileData.username}
+          <span className="font-display font-bold text-sm text-[#111827] truncate">
+            {displayName}
           </span>
         </div>
       )}
 
-      <div className="bg-white border-b border-black/[0.06] px-4 sm:px-6 pt-5 pb-0">
-        {/* Identity + Primary Action */}
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <Avatar
-              src={profileData.avatar_url}
-              name={profileData.username}
-              size="xl"
-            />
-            <div className="min-w-0">
-              <h1 className="font-display text-xl font-bold text-[#111827] truncate">
-                {profileData.username}
+      <div className="bg-white md:rounded-2xl border-b md:border border-black/[0.06] overflow-hidden md:mt-3">
+        {/* Profile Identity, Avatar, Stats, Bio & Section Icons */}
+        <div className="px-3.5 min-[360px]:px-4 sm:px-6 pt-4 sm:pt-5 pb-0">
+          {/* Identity Row + Circular Profile Picture */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={openEditModal}
+                  aria-label="Edit Profile"
+                  className="inline-flex items-center gap-1.5 min-h-[28px] px-2.5 rounded-full border border-black/[0.1] bg-[#F8F9FA] hover:bg-[#F1F3F5] text-[11px] font-semibold text-[#111827] transition-colors"
+                >
+                  <Pencil className="w-3 h-3 text-[#111827]" strokeWidth={2.2} />
+                  <span>Edit Profile</span>
+                </button>
+              )}
+
+              <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#111827] truncate leading-tight">
+                {displayName}
               </h1>
-              <p className="text-sm text-[#6B7280] truncate">
+              <p className="text-xs sm:text-sm text-[#6B7280] truncate">
                 @{profileData.username}
               </p>
             </div>
+
+            <Avatar
+              src={profileData.avatar_url}
+              name={displayName}
+              size="xl"
+              className="sm:w-24 sm:h-24 shrink-0"
+            />
           </div>
 
-          {isOwner ? (
-            <button
-              type="button"
-              onClick={openEditModal}
-              className="min-h-[40px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] shrink-0 transition-colors"
-            >
-              Edit Profile
-            </button>
-          ) : (
-            <div className="flex items-center gap-2 shrink-0">
+          {/* Non-owner Action Controls */}
+          {!isOwner && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={actionBusy}
                 onClick={() => void handleToggleFollow()}
-                className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
+                className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
                   isFollowing
                     ? 'bg-[#F3F4F6] text-[#111827] hover:bg-[#E5E7EB]'
                     : 'bg-[#D90429] text-white hover:bg-[#B80322]'
@@ -709,125 +876,181 @@ export function ProfilePage({
               <button
                 type="button"
                 onClick={() => void onStartMessage(profileData)}
-                aria-label={`Message ${profileData.username}`}
-                className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5"
+                className="min-h-[38px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 <span>Message</span>
               </button>
-            </div>
-          )}
-        </div>
-
-        {/* Friend Status Action for non-owner */}
-        {!isOwner && (
-          <div className="mt-3">
-            {friendship?.status === 'accepted' ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#374151]">
-                <UserCheck className="w-3.5 h-3.5 text-emerald-700" />
-                <span>Connected as friends</span>
-              </span>
-            ) : friendship?.status === 'pending' ? (
-              friendship.addressee_id === user?.id ? (
+              {(!friendship || friendship.status === 'declined') && (
                 <button
                   type="button"
                   disabled={actionBusy}
                   onClick={() => void handleFriendAction()}
-                  className="min-h-[36px] px-3.5 rounded-lg bg-[#111827] text-white text-xs font-semibold"
+                  className="min-h-[38px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  Accept Friend Request
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Add Friend</span>
                 </button>
-              ) : (
-                <span className="text-xs text-[#6B7280]">
-                  Friend request sent
+              )}
+              {friendship?.status === 'accepted' && (
+                <span className="min-h-[38px] px-3.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold inline-flex items-center gap-1.5">
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Friends</span>
                 </span>
-              )
-            ) : (
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() => void handleFriendAction()}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D90429] hover:underline"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Add Friend</span>
-              </button>
-            )}
-          </div>
-        )}
+              )}
+              {friendship?.status === 'pending' &&
+                (friendship.addressee_id === user?.id ? (
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => void handleFriendAction()}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[#111827] text-white text-xs font-semibold"
+                  >
+                    Accept Friend Request
+                  </button>
+                ) : (
+                  <span className="text-xs text-[#6B7280]">
+                    Friend request sent
+                  </span>
+                ))}
+            </div>
+          )}
 
-        {/* Stats Row */}
-        <div className="mt-5 grid grid-cols-3 text-center py-2">
-          <div>
-            <p className="font-display text-lg font-bold text-[#111827] tabular-nums">
-              {formatCompactCount(stats.posts_count)}
-            </p>
-            <p className="text-xs text-[#6B7280]">Posts</p>
+          {/* Stats Row */}
+          <div className="mt-4 grid grid-cols-3 text-center py-2">
+            <div>
+              <p className="font-display text-base sm:text-lg font-bold text-[#111827] tabular-nums">
+                {formatCompactCount(stats.following_count)}
+              </p>
+              <p className="text-xs text-[#6B7280]">Following</p>
+            </div>
+            <div>
+              <p className="font-display text-base sm:text-lg font-bold text-[#111827] tabular-nums">
+                {formatCompactCount(stats.followers_count)}
+              </p>
+              <p className="text-xs text-[#6B7280]">Followers</p>
+            </div>
+            <div>
+              <p className="font-display text-base sm:text-lg font-bold text-[#111827] tabular-nums">
+                {formatCompactCount(stats.posts_count)}
+              </p>
+              <p className="text-xs text-[#6B7280]">Posts</p>
+            </div>
           </div>
-          <div>
-            <p className="font-display text-lg font-bold text-[#111827] tabular-nums">
-              {formatCompactCount(stats.followers_count)}
-            </p>
-            <p className="text-xs text-[#6B7280]">Followers</p>
-          </div>
-          <div>
-            <p className="font-display text-lg font-bold text-[#111827] tabular-nums">
-              {formatCompactCount(stats.following_count)}
-            </p>
-            <p className="text-xs text-[#6B7280]">Following</p>
-          </div>
-        </div>
 
-        {/* Short Biography */}
-        {profileData.bio && (
-          <p className="mt-2 pb-2 text-sm text-[#111827] leading-relaxed whitespace-pre-wrap">
-            {profileData.bio}
-          </p>
-        )}
+          {/* User Bio */}
+          {profileData.bio && (
+            <p className="mt-1.5 pb-2 text-sm text-[#111827] leading-relaxed whitespace-pre-wrap break-words">
+              {profileData.bio}
+            </p>
+          )}
 
-        {/* Profile Sub-Tabs */}
-        <div className="mt-3 grid grid-cols-3 sm:flex sm:gap-8">
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative py-3 text-sm text-center whitespace-nowrap transition-colors ${
-                  active
-                    ? 'font-display font-bold text-[#D90429]'
-                    : 'font-medium text-[#6B7280] hover:text-[#111827]'
-                }`}
-              >
-                {tab.label}
-                {active && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-[#D90429] rounded-full" />
-                )}
-              </button>
-            );
-          })}
+          {/* Profile Section Icons: Posts -> Repost -> Likes -> Saved */}
+          <div
+            role="tablist"
+            aria-label="Profile sections"
+            className={`mt-2 grid ${
+              isOwner ? 'grid-cols-4' : 'grid-cols-3'
+            } border-t border-black/[0.05]`}
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={tab.label}
+                  title={tab.label}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative min-h-[46px] flex items-center justify-center transition-colors ${
+                    active
+                      ? 'text-[#111827]'
+                      : 'text-[#9CA3AF] hover:text-[#374151]'
+                  }`}
+                >
+                  <Icon
+                    className="w-5 h-5"
+                    strokeWidth={active ? 2.3 : 1.9}
+                    fill={
+                      active && (tab.id === 'likes' || tab.id === 'saved')
+                        ? 'currentColor'
+                        : 'none'
+                    }
+                  />
+                  {active && (
+                    <span className="absolute bottom-0 left-4 right-4 sm:left-8 sm:right-8 h-[2.5px] bg-[#D90429] rounded-full" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* Squad / Uploaded Images Grid on Posts Tab */}
+      {/* Preserved 3-Column Post Grid with Video View-Count Overlays */}
       {activeTab === 'posts' && mediaPosts.length > 0 && (
         <div className="px-2.5 md:px-0 pt-3.5">
           <div className="grid grid-cols-3 gap-1.5 rounded-2xl overflow-hidden">
-            {mediaPosts.slice(0, 6).map((mediaPost) => (
-              <div
-                key={`grid-${mediaPost.id}`}
-                className="aspect-square bg-[#E5E7EB] overflow-hidden"
-              >
-                <LazyImage
-                  src={getFeedPostThumbnailUrl(mediaPost.image_url!)}
-                  fallbackSrc={mediaPost.image_url!}
-                  alt={`Squad or post image by ${profileData.username}`}
-                  width={220}
-                  height={220}
-                />
-              </div>
-            ))}
+            {mediaPosts.slice(0, 6).map((mediaPost) => {
+              const isVideoPost =
+                mediaPost.post_type === 'video' || Boolean(mediaPost.video_url);
+              const thumbSrc = mediaPost.image_url
+                ? getFeedPostThumbnailUrl(mediaPost.image_url)
+                : null;
+              return (
+                <button
+                  key={`grid-${mediaPost.id}`}
+                  type="button"
+                  onClick={() => {
+                    const target = document.getElementById(
+                      `profile-post-${mediaPost.id}`
+                    );
+                    target?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'center',
+                    });
+                  }}
+                  aria-label={
+                    isVideoPost
+                      ? `View video post (${formatCompactCount(
+                          mediaPost.views_count ?? 0
+                        )} views)`
+                      : `View post by ${profileData.username}`
+                  }
+                  className="group relative aspect-square bg-[#E5E7EB] overflow-hidden text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D90429]"
+                >
+                  {thumbSrc ? (
+                    <LazyImage
+                      src={thumbSrc}
+                      fallbackSrc={mediaPost.image_url!}
+                      alt={`Post media by ${profileData.username}`}
+                      width={220}
+                      height={220}
+                    />
+                  ) : mediaPost.video_url ? (
+                    <video
+                      src={mediaPost.video_url}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : null}
+
+                  {isVideoPost && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent px-2 pt-5 pb-1.5 flex items-center gap-1 text-white">
+                      <Play className="w-3 h-3 shrink-0" strokeWidth={2.2} />
+                      <span className="text-[11px] font-semibold tabular-nums leading-none drop-shadow-sm">
+                        {formatCompactCount(mediaPost.views_count ?? 0)}
+                      </span>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -853,16 +1076,25 @@ export function ProfilePage({
             ))}
           </div>
         ) : posts.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center bg-white rounded-2xl border border-black/[0.06] p-8 text-center">
-            <p className="text-sm text-[#6B7280]">
+          <div className="flex-1 flex flex-col items-center justify-center bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-2">
+            {activeTab === 'reposts' && (
+              <Repeat2 className="w-6 h-6 text-[#9CA3AF]" strokeWidth={1.8} />
+            )}
+            <p className="text-sm font-medium text-[#374151]">
               {activeTab === 'posts'
                 ? 'No posts published yet.'
-                : activeTab === 'replies'
-                  ? 'No post replies yet.'
+                : activeTab === 'reposts'
+                  ? 'No reposts yet.'
                   : activeTab === 'likes'
                     ? 'No liked posts yet.'
                     : 'No saved posts yet.'}
             </p>
+            {activeTab === 'reposts' && !REPOST_BACKEND_AVAILABLE && (
+              <p className="text-xs text-[#6B7280] max-w-xs leading-relaxed">
+                Reposting other players&apos; posts appears here once database
+                support (`post_reposts`, Migration 016) is enabled.
+              </p>
+            )}
           </div>
         ) : (
           <>
@@ -900,14 +1132,14 @@ export function ProfilePage({
       {/* Edit Profile Modal */}
       {editOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center"
-          onClick={() => setEditOpen(false)}
+          className="fixed vv-overlay z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
+          onClick={closeEditModal}
           role="dialog"
           aria-modal="true"
           aria-label="Edit Profile"
         >
           <div
-            className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 space-y-4 shadow-xl"
+            className="w-full md:max-w-md vv-modal-max-h overflow-y-auto overscroll-contain bg-white rounded-t-3xl md:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 space-y-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -916,7 +1148,7 @@ export function ProfilePage({
               </h2>
               <button
                 type="button"
-                onClick={() => setEditOpen(false)}
+                onClick={closeEditModal}
                 aria-label="Close"
                 className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6]"
               >
@@ -928,13 +1160,14 @@ export function ProfilePage({
               onSubmit={(e) => void handleSaveProfile(e)}
               className="space-y-4"
             >
+              {/* Profile Picture Picker + Fixed Circular Crop */}
               <div className="flex items-center gap-4">
                 <Avatar
                   src={avatarPreview}
-                  name={editUsername || 'Player'}
+                  name={editFullName || editUsername || 'Player'}
                   size="xl"
                 />
-                <div>
+                <div className="space-y-1">
                   <input
                     ref={avatarInputRef}
                     type="file"
@@ -948,30 +1181,68 @@ export function ProfilePage({
                     className="min-h-[40px] px-4 rounded-xl border border-black/[0.12] bg-[#F8F9FA] hover:bg-[#F1F3F5] text-xs font-semibold text-[#111827] inline-flex items-center gap-2"
                   >
                     <Camera className="w-4 h-4" />
-                    <span>Change Photo</span>
+                    <span>{avatarPreview ? 'Change Photo' : 'Upload Photo'}</span>
                   </button>
+                  <p className="text-[11px] text-[#6B7280]">
+                    Fixed circular 1:1 crop frame
+                  </p>
                 </div>
               </div>
 
               <div>
                 <label
-                  htmlFor="edit-username"
+                  htmlFor="edit-fullname"
                   className="block text-xs font-medium text-[#374151] mb-1.5"
                 >
-                  Username
+                  Display Name <span className="text-[#D90429]">*</span>
                 </label>
                 <input
-                  id="edit-username"
+                  ref={editFullNameRef}
+                  id="edit-fullname"
                   type="text"
                   required
-                  minLength={3}
-                  maxLength={30}
-                  pattern="[A-Za-z0-9_]+"
-                  value={editUsername}
-                  onChange={(e) => setEditUsername(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.1] text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
+                  maxLength={50}
+                  enterKeyHint="next"
+                  value={editFullName}
+                  onChange={(e) => {
+                    setEditFullName(e.target.value);
+                    if (editError) setEditError(null);
+                  }}
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      nextTarget: editUsernameRef.current,
+                    })
+                  }
+                  placeholder="Your display name"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.1] text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
                 />
               </div>
+
+              <UsernameField
+                id="edit-username"
+                inputRef={editUsernameRef}
+                value={editUsername}
+                onChange={(nextVal) => {
+                  setEditUsername(nextVal);
+                  if (editError) setEditError(null);
+                }}
+                onSelectSuggestion={(suggested) => {
+                  setEditError(null);
+                  setEditUsername(suggested);
+                }}
+                status={editUsernameCheck.status}
+                message={editUsernameCheck.message}
+                suggestions={editUsernameCheck.suggestions}
+                loadingSuggestions={editUsernameCheck.loadingSuggestions}
+                onRetryCheck={editUsernameCheck.retry}
+                disabled={savingProfile}
+                enterKeyHint="next"
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    nextTarget: editBioRef.current,
+                  })
+                }
+              />
 
               <div>
                 <label
@@ -981,13 +1252,15 @@ export function ProfilePage({
                   Short Biography
                 </label>
                 <textarea
+                  ref={editBioRef}
                   id="edit-bio"
                   rows={3}
                   maxLength={160}
+                  enterKeyHint="done"
                   value={editBio}
                   onChange={(e) => setEditBio(e.target.value)}
                   placeholder="eFootball Player. Play. Connect. Grow."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.1] text-sm text-[#111827] focus:outline-none focus:border-[#D90429] resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.1] text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429] resize-none"
                 />
               </div>
 
@@ -1000,7 +1273,7 @@ export function ProfilePage({
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() => setEditOpen(false)}
+                  onClick={closeEditModal}
                   className="min-h-[42px] px-4 rounded-xl text-sm font-medium text-[#6B7280] hover:bg-[#F3F4F6]"
                 >
                   Cancel
@@ -1017,6 +1290,14 @@ export function ProfilePage({
           </div>
         </div>
       )}
+
+      {/* Circular Avatar Crop Modal */}
+      <ProfileImageCropModal
+        open={cropSession.open}
+        sourceFile={cropSession.file}
+        onCancel={() => setCropSession({ open: false, file: null })}
+        onConfirm={handleConfirmCrop}
+      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Coins,
@@ -51,6 +51,14 @@ import type {
   StoreProductType,
   StoreSettingsBundle,
 } from '../types/database';
+import {
+  getCategoryRouteForType,
+  matchPendingPurchaseForHost,
+  toPurchaseModalDraft,
+  type PendingPurchaseIntent,
+  type PurchaseModalDraft,
+} from '../lib/purchaseIntent';
+import type { PurchaseAuthRequestInput } from '../components/coins/CoinsPacksSection';
 
 type ActiveStoreCategory = Exclude<StoreProductType, 'packs'>;
 
@@ -59,6 +67,9 @@ interface CoinsPacksCategoryPageProps {
   onBack: () => void;
   onOpenAdmin: () => void;
   isExternalOrderModalOpen?: boolean;
+  onRequirePurchaseAuth?: (input: PurchaseAuthRequestInput) => void;
+  pendingPurchase?: PendingPurchaseIntent | null;
+  onConsumePendingPurchase?: (intentId: string) => void;
 }
 
 const CATEGORY_META: Record<
@@ -84,14 +95,22 @@ export function CoinsPacksCategoryPage({
   onBack,
   onOpenAdmin,
   isExternalOrderModalOpen = false,
+  onRequirePurchaseAuth,
+  pendingPurchase = null,
+  onConsumePendingPurchase,
 }: CoinsPacksCategoryPageProps) {
   const { user, isTrainingStaff } = useAuth();
+  const expectedRoute = getCategoryRouteForType(category);
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [settings, setSettings] = useState<StoreSettingsBundle>(
     DEFAULT_SETTINGS_BUNDLE
   );
-  const [selectedPlatform, setSelectedPlatform] =
-    useState<StorePlatform>('android');
+  const [selectedPlatform, setSelectedPlatform] = useState<StorePlatform>(
+    () =>
+      pendingPurchase && pendingPurchase.route === expectedRoute
+        ? pendingPurchase.platform
+        : 'android'
+  );
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +126,9 @@ export function CoinsPacksCategoryPage({
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(
     null
   );
+  const [restoredPurchaseDraft, setRestoredPurchaseDraft] =
+    useState<PurchaseModalDraft | null>(null);
+  const consumedPurchaseIdRef = useRef<string | null>(null);
   const [hasOpenedPurchaseModal, setHasOpenedPurchaseModal] = useState(false);
   const [hasOpenedWaitingModal, setHasOpenedWaitingModal] = useState(false);
   const [hasOpenedOrderTracker, setHasOpenedOrderTracker] = useState(false);
@@ -151,6 +173,40 @@ export function CoinsPacksCategoryPage({
   const activePlatform: StorePlatform = settings.store_settings.ios_enabled
     ? selectedPlatform
     : 'android';
+
+  useEffect(() => {
+    const matched = matchPendingPurchaseForHost({
+      intent: pendingPurchase,
+      expectedRoute,
+      isAuthenticated: Boolean(user),
+      consumedIntentId: consumedPurchaseIdRef.current,
+    });
+    if (!matched) return;
+
+    consumedPurchaseIdRef.current = matched.id;
+    setSelectedPlatform(matched.platform);
+    setRestoredPurchaseDraft(toPurchaseModalDraft(matched));
+    setSelectedProduct(matched.product);
+    onConsumePendingPurchase?.(matched.id);
+  }, [user, pendingPurchase, expectedRoute, onConsumePendingPurchase]);
+
+  const handleSelectProduct = useCallback(
+    (product: StoreProduct) => {
+      if (!user) {
+        if (onRequirePurchaseAuth) {
+          onRequirePurchaseAuth({
+            product,
+            route: expectedRoute,
+            platform: activePlatform,
+          });
+        }
+        return;
+      }
+      setRestoredPurchaseDraft(null);
+      setSelectedProduct(product);
+    },
+    [user, onRequirePurchaseAuth, expectedRoute, activePlatform]
+  );
 
   const loadCategoryProducts = useCallback(
     async (silent = false) => {
@@ -223,7 +279,7 @@ export function CoinsPacksCategoryPage({
   return (
     <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4">
       {/* Header with Back Navigation */}
-      <div className="flex items-center justify-between gap-2 bg-white rounded-2xl border border-black/[0.06] px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-black/[0.06] px-3 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -337,7 +393,7 @@ export function CoinsPacksCategoryPage({
             <StoreProductCard
               key={product.id}
               product={product}
-              onSelect={setSelectedProduct}
+              onSelect={handleSelectProduct}
             />
           ))}
         </div>
@@ -357,10 +413,26 @@ export function CoinsPacksCategoryPage({
             <StorePurchaseModal
               product={selectedProduct}
               settings={settings}
-              onClose={() => setSelectedProduct(null)}
+              restoredDraft={restoredPurchaseDraft}
+              onRequireAuth={(draft) => {
+                setSelectedProduct(null);
+                onRequirePurchaseAuth?.({
+                  product: draft.product,
+                  route: expectedRoute,
+                  platform: activePlatform,
+                  step: draft.step,
+                  walletId: draft.walletId,
+                  senderPhone: draft.senderPhone,
+                });
+              }}
+              onClose={() => {
+                setSelectedProduct(null);
+                setRestoredPurchaseDraft(null);
+              }}
               onOrderCreated={(paymentRequestId) => {
                 markOrderSelectedInUi(user?.id ?? null, paymentRequestId, 'queue');
                 setSelectedProduct(null);
+                setRestoredPurchaseDraft(null);
                 setWaitingPaymentOrderRef(paymentRequestId);
               }}
             />

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ChevronLeft, Eye, EyeOff, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { focusFieldAndScroll, handleSequentialFieldKeyDown } from '../lib/mobileFormNavigation';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   formatAuthError,
@@ -37,6 +38,8 @@ export function AuthPromptModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   const goToStep = (next: AuthPromptStep) => {
     setStep(next);
@@ -57,6 +60,7 @@ export function AuthPromptModal({
 
     try {
       if (!isValidEmailFormat(email)) {
+        focusFieldAndScroll(emailInputRef.current);
         throw new Error('Please enter a valid email address.');
       }
 
@@ -68,6 +72,7 @@ export function AuthPromptModal({
         }
       } else if (step === 'signup') {
         if (password.length < 6) {
+          focusFieldAndScroll(passwordInputRef.current);
           throw new Error('Password must be at least 6 characters.');
         }
         const res = await signUpWithEmail({ email, password });
@@ -90,7 +95,7 @@ export function AuthPromptModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
+      className="fixed vv-overlay z-50 bg-black/40 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -105,7 +110,7 @@ export function AuthPromptModal({
       }
     >
       <div
-        className="w-full md:max-w-[420px] bg-white rounded-t-3xl md:rounded-2xl border border-black/[0.06] max-h-[92dvh] overflow-y-auto shadow-[0_20px_50px_rgba(0,0,0,0.12)] px-6 pt-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] md:p-8 space-y-6"
+        className="w-full md:max-w-[420px] bg-white rounded-t-3xl md:rounded-2xl border border-black/[0.06] max-h-[min(92dvh,calc(var(--vvh,100dvh)-0.75rem))] overflow-y-auto overscroll-contain shadow-[0_20px_50px_rgba(0,0,0,0.12)] px-4 min-[360px]:px-6 pt-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] md:p-8 space-y-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="md:hidden w-10 h-1 bg-[#E5E7EB] rounded-full mx-auto -mt-1" />
@@ -220,14 +225,23 @@ export function AuthPromptModal({
                   Email
                 </label>
                 <input
+                  ref={emailInputRef}
                   id="modal-auth-email"
                   type="email"
                   required
                   autoComplete="email"
+                  enterKeyHint={step === 'forgot' ? 'go' : 'next'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (step !== 'forgot') {
+                      handleSequentialFieldKeyDown(e, {
+                        nextTarget: passwordInputRef.current,
+                      });
+                    }
+                  }}
                   placeholder="name@example.com"
-                  className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
+                  className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                 />
               </div>
 
@@ -252,17 +266,19 @@ export function AuthPromptModal({
                   </div>
                   <div className="relative">
                     <input
+                      ref={passwordInputRef}
                       id="modal-auth-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       minLength={6}
+                      enterKeyHint="done"
                       autoComplete={
                         step === 'login' ? 'current-password' : 'new-password'
                       }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Minimum 6 characters"
-                      className="w-full min-h-[48px] pl-4 pr-11 rounded-xl border border-black/[0.12] bg-white text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
+                      className="w-full min-h-[48px] pl-4 pr-11 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                     />
                     <button
                       type="button"

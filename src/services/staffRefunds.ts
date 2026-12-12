@@ -171,9 +171,14 @@ export async function listStaffRefundRequests(options?: {
 
   if (error) throw error;
   const list = Array.isArray(data) ? data : [];
-  return list.map((item) =>
-    normalizeRefundRequest(item as Record<string, unknown>)
-  );
+  return list
+    .map((item) => normalizeRefundRequest(item as Record<string, unknown>))
+    .sort((a, b) => {
+      const timeDiff =
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      if (timeDiff !== 0) return timeDiff;
+      return a.id.localeCompare(b.id);
+    });
 }
 
 export async function adminDecideRefundRequest(params: {

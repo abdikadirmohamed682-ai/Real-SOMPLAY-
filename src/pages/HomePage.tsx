@@ -45,6 +45,8 @@ import type {
   PostWithRelations,
   StoreSettingsBundle,
 } from '../types/database';
+import type { PurchaseAuthRequestInput } from '../components/coins/CoinsPacksSection';
+import type { PendingPurchaseIntent } from '../lib/purchaseIntent';
 
 interface HomePageProps {
   activeTab?: HomeFeedTab;
@@ -54,6 +56,7 @@ interface HomePageProps {
   onOpenCoinsCategory: (category: 'discount' | 'coins' | 'player') => void;
   onOpenCoinsAdmin: () => void;
   onOpenEmployeeDashboard?: () => void;
+  staffUnreadCount?: number;
   onOpenCreate: (focusImage?: boolean) => void;
   onOpenProfile: (userId: string) => void;
   onOpenComments: (post: PostWithRelations) => void;
@@ -61,6 +64,9 @@ interface HomePageProps {
     reason: string,
     onSuccess?: (userId: string) => void
   ) => void;
+  onRequirePurchaseAuth?: (input: PurchaseAuthRequestInput) => void;
+  pendingPurchase?: PendingPurchaseIntent | null;
+  onConsumePendingPurchase?: (intentId: string) => void;
   feedRefreshKey: number;
   communityVisitKey?: number;
   isOrdersModalOpen?: boolean;
@@ -95,10 +101,14 @@ export function HomePage({
   onOpenCoinsCategory,
   onOpenCoinsAdmin,
   onOpenEmployeeDashboard,
+  staffUnreadCount = 0,
   onOpenCreate,
   onOpenProfile,
   onOpenComments,
   onRequireAuth,
+  onRequirePurchaseAuth,
+  pendingPurchase = null,
+  onConsumePendingPurchase,
   feedRefreshKey,
   communityVisitKey = 0,
   isOrdersModalOpen = false,
@@ -779,7 +789,7 @@ export function HomePage({
         <div
           role="tablist"
           aria-label="Home sections"
-          className="flex items-center justify-between sm:justify-start sm:gap-6 px-4 overflow-x-auto no-scrollbar"
+          className="flex items-center justify-between sm:justify-start gap-3.5 sm:gap-6 px-3 min-[360px]:px-4 overflow-x-auto no-scrollbar"
         >
           {DEFAULT_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -792,7 +802,7 @@ export function HomePage({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative py-3.5 text-[13px] sm:text-sm whitespace-nowrap shrink-0 transition-colors ${
+                className={`relative py-3.5 text-[12.5px] min-[360px]:text-[13px] sm:text-sm whitespace-nowrap shrink-0 transition-colors ${
                   isActive
                     ? 'font-display font-bold text-[#111827]'
                     : 'font-medium text-[#6B7280] hover:text-[#111827]'
@@ -899,7 +909,7 @@ export function HomePage({
                 Be the first player to share a squad, match update, or tactical
                 poll with the SOMPLAY community.
               </p>
-              <div className="pt-1 flex items-center justify-center gap-2">
+              <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={() => onOpenCreate(false)}
@@ -1024,10 +1034,14 @@ export function HomePage({
               onOpenCategory={onOpenCoinsCategory}
               onOpenAdmin={onOpenCoinsAdmin}
               onOpenEmployeeDashboard={onOpenEmployeeDashboard}
+              staffUnreadCount={staffUnreadCount}
               isExternalOrderModalOpen={isOrdersModalOpen}
               externalSettings={storeSettings}
               onRefreshSettings={loadStoreSettings}
               isActive={activeTab === 'coins_packs'}
+              onRequirePurchaseAuth={onRequirePurchaseAuth}
+              pendingPurchase={pendingPurchase}
+              onConsumePendingPurchase={onConsumePendingPurchase}
             />
           </Suspense>
         </div>

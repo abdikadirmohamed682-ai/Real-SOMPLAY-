@@ -9,6 +9,7 @@ import {
   Link2,
   MessageCircle,
   MoreHorizontal,
+  Repeat2,
   Trash2,
   User,
   X,
@@ -29,6 +30,8 @@ interface PostCardProps {
   onOpenComments: (post: PostWithRelations) => void;
   onVotePoll: (postId: string, pollId: string, optionId: string) => Promise<void>;
   onDeletePost?: (postId: string) => Promise<void>;
+  onToggleRepost?: (post: PostWithRelations) => Promise<void> | void;
+  repostFeedback?: string | null;
 }
 
 export const PostCard = memo(function PostCard({
@@ -41,6 +44,8 @@ export const PostCard = memo(function PostCard({
   onOpenComments,
   onVotePoll,
   onDeletePost,
+  onToggleRepost,
+  repostFeedback = null,
 }: PostCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
@@ -114,7 +119,19 @@ export const PostCard = memo(function PostCard({
 
   return (
     <>
-      <article className="bg-white rounded-2xl border border-black/[0.06] shadow-[0_1px_3px_rgba(0,0,0,0.03)] p-4 sm:p-5">
+      <article
+        id={`profile-post-${post.id}`}
+        className="bg-white rounded-2xl border border-black/[0.06] shadow-[0_1px_3px_rgba(0,0,0,0.03)] p-4 sm:p-5"
+      >
+        {post.reposted_by && (
+          <div className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-[#6B7280]">
+            <Repeat2 className="w-3.5 h-3.5 shrink-0 text-[#D90429]" />
+            <span className="truncate">
+              Reposted by {post.reposted_by.full_name || post.reposted_by.username}
+            </span>
+          </div>
+        )}
+
         {/* Post Header */}
         <div className="flex items-start justify-between gap-3">
           <button
@@ -202,33 +219,48 @@ export const PostCard = memo(function PostCard({
           </p>
         )}
 
-        {/* Post Image */}
-        {post.image_url && feedImageUrl && (
-          <div className="mt-3 w-full max-w-[380px] aspect-square rounded-xl overflow-hidden bg-[#F3F4F6] border border-black/[0.06]">
-            {imageError ? (
-              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#6B7280]">
-                <ImageOff className="w-6 h-6" />
-                <span className="text-xs">Image unavailable</span>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setViewerImageUrl(post.image_url)}
-                className="block w-full h-full focus-visible:outline-none cursor-zoom-in"
-                aria-label="Expand post image"
-              >
-                <LazyImage
-                  src={feedImageUrl}
-                  fallbackSrc={post.image_url}
-                  alt={`Post media by ${post.author.username}`}
-                  eager={priority}
-                  width={380}
-                  height={380}
-                  onFatalError={() => setImageError(true)}
-                />
-              </button>
-            )}
+        {/* Post Video (when backend video_url is present) */}
+        {post.video_url ? (
+          <div className="mt-3 w-full max-w-[380px] aspect-square rounded-xl overflow-hidden bg-black border border-black/[0.06]">
+            <video
+              src={post.video_url}
+              poster={feedImageUrl ?? undefined}
+              controls
+              playsInline
+              preload="metadata"
+              className="w-full h-full object-cover"
+            />
           </div>
+        ) : (
+          /* Post Image */
+          post.image_url &&
+          feedImageUrl && (
+            <div className="mt-3 w-full max-w-[380px] aspect-square rounded-xl overflow-hidden bg-[#F3F4F6] border border-black/[0.06]">
+              {imageError ? (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#6B7280]">
+                  <ImageOff className="w-6 h-6" />
+                  <span className="text-xs">Image unavailable</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setViewerImageUrl(post.image_url)}
+                  className="block w-full h-full focus-visible:outline-none cursor-zoom-in"
+                  aria-label="Expand post image"
+                >
+                  <LazyImage
+                    src={feedImageUrl}
+                    fallbackSrc={post.image_url}
+                    alt={`Post media by ${post.author.username}`}
+                    eager={priority}
+                    width={380}
+                    height={380}
+                    onFatalError={() => setImageError(true)}
+                  />
+                </button>
+              )}
+            </div>
+          )
         )}
 
         {/* Poll */}
@@ -279,9 +311,9 @@ export const PostCard = memo(function PostCard({
                       key={option.id}
                       type="button"
                       onClick={() => void handleVote(option.id)}
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] flex items-center gap-3 text-left transition-colors"
+                      className="w-full min-h-[44px] px-3 sm:px-3.5 py-2.5 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] flex items-center gap-2 sm:gap-3 text-left transition-colors"
                     >
-                      <span className="text-sm font-medium text-[#111827] min-w-[72px] max-w-[130px] truncate">
+                      <span className="text-sm font-medium text-[#111827] min-w-[60px] max-w-[115px] sm:min-w-[72px] sm:max-w-[140px] truncate">
                         {option.label}
                       </span>
 
@@ -304,11 +336,11 @@ export const PostCard = memo(function PostCard({
                 return (
                   <div
                     key={option.id}
-                    className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#F3F4F6] flex items-center gap-3 ${
+                    className={`w-full min-h-[44px] px-3 sm:px-3.5 py-2.5 rounded-xl bg-[#F3F4F6] flex items-center gap-2 sm:gap-3 ${
                       isSelected ? 'ring-1 ring-[#D90429]/40' : ''
                     }`}
                   >
-                    <span className="text-sm font-medium text-[#111827] min-w-[72px] max-w-[130px] truncate flex items-center gap-1.5">
+                    <span className="text-sm font-medium text-[#111827] min-w-[60px] max-w-[115px] sm:min-w-[72px] sm:max-w-[140px] truncate flex items-center gap-1.5">
                       {isSelected && (
                         <Check className="w-3.5 h-3.5 text-[#D90429] shrink-0" />
                       )}
@@ -347,8 +379,8 @@ export const PostCard = memo(function PostCard({
         )}
 
         {/* Action Bar */}
-        <div className="mt-3.5 pt-1 flex items-center justify-between">
-          <div className="flex items-center gap-5">
+        <div className="mt-3.5 pt-1 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3.5 sm:gap-5">
             <button
               type="button"
               onClick={() => void onToggleLike(post)}
@@ -380,6 +412,39 @@ export const PostCard = memo(function PostCard({
                 {formatCompactCount(post.comments_count)}
               </span>
             </button>
+
+            {onToggleRepost && (
+              <button
+                type="button"
+                disabled={isOwner}
+                onClick={() => void onToggleRepost(post)}
+                aria-label={
+                  isOwner
+                    ? 'You can only repost posts from other users'
+                    : post.is_reposted
+                      ? 'Undo repost'
+                      : 'Repost'
+                }
+                aria-pressed={Boolean(post.is_reposted)}
+                title={
+                  isOwner
+                    ? 'You can only repost posts published by other users'
+                    : post.is_reposted
+                      ? 'Undo repost'
+                      : 'Repost'
+                }
+                className={`min-h-[40px] flex items-center gap-1.5 text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                  post.is_reposted
+                    ? 'text-[#D90429]'
+                    : 'text-[#374151] hover:text-[#D90429]'
+                }`}
+              >
+                <Repeat2 className="w-5 h-5" strokeWidth={1.9} />
+                <span className="tabular-nums">
+                  {formatCompactCount(post.reposts_count ?? 0)}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -413,6 +478,15 @@ export const PostCard = memo(function PostCard({
             />
           </button>
         </div>
+
+        {repostFeedback && (
+          <p
+            role="status"
+            className="mt-2 px-3 py-2 rounded-xl bg-[#F8F9FA] border border-black/[0.08] text-xs text-[#374151]"
+          >
+            {repostFeedback}
+          </p>
+        )}
       </article>
 
       {/* Lightbox for full image view */}
@@ -579,7 +653,7 @@ function PostImageLightbox({
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[100] bg-black/95 flex items-center justify-center p-4 pt-16 pb-14 sm:p-10 overscroll-contain touch-none select-none transition-opacity duration-200 ease-out ${
+      className={`fixed vv-overlay z-[100] bg-black/95 flex items-center justify-center p-4 pt-16 pb-14 sm:p-10 overscroll-contain touch-none select-none transition-opacity duration-200 ease-out ${
         visible ? 'opacity-100' : 'opacity-0'
       }`}
       onClick={onClose}

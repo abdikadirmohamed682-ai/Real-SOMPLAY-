@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { SomplayLogo } from '../components/SomplayLogo';
 import { useAuth } from '../context/AuthContext';
+import {
+  focusFieldAndScroll,
+  handleSequentialFieldKeyDown,
+} from '../lib/mobileFormNavigation';
 import {
   clearAuthCallbackUrlParams,
   isSupabaseConfigured,
@@ -38,6 +42,9 @@ export function AuthPage() {
   const [recoveryCompleted, setRecoveryCompleted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const confirmPasswordInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isPasswordRecovery && !recoveryCompleted) {
@@ -68,6 +75,7 @@ export function AuthPage() {
     try {
       if (activeMode === 'login') {
         if (!isValidEmailFormat(email)) {
+          focusFieldAndScroll(emailInputRef.current);
           throw new Error('Please enter a valid email address.');
         }
         const result = await signInWithEmail({ email, password });
@@ -76,9 +84,11 @@ export function AuthPage() {
         }
       } else if (activeMode === 'signup') {
         if (!isValidEmailFormat(email)) {
+          focusFieldAndScroll(emailInputRef.current);
           throw new Error('Please enter a valid email address.');
         }
         if (password.length < 6) {
+          focusFieldAndScroll(passwordInputRef.current);
           throw new Error('Password must be at least 6 characters.');
         }
         const result = await signUpWithEmail({ email, password });
@@ -87,6 +97,7 @@ export function AuthPage() {
         }
       } else if (activeMode === 'forgot') {
         if (!isValidEmailFormat(email)) {
+          focusFieldAndScroll(emailInputRef.current);
           throw new Error('Please enter a valid email address.');
         }
         await sendPasswordResetEmail(email);
@@ -95,9 +106,11 @@ export function AuthPage() {
         );
       } else if (activeMode === 'recovery') {
         if (password.length < 6) {
+          focusFieldAndScroll(passwordInputRef.current);
           throw new Error('New password must be at least 6 characters.');
         }
         if (password !== confirmPassword) {
+          focusFieldAndScroll(confirmPasswordInputRef.current);
           throw new Error('Passwords do not match.');
         }
         await updatePassword(password);
@@ -120,7 +133,7 @@ export function AuthPage() {
   const visibleError = error ?? (activeMode === 'recovery' ? recoveryError : null);
 
   return (
-    <div className="min-h-[100dvh] w-full bg-white sm:bg-[#F8F9FA] flex flex-col justify-center px-5 py-8 pt-safe pb-[calc(2rem+env(safe-area-inset-bottom,0px))]">
+    <div className="min-h-[100dvh] w-full bg-white sm:bg-[#F8F9FA] flex flex-col justify-center px-4 min-[360px]:px-5 py-6 sm:py-8 pt-safe pb-[calc(2rem+env(safe-area-inset-bottom,0px))]">
       <div className="w-full max-w-[420px] mx-auto space-y-6">
         <div className="flex justify-center">
           <SomplayLogo />
@@ -213,14 +226,23 @@ export function AuthPage() {
                     Email
                   </label>
                   <input
+                    ref={emailInputRef}
                     id="auth-email"
                     type="email"
                     required
+                    enterKeyHint={activeMode === 'forgot' ? 'go' : 'next'}
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (activeMode !== 'forgot') {
+                        handleSequentialFieldKeyDown(e, {
+                          nextTarget: passwordInputRef.current,
+                        });
+                      }
+                    }}
                     placeholder="name@example.com"
-                    className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
+                    className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                   />
                 </div>
               )}
@@ -246,10 +268,12 @@ export function AuthPage() {
                   </div>
                   <div className="relative">
                     <input
+                      ref={passwordInputRef}
                       id="auth-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       minLength={6}
+                      enterKeyHint={activeMode === 'recovery' ? 'next' : 'done'}
                       autoComplete={
                         activeMode === 'login'
                           ? 'current-password'
@@ -257,8 +281,15 @@ export function AuthPage() {
                       }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (activeMode === 'recovery') {
+                          handleSequentialFieldKeyDown(e, {
+                            nextTarget: confirmPasswordInputRef.current,
+                          });
+                        }
+                      }}
                       placeholder="Minimum 6 characters"
-                      className="w-full min-h-[48px] pl-4 pr-11 rounded-xl border border-black/[0.12] bg-white text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
+                      className="w-full min-h-[48px] pl-4 pr-11 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                     />
                     <button
                       type="button"
@@ -287,15 +318,17 @@ export function AuthPage() {
                     Confirm New Password
                   </label>
                   <input
+                    ref={confirmPasswordInputRef}
                     id="auth-confirm-password"
                     type={showPassword ? 'text' : 'password'}
                     required
                     minLength={6}
+                    enterKeyHint="done"
                     autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter new password"
-                    className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
+                    className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                   />
                 </div>
               )}

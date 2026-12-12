@@ -18,6 +18,8 @@ import type { AppRoute } from '../types/database';
 import { Avatar } from './Avatar';
 import { SomplayLogo } from './SomplayLogo';
 
+import { formatBadgeCount } from '../services/staffNotifications';
+
 interface NavigationProps {
   activeRoute: AppRoute;
   onNavigate: (route: AppRoute) => void;
@@ -29,6 +31,9 @@ interface NavigationProps {
   onOpenAuth?: (step: 'login' | 'signup') => void;
   unreadNotificationsCount: number;
   unreadMessagesCount: number;
+  staffUnreadCount?: number;
+  onOpenAdminCenter?: () => void;
+  onOpenEmployeeCenter?: () => void;
   hideMobileChrome?: boolean;
 }
 
@@ -41,6 +46,9 @@ export const MobileTopBar = memo(function MobileTopBar({
   onOpenOrders,
   ordersOpen = false,
   unreadNotificationsCount,
+  staffUnreadCount = 0,
+  onOpenAdminCenter,
+  onOpenEmployeeCenter,
 }: Pick<
   NavigationProps,
   | 'activeRoute'
@@ -51,58 +59,88 @@ export const MobileTopBar = memo(function MobileTopBar({
   | 'onOpenOrders'
   | 'ordersOpen'
   | 'unreadNotificationsCount'
+  | 'staffUnreadCount'
+  | 'onOpenAdminCenter'
+  | 'onOpenEmployeeCenter'
 >) {
   const { isAdmin, isEmployee, isStaffActive } = useAuth();
+  const staffBadgeText = formatBadgeCount(staffUnreadCount);
 
   return (
     <header className="md:hidden sticky top-0 z-30 bg-white border-b border-black/[0.06] pt-safe">
-      <div className="h-14 px-4 flex items-center justify-between gap-4">
+      <div className="h-14 px-2.5 min-[360px]:px-4 flex items-center justify-between gap-1.5 min-[360px]:gap-3">
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D90429] rounded-lg"
+          className="flex items-center min-h-[44px] min-w-0 shrink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D90429] rounded-lg"
           aria-label="SOMPLAY Home"
         >
           <SomplayLogo />
         </button>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 min-[360px]:gap-1 shrink-0">
           {isAdmin && isStaffActive && (
             <button
               type="button"
-              onClick={() => onNavigate('admin_dashboard')}
-              className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
+              onClick={() =>
+                onOpenAdminCenter
+                  ? onOpenAdminCenter()
+                  : onNavigate('admin_dashboard')
+              }
+              className={`relative min-h-[40px] min-w-[36px] min-[360px]:min-h-[44px] min-[360px]:min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
                 activeRoute === 'admin_dashboard'
                   ? 'bg-[#D90429]/10 text-[#D90429]'
                   : 'text-[#111827] hover:bg-[#F3F4F6]'
               }`}
-              aria-label="Admin Dashboard"
-              title="Admin Dashboard"
+              aria-label={
+                staffBadgeText
+                  ? `Administrator Notification Center (${staffBadgeText} unread)`
+                  : 'Administrator Notification Center'
+              }
+              title="Administrator Notification Center"
             >
               <ShieldCheck className="w-5 h-5" strokeWidth={2} />
+              {staffBadgeText && (
+                <span className="absolute top-1 right-0.5 min-[360px]:top-1.5 min-[360px]:right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#D90429] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
+                  {staffBadgeText}
+                </span>
+              )}
             </button>
           )}
 
           {isEmployee && isStaffActive && (
             <button
               type="button"
-              onClick={() => onNavigate('employee_dashboard')}
-              className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
+              onClick={() =>
+                onOpenEmployeeCenter
+                  ? onOpenEmployeeCenter()
+                  : onNavigate('employee_dashboard')
+              }
+              className={`relative min-h-[40px] min-w-[36px] min-[360px]:min-h-[44px] min-[360px]:min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
                 activeRoute === 'employee_dashboard'
                   ? 'bg-[#D90429]/10 text-[#D90429]'
                   : 'text-[#111827] hover:bg-[#F3F4F6]'
               }`}
-              aria-label="Employee Dashboard"
-              title="Employee Dashboard"
+              aria-label={
+                staffBadgeText
+                  ? `Employee Notification Center (${staffBadgeText} unread)`
+                  : 'Employee Notification Center'
+              }
+              title="Employee Notification Center"
             >
               <Briefcase className="w-5 h-5" strokeWidth={2} />
+              {staffBadgeText && (
+                <span className="absolute top-1 right-0.5 min-[360px]:top-1.5 min-[360px]:right-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#D90429] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
+                  {staffBadgeText}
+                </span>
+              )}
             </button>
           )}
 
           <button
             type="button"
             onClick={onOpenOrders}
-            className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
+            className={`min-h-[40px] min-w-[36px] min-[360px]:min-h-[44px] min-[360px]:min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
               ordersOpen
                 ? 'bg-[#D90429]/10 text-[#D90429]'
                 : 'text-[#111827] hover:bg-[#F3F4F6]'
@@ -118,7 +156,7 @@ export const MobileTopBar = memo(function MobileTopBar({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6] transition-colors"
+              className="min-h-[40px] min-w-[36px] min-[360px]:min-h-[44px] min-[360px]:min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6] transition-colors"
               aria-label="Account Settings"
             >
               <Settings className="w-5 h-5" strokeWidth={2} />
@@ -128,7 +166,7 @@ export const MobileTopBar = memo(function MobileTopBar({
               <button
                 type="button"
                 onClick={onOpenSearch}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6] transition-colors"
+                className="min-h-[40px] min-w-[36px] min-[360px]:min-h-[44px] min-[360px]:min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6] transition-colors"
                 aria-label="Search players and posts"
               >
                 <Search className="w-5 h-5" strokeWidth={2} />
@@ -137,12 +175,12 @@ export const MobileTopBar = memo(function MobileTopBar({
               <button
                 type="button"
                 onClick={onOpenNotifications}
-                className="relative min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6] transition-colors"
+                className="relative min-h-[40px] min-w-[36px] min-[360px]:min-h-[44px] min-[360px]:min-w-[44px] flex items-center justify-center rounded-full text-[#111827] hover:bg-[#F3F4F6] transition-colors"
                 aria-label="Notifications"
               >
                 <Bell className="w-5 h-5" strokeWidth={2} />
                 {unreadNotificationsCount > 0 && (
-                  <span className="absolute top-2 right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D90429] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
+                  <span className="absolute top-1.5 right-0.5 min-[360px]:top-2 min-[360px]:right-2 min-w-[17px] h-[17px] px-1 rounded-full bg-[#D90429] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
                     {unreadNotificationsCount > 99 ? '99+' : unreadNotificationsCount}
                   </span>
                 )}
@@ -166,9 +204,9 @@ export const MobileBottomNav = memo(function MobileBottomNav({
   return (
     <nav
       aria-label="Primary Mobile Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-black/[0.08] pb-safe"
+      className="md:hidden somplay-hide-on-keyboard fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-black/[0.08] pb-safe"
     >
-      <div className="grid grid-cols-5 items-center h-16 px-2">
+      <div className="grid grid-cols-5 items-center h-16 px-1 min-[360px]:px-2">
         <button
           type="button"
           onClick={() => onNavigate('home')}
@@ -259,6 +297,9 @@ export const DesktopSidebar = memo(function DesktopSidebar({
   onOpenAuth,
   unreadNotificationsCount,
   unreadMessagesCount,
+  staffUnreadCount = 0,
+  onOpenAdminCenter,
+  onOpenEmployeeCenter,
 }: Omit<NavigationProps, 'hideMobileChrome'>) {
   const { user, profile, logout, isAdmin, isEmployee, isStaffActive } = useAuth();
 
@@ -267,6 +308,7 @@ export const DesktopSidebar = memo(function DesktopSidebar({
     label: string;
     icon: typeof Home;
     badge?: number;
+    onClick?: () => void;
   }> = [
     { route: 'home', label: 'Home', icon: Home },
     { route: 'friends', label: 'Friends', icon: Users },
@@ -284,12 +326,16 @@ export const DesktopSidebar = memo(function DesktopSidebar({
       route: 'admin_dashboard',
       label: 'Admin Panel',
       icon: ShieldCheck,
+      badge: staffUnreadCount,
+      onClick: onOpenAdminCenter,
     });
   } else if (isEmployee && isStaffActive) {
     navItems.push({
       route: 'employee_dashboard',
       label: 'Staff Desk',
       icon: Briefcase,
+      badge: staffUnreadCount,
+      onClick: onOpenEmployeeCenter,
     });
   }
 
@@ -333,7 +379,9 @@ export const DesktopSidebar = memo(function DesktopSidebar({
               <button
                 key={item.route}
                 type="button"
-                onClick={() => onNavigate(item.route)}
+                onClick={() =>
+                  item.onClick ? item.onClick() : onNavigate(item.route)
+                }
                 className={`w-full min-h-[46px] px-3 rounded-xl flex items-center justify-center lg:justify-start gap-3.5 text-[15px] font-medium transition-colors whitespace-nowrap ${
                   isActive
                     ? 'bg-[#D90429]/[0.07] text-[#D90429] font-semibold'

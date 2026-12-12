@@ -13,6 +13,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useActiveResumableOrder } from '../../hooks/useActiveResumableOrder';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
+  formatBadgeCount,
+} from '../../services/staffNotifications';
+import {
   DEFAULT_SETTINGS_BUNDLE,
   getStoreSettings,
   recordUniqueDailyVisit,
@@ -36,6 +39,15 @@ import type {
 } from '../../types/database';
 import { OrderResumeBar } from './OrderResumeBar';
 import { StoreProductCard } from './StoreProductCard';
+import {
+  matchPendingPurchaseForHost,
+  toPurchaseModalDraft,
+  type PendingPurchaseIntent,
+  type PurchaseDraftStep,
+  type PurchaseHostRoute,
+  type PurchaseModalDraft,
+} from '../../lib/purchaseIntent';
+import type { WalletId } from '../../services/storeOrders';
 
 const CustomerOrderTrackingModal = lazy(() =>
   import('./CustomerOrderTrackingModal').then((m) => ({
@@ -53,14 +65,27 @@ const StorePurchaseModal = lazy(() =>
   }))
 );
 
+export interface PurchaseAuthRequestInput {
+  product: StoreProduct;
+  route: PurchaseHostRoute;
+  platform: StorePlatform;
+  step?: PurchaseDraftStep;
+  walletId?: WalletId;
+  senderPhone?: string;
+}
+
 interface CoinsPacksSectionProps {
   onOpenCategory?: (category: 'discount' | 'coins' | 'player') => void;
   onOpenAdmin: () => void;
   onOpenEmployeeDashboard?: () => void;
+  staffUnreadCount?: number;
   isExternalOrderModalOpen?: boolean;
   externalSettings?: StoreSettingsBundle;
   onRefreshSettings?: () => Promise<StoreSettingsBundle | null | void>;
   isActive?: boolean;
+  onRequirePurchaseAuth?: (input: PurchaseAuthRequestInput) => void;
+  pendingPurchase?: PendingPurchaseIntent | null;
+  onConsumePendingPurchase?: (intentId: string) => void;
 }
 
 function AndroidLogo({ className = 'w-4 h-4' }: { className?: string }) {
@@ -93,12 +118,17 @@ export function CoinsPacksSection({
   onOpenCategory,
   onOpenAdmin,
   onOpenEmployeeDashboard,
+  staffUnreadCount = 0,
   isExternalOrderModalOpen = false,
   externalSettings,
   onRefreshSettings,
   isActive = true,
+  onRequirePurchaseAuth,
+  pendingPurchase = null,
+  onConsumePendingPurchase,
 }: CoinsPacksSectionProps) {
   const { user, isAdmin, isEmployee } = useAuth();
+  const staffBadgeText = formatBadgeCount(staffUnreadCount);
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [internalSettings, setInternalSettings] = useState<StoreSettingsBundle>(
     DEFAULT_SETTINGS_BUNDLE
@@ -114,6 +144,9 @@ export function CoinsPacksSection({
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(
     null
   );
+  const [restoredPurchaseDraft, setRestoredPurchaseDraft] =
+    useState<PurchaseModalDraft | null>(null);
+  const consumedPurchaseIdRef = useRef<string | null>(null);
   const [orderTrackerOpen, setOrderTrackerOpen] = useState(false);
   const [resumeOrderRef, setResumeOrderRef] = useState<string | null>(null);
   const [resumeOrderStep, setResumeOrderStep] =
@@ -292,6 +325,41 @@ export function CoinsPacksSection({
     ? selectedPlatform
     : 'android';
 
+  useEffect(() => {
+    const matched = matchPendingPurchaseForHost({
+      intent: pendingPurchase,
+      expectedRoute: 'home',
+      isAuthenticated: Boolean(user),
+      consumedIntentId: consumedPurchaseIdRef.current,
+    });
+    if (!matched) return;
+
+    consumedPurchaseIdRef.current = matched.id;
+    userChosePlatformRef.current = true;
+    setSelectedPlatform(matched.platform);
+    setRestoredPurchaseDraft(toPurchaseModalDraft(matched));
+    setSelectedProduct(matched.product);
+    onConsumePendingPurchase?.(matched.id);
+  }, [user, pendingPurchase, onConsumePendingPurchase]);
+
+  const handleSelectProduct = useCallback(
+    (product: StoreProduct) => {
+      if (!user) {
+        if (onRequirePurchaseAuth) {
+          onRequirePurchaseAuth({
+            product,
+            route: 'home',
+            platform: activePlatform,
+          });
+        }
+        return;
+      }
+      setRestoredPurchaseDraft(null);
+      setSelectedProduct(product);
+    },
+    [user, onRequirePurchaseAuth, activePlatform]
+  );
+
   const platformProducts = useMemo(
     () => products.filter((p) => p.platform === activePlatform),
     [products, activePlatform]
@@ -315,8 +383,8 @@ export function CoinsPacksSection({
   return (
     <div className="flex-1 flex flex-col bg-white px-3 md:px-4 py-2.5 md:py-3 space-y-3.5">
       {/* Compact Platform Selector: Android | iOS (controlled by store_settings) */}
-      <div className="flex items-center gap-2">
-        <div className="flex-1 grid grid-cols-2 bg-[#F1F3F5] rounded-xl p-1 border border-black/[0.06]">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex-1 min-w-0 grid grid-cols-2 bg-[#F1F3F5] rounded-xl p-1 border border-black/[0.06]">
           <button
             type="button"
             aria-pressed={activePlatform === 'android'}
@@ -324,7 +392,7 @@ export function CoinsPacksSection({
               userChosePlatformRef.current = true;
               setSelectedPlatform('android');
             }}
-            className={`relative min-h-[38px] px-3 rounded-lg font-display text-[13.5px] flex items-center justify-center gap-1.5 transition-all ${
+            className={`relative min-h-[38px] px-2 min-[360px]:px-3 rounded-lg font-display text-[13px] min-[360px]:text-[13.5px] flex items-center justify-center gap-1 min-[360px]:gap-1.5 transition-all ${
               activePlatform === 'android'
                 ? 'bg-white text-[#111827] font-bold shadow-[0_1px_3px_rgba(0,0,0,0.06)]'
                 : 'text-[#4B5563] font-semibold hover:text-[#111827]'
@@ -372,11 +440,20 @@ export function CoinsPacksSection({
           <button
             type="button"
             onClick={onOpenAdmin}
-            aria-label="Open Admin Dashboard"
+            aria-label={
+              staffBadgeText
+                ? `Administrator Notification Center (${staffBadgeText} unread)`
+                : 'Open Admin Dashboard'
+            }
             className="min-h-[40px] px-3 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F8F9FA] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
           >
             <ShieldCheck className="w-4 h-4 text-[#D90429]" />
             <span className="hidden sm:inline">Admin</span>
+            {staffBadgeText && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#D90429] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
+                {staffBadgeText}
+              </span>
+            )}
           </button>
         )}
 
@@ -384,11 +461,20 @@ export function CoinsPacksSection({
           <button
             type="button"
             onClick={onOpenEmployeeDashboard}
-            aria-label="Open Employee Dashboard"
+            aria-label={
+              staffBadgeText
+                ? `Employee Notification Center (${staffBadgeText} unread)`
+                : 'Open Employee Dashboard'
+            }
             className="min-h-[40px] px-3 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F8F9FA] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
           >
             <Briefcase className="w-4 h-4 text-[#D90429]" />
             <span className="hidden sm:inline">Staff Desk</span>
+            {staffBadgeText && (
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#D90429] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none">
+                {staffBadgeText}
+              </span>
+            )}
           </button>
         )}
       </div>
@@ -493,7 +579,7 @@ export function CoinsPacksSection({
                   <StoreProductCard
                     key={product.id}
                     product={product}
-                    onSelect={setSelectedProduct}
+                    onSelect={handleSelectProduct}
                   />
                 ))}
               </div>
@@ -531,7 +617,7 @@ export function CoinsPacksSection({
                   <StoreProductCard
                     key={product.id}
                     product={product}
-                    onSelect={setSelectedProduct}
+                    onSelect={handleSelectProduct}
                   />
                 ))}
               </div>
@@ -569,7 +655,7 @@ export function CoinsPacksSection({
                   <StoreProductCard
                     key={product.id}
                     product={product}
-                    onSelect={setSelectedProduct}
+                    onSelect={handleSelectProduct}
                   />
                 ))}
               </div>
@@ -590,10 +676,26 @@ export function CoinsPacksSection({
           <StorePurchaseModal
             product={selectedProduct}
             settings={settings}
-            onClose={() => setSelectedProduct(null)}
+            restoredDraft={restoredPurchaseDraft}
+            onRequireAuth={(draft) => {
+              setSelectedProduct(null);
+              onRequirePurchaseAuth?.({
+                product: draft.product,
+                route: 'home',
+                platform: activePlatform,
+                step: draft.step,
+                walletId: draft.walletId,
+                senderPhone: draft.senderPhone,
+              });
+            }}
+            onClose={() => {
+              setSelectedProduct(null);
+              setRestoredPurchaseDraft(null);
+            }}
             onOrderCreated={(paymentRequestId) => {
               markOrderSelectedInUi(user?.id ?? null, paymentRequestId, 'queue');
               setSelectedProduct(null);
+              setRestoredPurchaseDraft(null);
               setWaitingPaymentOrderRef(paymentRequestId);
             }}
           />

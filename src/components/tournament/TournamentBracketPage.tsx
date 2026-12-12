@@ -560,7 +560,7 @@ export function TournamentBracketPage({
 
   if (expanded) {
     return (
-      <div className="fixed inset-0 z-50 bg-white flex flex-col p-3 md:p-5">
+      <div className="fixed vv-overlay z-50 bg-white flex flex-col p-3 md:p-5 overflow-hidden">
         <div className="flex items-center justify-between pb-2.5 border-b border-black/[0.08] mb-3">
           <div>
             <h2 className="font-display text-base font-bold text-[#111827]">

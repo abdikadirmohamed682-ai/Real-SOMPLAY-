@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { CenteredOrderModal } from '../coins/CenteredOrderModal';
 import { WhatsAppIcon } from '../coins/OrderFlowSubModals';
+import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   removePaymentQrImage,
   removeStoreProductImageByUrl,
@@ -560,9 +561,15 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.store_tab_label}
                   onChange={(e) => updateWeb('store_tab_label', e.target.value)}
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -571,11 +578,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.discount_heading}
                   onChange={(e) =>
                     updateWeb('discount_heading', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -584,9 +597,15 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.coins_heading}
                   onChange={(e) => updateWeb('coins_heading', e.target.value)}
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -595,9 +614,15 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.player_heading}
                   onChange={(e) => updateWeb('player_heading', e.target.value)}
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1 sm:col-span-2">
@@ -606,11 +631,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.discount_empty_text}
                   onChange={(e) =>
                     updateWeb('discount_empty_text', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1 sm:col-span-2">
@@ -619,11 +650,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.coins_empty_text}
                   onChange={(e) =>
                     updateWeb('coins_empty_text', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1 sm:col-span-2">
@@ -632,11 +669,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.player_empty_text}
                   onChange={(e) =>
                     updateWeb('player_empty_text', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
             </div>
@@ -654,10 +697,16 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.banner_title}
                   onChange={(e) => updateWeb('banner_title', e.target.value)}
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
                   placeholder="Leave empty to hide banner"
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -666,9 +715,15 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.banner_subtitle}
                   onChange={(e) => updateWeb('banner_subtitle', e.target.value)}
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-2 sm:col-span-2">
@@ -734,13 +789,20 @@ export function AdminWebsiteEditorPanel({
                   )}
                   <input
                     type="url"
+                    inputMode="url"
+                    enterKeyHint="next"
                     value={draft.website_content.banner_image_url}
                     onChange={(e) => {
                       setBannerPreviewFailed(false);
                       updateWeb('banner_image_url', e.target.value);
                     }}
+                    onKeyDown={(e) =>
+                      handleSequentialFieldKeyDown(e, {
+                        scopeEl: e.currentTarget.form,
+                      })
+                    }
                     placeholder="Or paste image URL"
-                    className="flex-1 min-w-[180px] min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                    className="w-full sm:w-auto sm:flex-1 min-w-0 min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                   />
                 </div>
               </div>
@@ -759,11 +821,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.pay_button_label}
                   onChange={(e) =>
                     updateWeb('pay_button_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -772,11 +840,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.paid_button_label}
                   onChange={(e) =>
                     updateWeb('paid_button_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -785,11 +859,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.sender_phone_label}
                   onChange={(e) =>
                     updateWeb('sender_phone_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -798,11 +878,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.sender_phone_submit_label}
                   onChange={(e) =>
                     updateWeb('sender_phone_submit_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -811,11 +897,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.email_field_label}
                   onChange={(e) =>
                     updateWeb('email_field_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -824,11 +916,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.player_id_field_label}
                   onChange={(e) =>
                     updateWeb('player_id_field_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -837,11 +935,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.code_field_label}
                   onChange={(e) =>
                     updateWeb('code_field_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -850,11 +954,17 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.website_content.verify_button_label}
                   onChange={(e) =>
                     updateWeb('verify_button_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -863,11 +973,18 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="done"
                   value={draft.website_content.refund_button_label}
                   onChange={(e) =>
                     updateWeb('refund_button_label', e.target.value)
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                      onSubmitLast: () => e.currentTarget.form?.requestSubmit(),
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
             </div>
@@ -964,7 +1081,7 @@ export function AdminWebsiteEditorPanel({
                       },
                     }))
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white text-base sm:text-xs"
                 >
                   <option value="android">Android</option>
                   <option
@@ -982,6 +1099,7 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.store_settings.ios_coming_soon_label}
                   onChange={(e) =>
                     setDraft((prev) => ({
@@ -992,9 +1110,14 @@ export function AdminWebsiteEditorPanel({
                       },
                     }))
                   }
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
                   disabled={draft.store_settings.ios_enabled}
                   placeholder="Coming Soon"
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF]"
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF]"
                 />
               </div>
             </div>
@@ -1012,6 +1135,7 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.store_settings.store_name}
                   onChange={(e) =>
                     setDraft((prev) => ({
@@ -1022,7 +1146,12 @@ export function AdminWebsiteEditorPanel({
                       },
                     }))
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -1043,7 +1172,7 @@ export function AdminWebsiteEditorPanel({
                     }))
                   }
                   placeholder="e.g. Fast manual fulfillment after verification. Support tickets are handled inside Track Order."
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] resize-y"
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-base sm:text-xs resize-y"
                 />
                 <p className="text-[11px] text-[#6B7280]">
                   Shown to customers on the storefront and checkout/tracking
@@ -1144,23 +1273,36 @@ export function AdminWebsiteEditorPanel({
                   </span>
                   <input
                     type="text"
+                    enterKeyHint="next"
                     aria-label={`${w.id} display name`}
                     value={w.name}
                     onChange={(e) =>
                       updateWallet(w.id, { name: e.target.value })
                     }
+                    onKeyDown={(e) =>
+                      handleSequentialFieldKeyDown(e, {
+                        scopeEl: e.currentTarget.form,
+                      })
+                    }
                     placeholder="Wallet Name"
-                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white font-semibold"
+                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white text-base sm:text-xs font-semibold"
                   />
                   <input
                     type="text"
+                    inputMode="tel"
+                    enterKeyHint="next"
                     aria-label={`${w.id} receiving number`}
                     value={w.receiving_number}
                     onChange={(e) =>
                       updateWallet(w.id, { receiving_number: e.target.value })
                     }
+                    onKeyDown={(e) =>
+                      handleSequentialFieldKeyDown(e, {
+                        scopeEl: e.currentTarget.form,
+                      })
+                    }
                     placeholder="Receiving Number"
-                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white font-mono"
+                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white font-mono text-base sm:text-xs"
                   />
                   <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs font-medium text-[#374151]">
                     <input
@@ -1184,6 +1326,7 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  enterKeyHint="next"
                   value={draft.payment_settings.qr_account_name}
                   placeholder="e.g. SOMPLAY Merchant"
                   onChange={(e) =>
@@ -1195,7 +1338,12 @@ export function AdminWebsiteEditorPanel({
                       },
                     }))
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1]"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
@@ -1204,6 +1352,8 @@ export function AdminWebsiteEditorPanel({
                 </label>
                 <input
                   type="text"
+                  inputMode="tel"
+                  enterKeyHint="done"
                   value={draft.payment_settings.qr_account_number}
                   placeholder="e.g. 25261xxxxxxx"
                   onChange={(e) =>
@@ -1215,7 +1365,13 @@ export function AdminWebsiteEditorPanel({
                       },
                     }))
                   }
-                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] font-mono"
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                      onSubmitLast: () => e.currentTarget.form?.requestSubmit(),
+                    })
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] font-mono text-base sm:text-xs"
                 />
               </div>
               <div className="flex items-end pb-2">
@@ -1441,6 +1597,8 @@ export function AdminWebsiteEditorPanel({
             <input
               id="whatsapp-support-modal-url"
               type="url"
+              inputMode="url"
+              enterKeyHint="done"
               value={whatsappModalUrl}
               onChange={(e) => {
                 setWhatsappModalUrl(e.target.value);
@@ -1448,7 +1606,7 @@ export function AdminWebsiteEditorPanel({
               }}
               placeholder={DEFAULT_WHATSAPP_SUPPORT_URL}
               disabled={savingWhatsappModal}
-              className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.12] bg-white font-mono text-xs text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/25 focus:border-[#D90429]"
+              className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.12] bg-white font-mono text-base sm:text-xs text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/25 focus:border-[#D90429]"
             />
             <p className="text-[11px] text-[#6B7280]">
               Enter an <span className="font-mono">https://</span> link on{' '}

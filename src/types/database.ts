@@ -1,4 +1,4 @@
-export type PostType = 'text' | 'image' | 'poll';
+export type PostType = 'text' | 'image' | 'poll' | 'video';
 
 export type HomeFeedTab =
   | 'community'
@@ -74,6 +74,8 @@ export interface Profile {
   staff_notes?: string;
   last_seen_at?: string | null;
   staff_last_heartbeat_at?: string | null;
+  profile_completed?: boolean;
+  profile_completed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -245,6 +247,8 @@ export interface PostWithRelations {
   author_id: string;
   content: string | null;
   image_url: string | null;
+  video_url?: string | null;
+  views_count?: number | null;
   category: string;
   post_type: PostType;
   created_at: string;
@@ -252,8 +256,12 @@ export interface PostWithRelations {
   author: Profile;
   likes_count: number;
   comments_count: number;
+  reposts_count?: number;
   is_liked: boolean;
   is_saved: boolean;
+  is_reposted?: boolean;
+  reposted_by?: Profile | null;
+  reposted_at?: string | null;
   poll: PollWithDetails | null;
 }
 

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
-  Clock,
+  ChevronRight,
   History,
   KeyRound,
   Loader2,
@@ -10,6 +11,7 @@ import {
   Phone,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   User,
   UserCheck,
   Wallet,
@@ -19,6 +21,11 @@ import {
   subscribeToRealtimeCatchUp,
   type CoalescedAsyncRunner,
 } from '../../services/dashboardRealtime';
+import {
+  formatShortTimestamp,
+  isLegacyOrderActionRequired,
+  sortStoreOrdersFifo,
+} from '../../services/staffNotifications';
 import {
   adminAssignStoreOrder,
   listStoreOrderEvents,
@@ -149,6 +156,9 @@ interface StoreOrdersStaffPanelProps {
   hasExternalInitialOrders?: boolean;
   initialEvents?: StoreOrderEvent[];
   hasExternalInitialEvents?: boolean;
+  selectedOrderId?: string | null;
+  onSelectOrderId?: (id: string | null) => void;
+  focusTarget?: { id: string; nonce: number } | null;
   onOrdersChanged?: (orders: StoreOrder[]) => void;
   onEventsChanged?: (events: StoreOrderEvent[]) => void;
 }
@@ -164,15 +174,31 @@ export function StoreOrdersStaffPanel({
   hasExternalInitialOrders = false,
   initialEvents,
   hasExternalInitialEvents = false,
+  selectedOrderId: controlledSelectedOrderId,
+  onSelectOrderId,
+  focusTarget = null,
   onOrdersChanged,
   onEventsChanged,
 }: StoreOrdersStaffPanelProps) {
   const [orders, setOrders] = useState<StoreOrder[]>(() =>
-    hasExternalInitialOrders ? (initialOrders ?? []) : []
+    hasExternalInitialOrders ? sortStoreOrdersFifo(initialOrders ?? []) : []
   );
   const [eventsByOrder, setEventsByOrder] = useState<
     Record<string, StoreOrderEvent[]>
-  >(() => (hasExternalInitialEvents && initialEvents ? groupOrderEvents(initialEvents) : {}));
+  >(() =>
+    hasExternalInitialEvents && initialEvents
+      ? groupOrderEvents(initialEvents)
+      : {}
+  );
+  const [internalSelectedOrderId, setInternalSelectedOrderId] = useState<
+    string | null
+  >(null);
+  const effectiveSelectedOrderId =
+    controlledSelectedOrderId !== undefined
+      ? controlledSelectedOrderId
+      : internalSelectedOrderId;
+
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [expandedEventsOrderId, setExpandedEventsOrderId] = useState<
     string | null
   >(null);
@@ -181,6 +207,9 @@ export function StoreOrdersStaffPanel({
   const [loading, setLoading] = useState(!hasExternalInitialOrders);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const savedScrollYRef = useRef<number>(0);
+  const handledFocusNonceRef = useRef<number | null>(null);
 
   useEffect(() => {
     setFilter(initialFilter);
@@ -199,8 +228,9 @@ export function StoreOrdersStaffPanel({
         listStoreOrdersForStaff(),
         listStoreOrderEvents().catch(() => [] as StoreOrderEvent[]),
       ]);
-      setOrders(data);
-      onOrdersChangedRef.current?.(data);
+      const sorted = sortStoreOrdersFifo(data);
+      setOrders(sorted);
+      onOrdersChangedRef.current?.(sorted);
 
       setEventsByOrder(groupOrderEvents(events));
       onEventsChangedRef.current?.(events);
@@ -268,6 +298,55 @@ export function StoreOrdersStaffPanel({
     };
   }, [loadOrders]);
 
+  const openOrderDetail = useCallback(
+    (orderId: string) => {
+      if (effectiveSelectedOrderId === null && typeof window !== 'undefined') {
+        savedScrollYRef.current = window.scrollY;
+      }
+      setError(null);
+      if (controlledSelectedOrderId === undefined) {
+        setInternalSelectedOrderId(orderId);
+      }
+      onSelectOrderId?.(orderId);
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        });
+      }
+    },
+    [controlledSelectedOrderId, effectiveSelectedOrderId, onSelectOrderId]
+  );
+
+  const closeOrderDetail = useCallback(() => {
+    if (controlledSelectedOrderId === undefined) {
+      setInternalSelectedOrderId(null);
+    }
+    onSelectOrderId?.(null);
+    if (typeof window !== 'undefined') {
+      const targetScroll = savedScrollYRef.current;
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: targetScroll, behavior: 'auto' });
+      });
+    }
+  }, [controlledSelectedOrderId, onSelectOrderId]);
+
+  useEffect(() => {
+    if (!focusTarget || loading) return;
+    if (handledFocusNonceRef.current === focusTarget.nonce) return;
+
+    const target = orders.find((o) => o.id === focusTarget.id);
+    if (!target) return;
+
+    handledFocusNonceRef.current = focusTarget.nonce;
+    openOrderDetail(target.id);
+    setHighlightedId(target.id);
+
+    const timer = window.setTimeout(() => {
+      setHighlightedId((prev) => (prev === target.id ? null : prev));
+    }, 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusTarget, loading, orders, openOrderDetail]);
+
   const handleAction = async (orderId: string, action: StaffOrderAction) => {
     setBusyOrderId(orderId);
     setError(null);
@@ -302,7 +381,7 @@ export function StoreOrdersStaffPanel({
 
   const filteredOrders = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return orders.filter((order) => {
+    return sortStoreOrdersFifo(orders).filter((order) => {
       if (
         assignedOnly &&
         currentUserId &&
@@ -328,12 +407,407 @@ export function StoreOrdersStaffPanel({
   const canCompleteOrder = isAdmin || Boolean(permissions?.can_complete_order);
   const canHandleRefund = isAdmin || Boolean(permissions?.can_handle_refund);
 
+  const selectedOrder = useMemo(
+    () =>
+      effectiveSelectedOrderId
+        ? orders.find((o) => o.id === effectiveSelectedOrderId) ?? null
+        : null,
+    [effectiveSelectedOrderId, orders]
+  );
+
+  if (effectiveSelectedOrderId !== null) {
+    if (!selectedOrder) {
+      return (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={closeOrderDetail}
+              className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Legacy Orders</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void loadOrders(false)}
+              className="min-h-[40px] px-4 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-2"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+              />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C]"
+            >
+              {error}
+            </div>
+          )}
+
+          {loading && orders.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center">
+              <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
+              <p className="text-xs text-[#6B7280] mt-2">
+                Loading order {effectiveSelectedOrderId}...
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center space-y-3">
+              <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
+              <div className="space-y-1">
+                <h2 className="font-display text-sm font-bold text-[#111827]">
+                  Legacy Order Not Available
+                </h2>
+                <p className="text-xs text-[#6B7280] max-w-md mx-auto">
+                  Order{' '}
+                  <span className="font-mono font-semibold text-[#111827]">
+                    {effectiveSelectedOrderId}
+                  </span>{' '}
+                  was not found or is no longer accessible.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeOrderDetail}
+                className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Legacy Orders</span>
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const order = selectedOrder;
+    const meta = ORDER_STATUS_META[order.status];
+    const busy = busyOrderId === order.id;
+    const orderEvents = eventsByOrder[order.id] ?? [];
+    const showHistory = expandedEventsOrderId === order.id;
+
+    return (
+      <div className="space-y-4">
+        {/* Top Bar with Back Button */}
+        <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={closeOrderDetail}
+              className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Legacy Orders</span>
+            </button>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs font-bold text-[#D90429] tabular-nums">
+                  {order.id}
+                </span>
+                <span
+                  className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-bold ${meta.badgeClass}`}
+                >
+                  {meta.label}
+                </span>
+              </div>
+              <h2 className="font-display text-base font-bold text-[#111827] truncate mt-0.5">
+                {order.product_name} · {formatUsdPrice(order.expected_price)}
+              </h2>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void loadOrders(false)}
+            className="min-h-[40px] px-4 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-2"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C]"
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="bg-white rounded-2xl border border-black/[0.08] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
+            <span className="tabular-nums">
+              Created {new Date(order.created_at).toLocaleString()}
+            </span>
+            <span className="font-display text-base font-extrabold text-[#111827] tabular-nums">
+              {formatUsdPrice(order.expected_price)}
+            </span>
+          </div>
+
+          {/* Product & Payment Details Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-[#FAFAFB] rounded-xl border border-black/[0.06] p-3.5">
+            <div>
+              <p className="text-[11px] text-[#6B7280]">
+                Product &amp; Package
+              </p>
+              <p className="font-display font-bold text-[#111827] mt-0.5">
+                {order.product_name}{' '}
+                <span className="text-[#D90429]">
+                  ({formatUsdPrice(order.expected_price)})
+                </span>
+              </p>
+            </div>
+
+            <div>
+              <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
+                <Wallet className="w-3 h-3" /> Wallet &amp; Receiving Number
+              </p>
+              <p className="font-semibold text-[#111827] mt-0.5">
+                {order.wallet_name} ·{' '}
+                <span className="font-mono">{order.receiving_number}</span>
+              </p>
+            </div>
+
+            {order.sender_phone && (
+              <div>
+                <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
+                  <Phone className="w-3 h-3" /> Original Sender Number
+                </p>
+                <p className="font-mono font-bold text-[#111827] mt-0.5">
+                  {order.sender_phone}
+                </p>
+              </div>
+            )}
+
+            {order.refund_phone && (
+              <div>
+                <p className="text-[11px] font-bold text-[#D90429] inline-flex items-center gap-1">
+                  <RotateCcw className="w-3 h-3" /> Requested Refund Number
+                </p>
+                <p className="font-mono font-extrabold text-[#D90429] mt-0.5">
+                  {order.refund_phone}
+                </p>
+              </div>
+            )}
+
+            {order.customer_email && (
+              <div>
+                <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
+                  <Mail className="w-3 h-3" /> Customer Email
+                </p>
+                <p className="font-semibold text-[#111827] break-all mt-0.5">
+                  {order.customer_email}
+                </p>
+              </div>
+            )}
+
+            {order.player_id && (
+              <div>
+                <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
+                  <User className="w-3 h-3" /> Player ID
+                </p>
+                <p className="font-mono font-bold text-[#111827] mt-0.5">
+                  {order.player_id}
+                </p>
+              </div>
+            )}
+
+            {order.submitted_code && (
+              <div className="sm:col-span-2 pt-2 border-t border-black/[0.06]">
+                <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
+                  <KeyRound className="w-3 h-3" /> Customer Submitted Code
+                  (Compare Manually)
+                </p>
+                <p className="font-mono text-sm font-extrabold text-[#111827] mt-0.5 select-all">
+                  {order.submitted_code}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Admin Assignment & History Row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            {isAdmin ? (
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <span className="text-[11px] text-[#6B7280]">Assign:</span>
+                <select
+                  value={order.assigned_to ?? ''}
+                  disabled={busy}
+                  onChange={(e) => void handleAssign(order.id, e.target.value)}
+                  className="min-h-[36px] max-w-full px-2.5 rounded-lg border border-black/[0.1] bg-white text-base sm:text-xs text-[#111827]"
+                >
+                  <option value="">Unassigned</option>
+                  {employees
+                    .filter((e) => e.is_staff_active)
+                    .map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.full_name || emp.username} ({emp.role})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            ) : !order.assigned_to ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'claim_order')}
+                className="min-h-[36px] px-3 rounded-lg border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>Claim Order</span>
+              </button>
+            ) : (
+              <span />
+            )}
+
+            {orderEvents.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedEventsOrderId(showHistory ? null : order.id)
+                }
+                className="text-xs font-semibold text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-1"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>
+                  {showHistory
+                    ? 'Hide History'
+                    : `History (${orderEvents.length})`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {showHistory && orderEvents.length > 0 && (
+            <div className="rounded-xl bg-[#FAFAFB] border border-black/[0.06] p-3 space-y-1.5 max-h-60 overflow-y-auto">
+              {orderEvents.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#4B5563]"
+                >
+                  <span>
+                    <span className="font-semibold text-[#111827]">
+                      {ev.actor_name}
+                    </span>{' '}
+                    ({ev.actor_role}): {ev.action.replace(/_/g, ' ')}
+                    {ev.to_status ? ` -> ${ev.to_status}` : ''}
+                  </span>
+                  <span className="text-[11px] text-[#9CA3AF] shrink-0">
+                    {new Date(ev.created_at).toLocaleTimeString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Stage-Specific Staff Controls ONLY */}
+          {order.status === 'verifying_payment' && canVerifyPayment && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/[0.06]">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'confirm_payment')}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {busy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>Confirm Payment</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'reject_payment')}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
+              >
+                Payment Not Verified
+              </button>
+            </div>
+          )}
+
+          {order.status === 'refund_requested' && canHandleRefund && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/[0.06]">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'confirm_refund')}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold disabled:opacity-50"
+              >
+                Confirm Refund Completed
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'reject_refund')}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
+              >
+                Refund Not Completed
+              </button>
+            </div>
+          )}
+
+          {order.status === 'verifying_code' && canVerifyCode && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/[0.06]">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'verify_code')}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold disabled:opacity-50"
+              >
+                Verified Successfully
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'reject_code')}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
+              >
+                Not Verified
+              </button>
+            </div>
+          )}
+
+          {order.status === 'processing' && canCompleteOrder && (
+            <div className="pt-2 border-t border-black/[0.06]">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleAction(order.id, 'complete_order')}
+                className="w-full min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {busy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                <span>Completed Successfully</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
       <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
         <span className="font-bold">Legacy Order Archive (ORD-...):</span>{' '}
-        Historical orders only. All new Discount, Coins, and Player orders flow
-        through <span className="font-semibold">Payment Queue (PRQ)</span> and{' '}
+        Chronological archive inbox (oldest #1 at top). All new Discount, Coins,
+        and Player orders flow through{' '}
+        <span className="font-semibold">Payment Queue (PRQ)</span> and{' '}
         <span className="font-semibold">Shipping Queue (SHP)</span>.
       </div>
 
@@ -378,10 +852,16 @@ export function StoreOrdersStaffPanel({
 
         <input
           type="search"
+          enterKeyHint="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.currentTarget.blur();
+            }
+          }}
           placeholder="Search by Order ID, product, phone, email, or Player ID..."
-          className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-[#F9FAFB] text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
+          className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-[#F9FAFB] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
         />
       </div>
 
@@ -410,310 +890,113 @@ export function StoreOrdersStaffPanel({
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
-          {filteredOrders.map((order) => {
+        <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden divide-y divide-black/[0.07]">
+          {filteredOrders.map((order, idx) => {
+            const displayNumber = idx + 1;
             const meta = ORDER_STATUS_META[order.status];
             const isRefund =
               order.status === 'refund_requested' ||
               order.status === 'refund_not_completed';
-            const busy = busyOrderId === order.id;
+            const needsAttention = isLegacyOrderActionRequired(order.status);
+            const isHighlighted = highlightedId === order.id;
             const assignedEmp = order.assigned_to
               ? employeeLookup.get(order.assigned_to)
               : null;
-            const orderEvents = eventsByOrder[order.id] ?? [];
-            const showHistory = expandedEventsOrderId === order.id;
+
+            const customerMeta = [
+              order.sender_phone ? `Sender: ${order.sender_phone}` : null,
+              order.customer_email,
+              order.player_id ? `Player: ${order.player_id}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ');
 
             return (
-              <div
+              <button
                 key={order.id}
-                className={`rounded-2xl border p-4 space-y-3 transition-colors ${
-                  isRefund
-                    ? 'bg-red-50/75 border-[#D90429] shadow-[0_2px_10px_rgba(217,4,41,0.12)]'
-                    : 'bg-white border-black/[0.07] shadow-[0_1px_4px_rgba(0,0,0,0.03)]'
+                type="button"
+                onClick={() => openOrderDetail(order.id)}
+                className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-left flex items-center gap-2.5 sm:gap-3 transition-colors ${
+                  isHighlighted
+                    ? 'bg-red-50/40 ring-1 ring-inset ring-[#D90429]/30'
+                    : isRefund
+                      ? 'bg-red-50/35 hover:bg-red-50/55'
+                      : 'bg-white hover:bg-[#FAFAFB]'
                 }`}
               >
-                {/* Header Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {isRefund && (
-                      <AlertTriangle className="w-4 h-4 text-[#D90429] shrink-0" />
+                <span className="w-7 h-7 rounded-lg border border-black/[0.08] bg-[#F9FAFB] text-xs font-mono font-bold text-[#111827] flex items-center justify-center shrink-0 tabular-nums">
+                  {displayNumber}
+                </span>
+
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                    {needsAttention && (
+                      <span
+                        aria-label="Needs attention"
+                        className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
+                      />
                     )}
-                    <span className="font-mono text-xs font-bold text-[#111827]">
+                    {isRefund && (
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#D90429] shrink-0" />
+                    )}
+                    <span
+                      className={`font-mono tabular-nums ${
+                        needsAttention
+                          ? 'font-bold text-[#111827]'
+                          : 'font-semibold text-[#374151]'
+                      }`}
+                    >
                       {order.id}
                     </span>
-                    <span className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {new Date(order.created_at).toLocaleString()}
+                    <span
+                      className={`truncate ${
+                        needsAttention
+                          ? 'font-display font-bold text-[#111827]'
+                          : 'font-semibold text-[#374151]'
+                      }`}
+                    >
+                      {order.product_name}
                     </span>
+                    <span className="text-[#9CA3AF]" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-[#4B5563] truncate">
+                      {order.wallet_name}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#6B7280] truncate">
+                    <span>{customerMeta || 'No customer details'}</span>
                     {assignedEmp && (
-                      <span className="px-2 py-0.5 rounded-md bg-black/[0.05] text-[10.5px] font-semibold text-[#374151] inline-flex items-center gap-1">
-                        <UserCheck className="w-3 h-3" />
-                        {assignedEmp.full_name || assignedEmp.username}
-                      </span>
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-semibold text-[#374151]">
+                          {assignedEmp.full_name || assignedEmp.username}
+                        </span>
+                      </>
                     )}
                   </div>
-
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${meta.badgeClass}`}
-                  >
-                    {meta.label}
-                  </span>
                 </div>
 
-                {/* Product & Payment Details Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs bg-white/85 rounded-xl border border-black/[0.05] p-3">
-                  <div>
-                    <p className="text-[11px] text-[#6B7280]">
-                      Product &amp; Package
-                    </p>
-                    <p className="font-display font-bold text-[#111827]">
-                      {order.product_name}{' '}
-                      <span className="text-[#D90429]">
-                        ({formatUsdPrice(order.expected_price)})
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="text-right space-y-0.5">
+                    <div className="flex items-center justify-end gap-2">
+                      <span className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums">
+                        {formatUsdPrice(order.expected_price)}
                       </span>
-                    </p>
-                  </div>
-
-                  <div>
-                    <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                      <Wallet className="w-3 h-3" /> Wallet &amp; Receiving
-                      Number
-                    </p>
-                    <p className="font-semibold text-[#111827]">
-                      {order.wallet_name} ·{' '}
-                      <span className="font-mono">{order.receiving_number}</span>
-                    </p>
-                  </div>
-
-                  {order.sender_phone && (
-                    <div>
-                      <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                        <Phone className="w-3 h-3" /> Original Sender Number
-                      </p>
-                      <p className="font-mono font-bold text-[#111827]">
-                        {order.sender_phone}
-                      </p>
-                    </div>
-                  )}
-
-                  {order.refund_phone && (
-                    <div>
-                      <p className="text-[11px] font-bold text-[#D90429] inline-flex items-center gap-1">
-                        <RotateCcw className="w-3 h-3" /> Requested Refund
-                        Number
-                      </p>
-                      <p className="font-mono font-extrabold text-[#D90429]">
-                        {order.refund_phone}
-                      </p>
-                    </div>
-                  )}
-
-                  {order.customer_email && (
-                    <div>
-                      <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                        <Mail className="w-3 h-3" /> Customer Email
-                      </p>
-                      <p className="font-semibold text-[#111827] break-all">
-                        {order.customer_email}
-                      </p>
-                    </div>
-                  )}
-
-                  {order.player_id && (
-                    <div>
-                      <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                        <User className="w-3 h-3" /> Player ID
-                      </p>
-                      <p className="font-mono font-bold text-[#111827]">
-                        {order.player_id}
-                      </p>
-                    </div>
-                  )}
-
-                  {order.submitted_code && (
-                    <div className="sm:col-span-2 pt-1.5 border-t border-black/[0.05]">
-                      <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                        <KeyRound className="w-3 h-3" /> Customer Submitted
-                        Code (Compare Manually)
-                      </p>
-                      <p className="font-mono text-sm font-extrabold text-[#111827] mt-0.5 select-all">
-                        {order.submitted_code}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Admin Assignment & History Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  {isAdmin ? (
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] text-[#6B7280]">Assign:</span>
-                      <select
-                        value={order.assigned_to ?? ''}
-                        disabled={busy}
-                        onChange={(e) =>
-                          void handleAssign(order.id, e.target.value)
-                        }
-                        className="min-h-[30px] px-2 rounded-lg border border-black/[0.1] bg-white text-xs text-[#111827]"
+                      <span
+                        className={`hidden sm:inline-block px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${meta.badgeClass}`}
                       >
-                        <option value="">Unassigned</option>
-                        {employees
-                          .filter((e) => e.is_staff_active)
-                          .map((emp) => (
-                            <option key={emp.id} value={emp.id}>
-                              {emp.full_name || emp.username} ({emp.role})
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  ) : !order.assigned_to ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleAction(order.id, 'claim_order')}
-                      className="min-h-[30px] px-2.5 rounded-lg border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#111827]"
-                    >
-                      Claim Order
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-
-                  {orderEvents.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedEventsOrderId(showHistory ? null : order.id)
-                      }
-                      className="text-[11px] font-semibold text-[#6B7280] hover:text-[#111827] inline-flex items-center gap-1"
-                    >
-                      <History className="w-3 h-3" />
-                      <span>
-                        {showHistory ? 'Hide History' : `History (${orderEvents.length})`}
+                        {meta.label}
                       </span>
-                    </button>
-                  )}
+                    </div>
+                    <p className="text-[11px] text-[#6B7280] tabular-nums">
+                      {formatShortTimestamp(order.created_at)}
+                    </p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
                 </div>
-
-                {showHistory && orderEvents.length > 0 && (
-                  <div className="rounded-xl bg-[#F8F9FA] border border-black/[0.05] p-2.5 space-y-1.5 max-h-40 overflow-y-auto">
-                    {orderEvents.map((ev) => (
-                      <div
-                        key={ev.id}
-                        className="flex items-center justify-between gap-2 text-[11px] text-[#4B5563]"
-                      >
-                        <span>
-                          <span className="font-semibold text-[#111827]">
-                            {ev.actor_name}
-                          </span>{' '}
-                          ({ev.actor_role}): {ev.action.replace(/_/g, ' ')}
-                          {ev.to_status ? ` -> ${ev.to_status}` : ''}
-                        </span>
-                        <span className="text-[10px] text-[#9CA3AF] shrink-0">
-                          {new Date(ev.created_at).toLocaleTimeString()}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Stage-Specific Staff Controls ONLY */}
-                {order.status === 'verifying_payment' && canVerifyPayment && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void handleAction(order.id, 'confirm_payment')
-                      }
-                      className="flex-1 min-h-[38px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    >
-                      {busy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      )}
-                      <span>Confirm Payment</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void handleAction(order.id, 'reject_payment')
-                      }
-                      className="flex-1 min-h-[38px] px-3.5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
-                    >
-                      Payment Not Verified
-                    </button>
-                  </div>
-                )}
-
-                {order.status === 'refund_requested' && canHandleRefund && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void handleAction(order.id, 'confirm_refund')
-                      }
-                      className="flex-1 min-h-[38px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold disabled:opacity-50"
-                    >
-                      Confirm Refund Completed
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void handleAction(order.id, 'reject_refund')
-                      }
-                      className="flex-1 min-h-[38px] px-3.5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
-                    >
-                      Refund Not Completed
-                    </button>
-                  </div>
-                )}
-
-                {order.status === 'verifying_code' && canVerifyCode && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleAction(order.id, 'verify_code')}
-                      className="flex-1 min-h-[38px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold disabled:opacity-50"
-                    >
-                      Verified Successfully
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleAction(order.id, 'reject_code')}
-                      className="flex-1 min-h-[38px] px-3.5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
-                    >
-                      Not Verified
-                    </button>
-                  </div>
-                )}
-
-                {order.status === 'processing' && canCompleteOrder && (
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        void handleAction(order.id, 'complete_order')
-                      }
-                      className="w-full min-h-[40px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                    >
-                      {busy ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4" />
-                      )}
-                      <span>Completed Successfully</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+              </button>
             );
           })}
         </div>

@@ -49,6 +49,11 @@ export async function signUpWithEmail(params: {
   const { data, error } = await client.auth.signUp({
     email: cleanEmail,
     password: params.password,
+    options: {
+      data: {
+        profile_completed: false,
+      },
+    },
   });
 
   if (error) throw error;

@@ -11,6 +11,10 @@ import { Avatar } from '../components/Avatar';
 import { ModalLoadingFallback } from '../components/LoadingFallback';
 import type { CropConfirmResult, CropState } from '../components/PostImageCropModal';
 import { useAuth } from '../context/AuthContext';
+import {
+  focusFieldAndScroll,
+  handleSequentialFieldKeyDown,
+} from '../lib/mobileFormNavigation';
 import { createPost } from '../services/posts';
 
 const PostImageCropModal = lazy(() =>
@@ -145,14 +149,22 @@ export function CreatePostPage({
     if (pollEnabled) {
       if (!pollQuestion.trim()) {
         setError('Enter a poll question.');
+        focusFieldAndScroll(document.getElementById('create-post-poll-question'));
         return;
       }
       if (cleanedPollOptions.length < 2) {
         setError('Provide at least 2 poll answer options.');
+        const firstEmptyIdx = pollOptions.findIndex((o) => !o.trim());
+        focusFieldAndScroll(
+          document.getElementById(
+            `create-post-poll-option-${firstEmptyIdx >= 0 ? firstEmptyIdx : 0}`
+          )
+        );
         return;
       }
     } else if (!trimmedContent && !imageFile) {
       setError('Write something or upload an image before posting.');
+      focusFieldAndScroll(document.getElementById('create-post-textarea'));
       return;
     }
 
@@ -224,11 +236,12 @@ export function CreatePostPage({
           {/* Text Input */}
           <div>
             <textarea
+              id="create-post-textarea"
               rows={5}
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="What’s on your mind?"
-              className="w-full rounded-xl border border-black/[0.1] bg-white px-3.5 py-3 text-[15px] text-[#111827] placeholder:text-[#6B7280] caret-[#D90429] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] resize-none"
+              className="w-full rounded-xl border border-black/[0.1] bg-white px-3.5 py-3 text-base sm:text-[15px] text-[#111827] placeholder:text-[#6B7280] caret-[#D90429] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] resize-none"
             />
           </div>
 
@@ -295,31 +308,39 @@ export function CreatePostPage({
               </div>
 
               <input
+                id="create-post-poll-question"
                 type="text"
+                enterKeyHint="next"
                 value={pollQuestion}
                 onChange={(e) => setPollQuestion(e.target.value)}
+                onKeyDown={(e) => handleSequentialFieldKeyDown(e)}
                 placeholder="Ask a poll question..."
-                className="w-full min-h-[42px] px-3 rounded-lg bg-white border border-black/[0.1] text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#D90429]"
+                className="w-full min-h-[42px] px-3 rounded-lg bg-white border border-black/[0.1] text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#D90429]"
               />
 
               <div className="space-y-2">
                 {pollOptions.map((option, idx) => (
                   <div key={idx} className="flex items-center gap-2">
                     <input
+                      id={`create-post-poll-option-${idx}`}
                       type="text"
+                      enterKeyHint={
+                        idx === pollOptions.length - 1 ? 'done' : 'next'
+                      }
                       value={option}
                       onChange={(e) =>
                         handlePollOptionChange(idx, e.target.value)
                       }
+                      onKeyDown={(e) => handleSequentialFieldKeyDown(e)}
                       placeholder={`Option ${idx + 1}`}
-                      className="flex-1 min-h-[40px] px-3 rounded-lg bg-white border border-black/[0.1] text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#D90429]"
+                      className="flex-1 min-w-0 min-h-[40px] px-3 rounded-lg bg-white border border-black/[0.1] text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#D90429]"
                     />
                     {pollOptions.length > 2 && (
                       <button
                         type="button"
                         onClick={() => handleRemovePollOption(idx)}
                         aria-label={`Remove option ${idx + 1}`}
-                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#6B7280] hover:text-[#D90429] hover:bg-white"
+                        className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#6B7280] hover:text-[#D90429] hover:bg-white shrink-0"
                       >
                         <X className="w-4 h-4" />
                       </button>

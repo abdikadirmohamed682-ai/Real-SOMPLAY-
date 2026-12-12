@@ -195,9 +195,17 @@ export async function listStaffSupportTickets(options?: {
 
   if (error) throw error;
   const list = Array.isArray(data) ? data : [];
-  return list.map((item) =>
-    normalizeTicketSummary(item as Record<string, unknown>)
-  );
+  return list
+    .map((item) => normalizeTicketSummary(item as Record<string, unknown>))
+    .sort((a, b) => {
+      const aPrimary = new Date(a.queue_entered_at || a.created_at).getTime();
+      const bPrimary = new Date(b.queue_entered_at || b.created_at).getTime();
+      const timeDiff =
+        (Number.isFinite(aPrimary) ? aPrimary : 0) -
+        (Number.isFinite(bPrimary) ? bPrimary : 0);
+      if (timeDiff !== 0) return timeDiff;
+      return a.id.localeCompare(b.id);
+    });
 }
 
 export async function getStaffSupportTicketDetail(

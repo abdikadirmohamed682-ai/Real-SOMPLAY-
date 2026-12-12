@@ -649,7 +649,7 @@ export function MessagesPage({
       {selectedConversationId && activeConversation ? (
         <section
           aria-label={`Conversation with ${activeConversation.other_user.username}`}
-          className="fixed inset-0 z-50 md:static md:z-auto md:flex-1 md:h-full bg-[#F8F9FA] flex flex-col overflow-hidden"
+          className="fixed vv-overlay z-50 md:static md:inset-auto md:h-full md:z-auto md:flex-1 bg-[#F8F9FA] flex flex-col overflow-hidden"
         >
           {/* Conversation Header */}
           <header className="shrink-0 bg-white border-b border-black/[0.07] pt-safe">
@@ -792,7 +792,7 @@ export function MessagesPage({
               }}
               placeholder="Message..."
               enterKeyHint="send"
-              className="flex-1 min-h-[44px] px-4 rounded-full bg-[#F3F4F6] text-[15px] text-[#111827] placeholder:text-[#6B7280] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#D90429]/25"
+              className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-[#F3F4F6] text-base sm:text-[15px] text-[#111827] placeholder:text-[#6B7280] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#D90429]/25"
             />
 
             <button

@@ -2520,7 +2520,7 @@ export function CustomerOrderTrackingModal({
         zIndexClass="z-50"
         maxWidthClass="max-w-2xl"
         backdropClassName="bg-black/65 backdrop-blur-[2px]"
-        panelClassName="h-[85dvh] max-h-[680px] bg-[#F8F9FA]"
+        panelClassName="h-[min(85dvh,calc(var(--vvh,100dvh)-1rem))] max-h-[680px] bg-[#F8F9FA]"
         ariaLabelledBy="customer-order-inbox-title"
       >
         <div className="bg-white text-[#111827] px-4 sm:px-6 py-4 border-b border-black/[0.07] flex items-center justify-between gap-3 shrink-0">
@@ -2661,10 +2661,10 @@ export function CustomerOrderTrackingModal({
                           restoreStep: 'queue',
                         });
                       }}
-                      className="flex-1 min-w-0 px-4 py-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      className="flex-1 min-w-0 px-3 min-[360px]:px-4 py-3.5 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                     >
                       <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs min-w-0">
                           <span className="font-mono font-bold text-[#111827] tabular-nums">
                             {row.displayRef}
                           </span>
@@ -2676,7 +2676,7 @@ export function CustomerOrderTrackingModal({
                           <span className="text-[#D1D5DB]" aria-hidden="true">
                             ·
                           </span>
-                          <span className="font-semibold text-[#111827] truncate">
+                          <span className="font-semibold text-[#111827] truncate max-w-full">
                             {row.productName}
                           </span>
                         </div>
@@ -2885,7 +2885,7 @@ export function CustomerOrderTrackingModal({
         zIndexClass="z-50"
         maxWidthClass="max-w-md"
         backdropClassName="bg-black/65 backdrop-blur-[2px]"
-        panelClassName="max-h-[85dvh] bg-white"
+        panelClassName="vv-modal-max-h bg-white"
         ariaLabelledBy="customer-order-tracker-title"
       >
         {/* Clean White Modal Header (no brand logo inside modal) */}
@@ -3004,9 +3004,9 @@ export function CustomerOrderTrackingModal({
               </div>
 
               <dl className="divide-y divide-black/[0.06] text-xs sm:text-sm">
-                <div className="py-2.5 flex items-start justify-between gap-4">
+                <div className="py-2.5 flex items-start justify-between gap-3">
                   <dt className="text-[#6B7280] shrink-0">Product</dt>
-                  <dd className="font-semibold text-[#111827] text-right">
+                  <dd className="font-semibold text-[#111827] text-right min-w-0 break-words">
                     {bundle.payment_request.product_name}
                   </dd>
                 </div>

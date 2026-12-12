@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, Clock, ShieldCheck, Trophy } from 'lucide-react';
+import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   formatMatchDate,
   formatMatchTime,
@@ -409,11 +410,11 @@ export function TournamentMatchesPage({
 
                 {/* Players & Aggregate Grid */}
                 <div className="rounded-xl bg-[#F8F9FA] border border-black/[0.06] overflow-hidden">
-                  <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-2 px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] border-b border-black/[0.06]">
+                  <div className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#6B7280] border-b border-black/[0.06]">
                     <span>Player</span>
-                    <span className="w-12 text-center">Leg 1</span>
-                    <span className="w-12 text-center">Leg 2</span>
-                    <span className="w-12 text-center text-[#1B4332]">Agg</span>
+                    <span className="w-9 sm:w-12 text-center">Leg 1</span>
+                    <span className="w-9 sm:w-12 text-center">Leg 2</span>
+                    <span className="w-9 sm:w-12 text-center text-[#1B4332]">Agg</span>
                   </div>
 
                   {[
@@ -438,7 +439,7 @@ export function TournamentMatchesPage({
                     return (
                       <div
                         key={idx}
-                        className={`grid grid-cols-[1fr_auto_auto_auto] items-center gap-2 px-3 py-2.5 text-sm ${
+                        className={`grid grid-cols-[1fr_auto_auto_auto] items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2.5 text-sm ${
                           idx === 0 ? 'border-b border-black/[0.05]' : ''
                         } ${isWinner ? 'bg-[#F4F7F5]' : ''}`}
                       >
@@ -446,7 +447,7 @@ export function TournamentMatchesPage({
                           <button
                             type="button"
                             onClick={() => onOpenProfile(row.id!)}
-                            className={`text-left truncate hover:underline ${
+                            className={`text-left truncate min-w-0 hover:underline ${
                               isWinner
                                 ? 'font-bold text-[#1B4332]'
                                 : isLoser
@@ -460,14 +461,14 @@ export function TournamentMatchesPage({
                           <span className="text-[#9CA3AF]">TBD</span>
                         )}
 
-                        <span className="w-12 text-center tabular-nums text-[#374151]">
+                        <span className="w-9 sm:w-12 text-center tabular-nums text-[#374151]">
                           {row.l1 !== null ? row.l1 : '–'}
                         </span>
-                        <span className="w-12 text-center tabular-nums text-[#374151]">
+                        <span className="w-9 sm:w-12 text-center tabular-nums text-[#374151]">
                           {row.l2 !== null ? row.l2 : '–'}
                         </span>
                         <span
-                          className={`w-12 text-center tabular-nums font-bold ${
+                          className={`w-9 sm:w-12 text-center tabular-nums font-bold ${
                             isWinner ? 'text-[#1B4332]' : 'text-[#111827]'
                           }`}
                         >
@@ -511,11 +512,11 @@ export function TournamentMatchesPage({
                     )}
 
                     {/* 1. Schedule Editor */}
-                    <div className="space-y-2">
+                    <div className="space-y-2" data-form-scope="match-schedule">
                       <p className="text-xs font-bold text-[#111827]">
                         Matchday & Same-Day Leg Schedule
                       </p>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-4 gap-2">
                         <div>
                           <label className="block text-[11px] font-medium text-[#374151] mb-1">
                             {match.round_number === 5
@@ -526,7 +527,7 @@ export function TournamentMatchesPage({
                             value={match.round_number === 5 ? 9 : schedDay}
                             disabled={match.round_number === 5}
                             onChange={(e) => setSchedDay(Number(e.target.value))}
-                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white disabled:bg-[#F3F4F6] disabled:text-[#4B5563] text-xs text-[#111827]"
+                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white disabled:bg-[#F3F4F6] disabled:text-[#4B5563] text-base sm:text-xs text-[#111827]"
                           >
                             {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => (
                               <option key={d} value={d}>
@@ -542,9 +543,15 @@ export function TournamentMatchesPage({
                           </label>
                           <input
                             type="date"
+                            enterKeyHint="next"
                             value={schedDate}
                             onChange={(e) => setSchedDate(e.target.value)}
-                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white text-xs text-[#111827]"
+                            onKeyDown={(e) =>
+                              handleSequentialFieldKeyDown(e, {
+                                scopeEl: e.currentTarget.closest('[data-form-scope]') as HTMLElement | null,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827]"
                           />
                         </div>
                         <div>
@@ -553,9 +560,15 @@ export function TournamentMatchesPage({
                           </label>
                           <input
                             type="time"
+                            enterKeyHint="next"
                             value={schedLeg1Time}
                             onChange={(e) => setSchedLeg1Time(e.target.value)}
-                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white text-xs text-[#111827]"
+                            onKeyDown={(e) =>
+                              handleSequentialFieldKeyDown(e, {
+                                scopeEl: e.currentTarget.closest('[data-form-scope]') as HTMLElement | null,
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827]"
                           />
                         </div>
                         <div>
@@ -564,9 +577,20 @@ export function TournamentMatchesPage({
                           </label>
                           <input
                             type="time"
+                            enterKeyHint="done"
                             value={schedLeg2Time}
                             onChange={(e) => setSchedLeg2Time(e.target.value)}
-                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white text-xs text-[#111827]"
+                            onKeyDown={(e) =>
+                              handleSequentialFieldKeyDown(e, {
+                                scopeEl: e.currentTarget.closest('[data-form-scope]') as HTMLElement | null,
+                                onSubmitLast: () => {
+                                  if (busy === null) {
+                                    void handleSaveSchedule(match.id);
+                                  }
+                                },
+                              })
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827]"
                           />
                         </div>
                       </div>
@@ -583,7 +607,7 @@ export function TournamentMatchesPage({
                     {/* 2. Scores & Winner Confirmation */}
                     {hasPlayers && !match.winner_id && (
                       <>
-                        <div className="pt-3 border-t border-black/[0.08] space-y-2.5">
+                        <div className="pt-3 border-t border-black/[0.08] space-y-2.5" data-form-scope="match-scores">
                           <p className="text-xs font-bold text-[#111827]">
                             First Leg & Second Leg Scores
                           </p>
@@ -600,9 +624,16 @@ export function TournamentMatchesPage({
                                   <input
                                     type="number"
                                     min={0}
+                                    inputMode="numeric"
+                                    enterKeyHint="next"
                                     value={leg1P1}
                                     onChange={(e) => setLeg1P1(e.target.value)}
-                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] text-sm tabular-nums"
+                                    onKeyDown={(e) =>
+                                      handleSequentialFieldKeyDown(e, {
+                                        scopeEl: e.currentTarget.closest('[data-form-scope]') as HTMLElement | null,
+                                      })
+                                    }
+                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] text-base sm:text-sm tabular-nums"
                                   />
                                 </div>
                                 <div>
@@ -612,9 +643,26 @@ export function TournamentMatchesPage({
                                   <input
                                     type="number"
                                     min={0}
+                                    inputMode="numeric"
+                                    enterKeyHint={
+                                      match.leg1_player1_score === null ||
+                                      match.leg1_player2_score === null
+                                        ? 'done'
+                                        : 'next'
+                                    }
                                     value={leg1P2}
                                     onChange={(e) => setLeg1P2(e.target.value)}
-                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] text-sm tabular-nums"
+                                    onKeyDown={(e) =>
+                                      handleSequentialFieldKeyDown(e, {
+                                        scopeEl: e.currentTarget.closest('[data-form-scope]') as HTMLElement | null,
+                                        onSubmitLast: () => {
+                                          if (busy === null) {
+                                            void handleSaveScores(match.id);
+                                          }
+                                        },
+                                      })
+                                    }
+                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] text-base sm:text-sm tabular-nums"
                                   />
                                 </div>
                               </div>
@@ -640,13 +688,20 @@ export function TournamentMatchesPage({
                                   <input
                                     type="number"
                                     min={0}
+                                    inputMode="numeric"
+                                    enterKeyHint="next"
                                     disabled={
                                       match.leg1_player1_score === null ||
                                       match.leg1_player2_score === null
                                     }
                                     value={leg2P1}
                                     onChange={(e) => setLeg2P1(e.target.value)}
-                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF] text-sm tabular-nums"
+                                    onKeyDown={(e) =>
+                                      handleSequentialFieldKeyDown(e, {
+                                        scopeEl: e.currentTarget.closest('[data-form-scope]') as HTMLElement | null,
+                                      })
+                                    }
+                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF] text-base sm:text-sm tabular-nums"
                                   />
                                 </div>
                                 <div>
@@ -656,13 +711,25 @@ export function TournamentMatchesPage({
                                   <input
                                     type="number"
                                     min={0}
+                                    inputMode="numeric"
+                                    enterKeyHint="done"
                                     disabled={
                                       match.leg1_player1_score === null ||
                                       match.leg1_player2_score === null
                                     }
                                     value={leg2P2}
                                     onChange={(e) => setLeg2P2(e.target.value)}
-                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF] text-sm tabular-nums"
+                                    onKeyDown={(e) =>
+                                      handleSequentialFieldKeyDown(e, {
+                                        scopeEl: e.currentTarget.closest('[data-form-scope]') as HTMLElement | null,
+                                        onSubmitLast: () => {
+                                          if (busy === null) {
+                                            void handleSaveScores(match.id);
+                                          }
+                                        },
+                                      })
+                                    }
+                                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-black/[0.12] disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF] text-base sm:text-sm tabular-nums"
                                   />
                                 </div>
                               </div>
@@ -735,10 +802,25 @@ export function TournamentMatchesPage({
                             </div>
                             <input
                               type="text"
+                              enterKeyHint="done"
                               placeholder="Record decision reason..."
                               value={tieReason}
                               onChange={(e) => setTieReason(e.target.value)}
-                              className="w-full min-h-[38px] px-3 rounded-lg border border-black/[0.12] bg-white text-xs text-[#111827]"
+                              onKeyDown={(e) =>
+                                handleSequentialFieldKeyDown(e, {
+                                  onSubmitLast: () => {
+                                    if (busy === null && tieWinnerId) {
+                                      void handleConfirmWinner({
+                                        matchId: match.id,
+                                        winnerId: tieWinnerId,
+                                        resolutionType: 'staff_tiebreak',
+                                        reason: tieReason,
+                                      });
+                                    }
+                                  },
+                                })
+                              }
+                              className="w-full min-h-[38px] px-3 rounded-lg border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827]"
                             />
                             <button
                               type="button"
@@ -829,12 +911,27 @@ export function TournamentMatchesPage({
 
                               <input
                                 type="text"
+                                enterKeyHint="done"
                                 placeholder="Record withdrawal or absence reason..."
                                 value={walkoverReason}
                                 onChange={(e) =>
                                   setWalkoverReason(e.target.value)
                                 }
-                                className="w-full min-h-[38px] px-3 rounded-lg border border-black/[0.12] bg-white text-xs text-[#111827]"
+                                onKeyDown={(e) =>
+                                  handleSequentialFieldKeyDown(e, {
+                                    onSubmitLast: () => {
+                                      if (busy === null && walkoverWinnerId) {
+                                        void handleConfirmWinner({
+                                          matchId: match.id,
+                                          winnerId: walkoverWinnerId,
+                                          resolutionType: walkoverType,
+                                          reason: walkoverReason,
+                                        });
+                                      }
+                                    },
+                                  })
+                                }
+                                className="w-full min-h-[38px] px-3 rounded-lg border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827]"
                               />
 
                               <button

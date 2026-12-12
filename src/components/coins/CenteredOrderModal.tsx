@@ -101,7 +101,7 @@ export function CenteredOrderModal({
 
   return (
     <div
-      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center p-3 sm:p-4`}
+      className={`fixed vv-overlay ${zIndexClass} flex items-center justify-center p-2.5 min-[360px]:p-3 sm:p-4`}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
@@ -118,7 +118,7 @@ export function CenteredOrderModal({
       <div
         style={panelStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full ${maxWidthClass} bg-white rounded-2xl border border-black/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.18)] flex flex-col max-h-[90dvh] overflow-hidden transition-[opacity,transform] duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`relative w-full ${maxWidthClass} bg-white rounded-2xl border border-black/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.18)] flex flex-col min-h-0 vv-modal-max-h overflow-hidden transition-[opacity,transform] duration-[180ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
           isVisible
             ? 'opacity-100 scale-100'
             : 'opacity-0 scale-95 pointer-events-none'

@@ -15,6 +15,7 @@ import {
 import { StoreProductCard } from '../coins/StoreProductCard';
 import { ModalLoadingFallback } from '../LoadingFallback';
 import type { CropConfirmResult, CropState } from '../SquareImageCropModal';
+import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 
 const SquareImageCropModal = lazy(() =>
   import('../SquareImageCropModal').then((m) => ({
@@ -618,14 +619,20 @@ export function StoreProductsManagerPanel({
               </label>
               <input
                 type="text"
+                enterKeyHint="next"
                 required
                 disabled={!canManageProducts && !isAdmin}
                 value={productForm.name}
                 onChange={(e) =>
                   setProductForm((f) => ({ ...f, name: e.target.value }))
                 }
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    scopeEl: e.currentTarget.form,
+                  })
+                }
                 placeholder="e.g. 550 Coins or Epic Player"
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F9FAFB]"
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
 
@@ -640,7 +647,7 @@ export function StoreProductsManagerPanel({
                     product_type: e.target.value as StoreProductType,
                   }))
                 }
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] bg-white disabled:bg-[#F9FAFB]"
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] bg-white text-base sm:text-xs disabled:bg-[#F9FAFB]"
               >
                 <option value="discount">Discount</option>
                 <option value="coins">Coins</option>
@@ -668,7 +675,7 @@ export function StoreProductsManagerPanel({
                   }))
                 }
                 placeholder="Optional product description..."
-                className="w-full p-3 rounded-xl border border-black/[0.1] disabled:bg-[#F9FAFB]"
+                className="w-full p-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
 
@@ -678,6 +685,8 @@ export function StoreProductsManagerPanel({
               </label>
               <input
                 type="number"
+                inputMode="decimal"
+                enterKeyHint="next"
                 step="0.01"
                 min="0"
                 required
@@ -689,7 +698,12 @@ export function StoreProductsManagerPanel({
                     current_price: e.target.value,
                   }))
                 }
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F9FAFB]"
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    scopeEl: e.currentTarget.form,
+                  })
+                }
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
 
@@ -699,6 +713,8 @@ export function StoreProductsManagerPanel({
               </label>
               <input
                 type="number"
+                inputMode="decimal"
+                enterKeyHint="next"
                 step="0.01"
                 min="0"
                 disabled={!canManageProducts && !isAdmin}
@@ -709,7 +725,12 @@ export function StoreProductsManagerPanel({
                     original_price: e.target.value,
                   }))
                 }
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F9FAFB]"
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    scopeEl: e.currentTarget.form,
+                  })
+                }
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
 
@@ -724,7 +745,7 @@ export function StoreProductsManagerPanel({
                     platform: e.target.value as StorePlatform,
                   }))
                 }
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] bg-white disabled:bg-[#F9FAFB]"
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] bg-white text-base sm:text-xs disabled:bg-[#F9FAFB]"
               >
                 <option value="android">Android</option>
                 <option value="ios">iOS</option>
@@ -737,6 +758,8 @@ export function StoreProductsManagerPanel({
               </label>
               <input
                 type="number"
+                inputMode="numeric"
+                enterKeyHint="next"
                 min="1"
                 disabled={!canManageProducts && !isAdmin}
                 value={productForm.coin_amount}
@@ -746,7 +769,12 @@ export function StoreProductsManagerPanel({
                     coin_amount: e.target.value,
                   }))
                 }
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F9FAFB]"
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    scopeEl: e.currentTarget.form,
+                  })
+                }
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
 
@@ -756,6 +784,8 @@ export function StoreProductsManagerPanel({
               </label>
               <input
                 type="number"
+                inputMode="numeric"
+                enterKeyHint="next"
                 step="1"
                 disabled={!canManageProducts && !isAdmin}
                 value={productForm.display_order}
@@ -765,7 +795,12 @@ export function StoreProductsManagerPanel({
                     display_order: e.target.value,
                   }))
                 }
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F9FAFB]"
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    scopeEl: e.currentTarget.form,
+                  })
+                }
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
 
@@ -775,6 +810,8 @@ export function StoreProductsManagerPanel({
               </label>
               <input
                 type="number"
+                inputMode="decimal"
+                enterKeyHint="next"
                 step="0.01"
                 min="0"
                 max="100"
@@ -786,8 +823,13 @@ export function StoreProductsManagerPanel({
                     discount_percentage: e.target.value,
                   }))
                 }
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    scopeEl: e.currentTarget.form,
+                  })
+                }
                 placeholder="Auto"
-                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] disabled:bg-[#F9FAFB]"
+                className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
 
@@ -799,7 +841,7 @@ export function StoreProductsManagerPanel({
 
               <div className="rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-3 flex flex-col sm:flex-row items-start gap-4">
                 {/* Live Customer Card Preview */}
-                <div className="w-[148px] sm:w-[156px] shrink-0 mx-auto sm:mx-0 space-y-1.5">
+                <div className="w-[min(156px,100%)] shrink-0 mx-auto sm:mx-0 space-y-1.5">
                   <p className="text-[10.5px] font-semibold uppercase tracking-wide text-[#6B7280] text-center">
                     Live Card Preview
                   </p>
@@ -885,6 +927,8 @@ export function StoreProductsManagerPanel({
 
                   <input
                     type="url"
+                    inputMode="url"
+                    enterKeyHint="done"
                     disabled={!canManageImages}
                     value={productForm.image_url}
                     onChange={(e) => {
@@ -896,8 +940,18 @@ export function StoreProductsManagerPanel({
                         image_url: e.target.value,
                       }));
                     }}
+                    onKeyDown={(e) =>
+                      handleSequentialFieldKeyDown(e, {
+                        scopeEl: e.currentTarget.form,
+                        onSubmitLast: () => {
+                          if (canManageProducts || isAdmin) {
+                            formRef.current?.requestSubmit();
+                          }
+                        },
+                      })
+                    }
                     placeholder="Or paste image URL"
-                    className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white disabled:bg-[#F3F4F6]"
+                    className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white text-base sm:text-xs disabled:bg-[#F3F4F6]"
                   />
 
                   {productImgPreviewFailed && productForm.image_url.trim() && (
@@ -1018,9 +1072,9 @@ export function StoreProductsManagerPanel({
               {visibleProducts.map((p) => (
                 <div
                   key={p.id}
-                  className="bg-white rounded-2xl border border-black/[0.06] p-3 flex items-center justify-between gap-3"
+                  className="bg-white rounded-2xl border border-black/[0.06] p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="w-12 h-12 rounded-xl bg-[#F8F9FA] border border-black/[0.05] flex items-center justify-center shrink-0 overflow-hidden">
                       {p.image_url && !failedThumbIds[p.id] ? (
                         <img

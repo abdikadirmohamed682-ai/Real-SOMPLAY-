@@ -13,6 +13,10 @@ import {
 import { TrainingAttributeIcon } from '../components/TrainingAttributeIcon';
 import { useAuth } from '../context/AuthContext';
 import {
+  focusFieldAndScroll,
+  handleSequentialFieldKeyDown,
+} from '../lib/mobileFormNavigation';
+import {
   createTrainingPlayer,
   deleteAllDemoTrainingPlayers,
   deleteTrainingPlayer,
@@ -121,6 +125,8 @@ export function PlayerTrainingAdminPage({
     {}
   );
   const syncedPlayerIdRef = useRef<string | null>(null);
+  const newNameInputRef = useRef<HTMLInputElement | null>(null);
+  const editNameInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadPlayers = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -244,6 +250,7 @@ export function PlayerTrainingAdminPage({
 
     if (!newName.trim()) {
       setError('Please enter the player name.');
+      focusFieldAndScroll(newNameInputRef.current);
       return;
     }
     if (!newImageFile) {
@@ -285,6 +292,7 @@ export function PlayerTrainingAdminPage({
 
     if (!editName.trim()) {
       setError('Player name cannot be empty.');
+      focusFieldAndScroll(editNameInputRef.current);
       return;
     }
 
@@ -405,7 +413,7 @@ export function PlayerTrainingAdminPage({
   return (
     <div className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-4 overflow-hidden">
       {/* Header */}
-      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] md:top-0 z-10 bg-white/95 backdrop-blur-md border-b border-black/[0.06] px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2">
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] md:top-0 z-10 bg-white/95 backdrop-blur-md border-b border-black/[0.06] px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
@@ -430,7 +438,7 @@ export function PlayerTrainingAdminPage({
         </button>
       </div>
 
-      <div className="p-4 sm:p-6 space-y-6">
+      <div className="p-3.5 min-[360px]:p-4 sm:p-6 space-y-6">
         {error && (
           <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#B91C1C]">
             {error}
@@ -567,13 +575,20 @@ export function PlayerTrainingAdminPage({
                 Player Name
               </label>
               <input
+                ref={newNameInputRef}
                 id="new-player-name"
                 type="text"
+                enterKeyHint="next"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) =>
+                  handleSequentialFieldKeyDown(e, {
+                    scopeEl: e.currentTarget.form,
+                  })
+                }
                 placeholder="e.g. Lucas Bernard"
                 required
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
               />
             </div>
 
@@ -581,7 +596,7 @@ export function PlayerTrainingAdminPage({
               <span className="block text-xs font-semibold text-[#374151]">
                 Player Image
               </span>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
                 <div className="w-24 aspect-[3/4] rounded-2xl overflow-hidden bg-[#F8F9FA] border border-black/[0.08] shrink-0 flex items-center justify-center">
                   {newImagePreview ? (
                     <img
@@ -627,17 +642,17 @@ export function PlayerTrainingAdminPage({
               </span>
 
               <div className="rounded-2xl border border-black/[0.08] divide-y divide-black/[0.06]">
-                {TRAINING_ICON_OPTIONS.map((opt) => (
+                {TRAINING_ICON_OPTIONS.map((opt, idx) => (
                   <div
                     key={opt.key}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    className="px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3"
                   >
-                    <div className="flex items-center gap-3 text-[#111827]">
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-[#111827]">
                       <TrainingAttributeIcon
                         iconKey={opt.key}
                         className="w-6 h-6 shrink-0"
                       />
-                      <span className="text-xs font-medium text-[#6B7280]">
+                      <span className="text-xs font-medium text-[#6B7280] truncate">
                         {opt.adminLabel}
                       </span>
                     </div>
@@ -647,6 +662,9 @@ export function PlayerTrainingAdminPage({
                       min={0}
                       max={99}
                       inputMode="numeric"
+                      enterKeyHint={
+                        idx === TRAINING_ICON_OPTIONS.length - 1 ? 'done' : 'next'
+                      }
                       value={newValues[opt.key]}
                       onChange={(e) =>
                         setNewValues((prev) => ({
@@ -654,8 +672,13 @@ export function PlayerTrainingAdminPage({
                           [opt.key]: e.target.value,
                         }))
                       }
+                      onKeyDown={(e) =>
+                        handleSequentialFieldKeyDown(e, {
+                          scopeEl: e.currentTarget.form,
+                        })
+                      }
                       aria-label={`${opt.adminLabel} value`}
-                      className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] focus:outline-none focus:border-[#D90429]"
+                      className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] shrink-0 focus:outline-none focus:border-[#D90429]"
                     />
                   </div>
                 ))}
@@ -706,12 +729,13 @@ export function PlayerTrainingAdminPage({
                   Player Name
                 </label>
                 <input
+                  ref={editNameInputRef}
                   id="edit-player-name"
                   type="text"
+                  enterKeyHint="done"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
-                  required
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
                 />
               </div>
 
@@ -719,7 +743,7 @@ export function PlayerTrainingAdminPage({
                 <span className="block text-xs font-semibold text-[#374151]">
                   Player Image
                 </span>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
                   <div className="w-24 aspect-[3/4] rounded-2xl overflow-hidden bg-[#F8F9FA] border border-black/[0.08] shrink-0 flex items-center justify-center">
                     {(editImagePreview || selectedPlayer.image_url) &&
                     !editImgPreviewFailed ? (
@@ -824,17 +848,17 @@ export function PlayerTrainingAdminPage({
               </div>
 
               <div className="rounded-2xl border border-black/[0.08] divide-y divide-black/[0.06]">
-                {TRAINING_ICON_OPTIONS.map((opt) => (
+                {TRAINING_ICON_OPTIONS.map((opt, idx) => (
                   <div
                     key={opt.key}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    className="px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3"
                   >
-                    <div className="flex items-center gap-3 text-[#111827]">
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-[#111827]">
                       <TrainingAttributeIcon
                         iconKey={opt.key}
                         className="w-6 h-6 shrink-0"
                       />
-                      <span className="text-xs font-medium text-[#6B7280]">
+                      <span className="text-xs font-medium text-[#6B7280] truncate">
                         {opt.adminLabel}
                       </span>
                     </div>
@@ -844,6 +868,9 @@ export function PlayerTrainingAdminPage({
                       min={0}
                       max={99}
                       inputMode="numeric"
+                      enterKeyHint={
+                        idx === TRAINING_ICON_OPTIONS.length - 1 ? 'done' : 'next'
+                      }
                       value={editValues[opt.key]}
                       onChange={(e) =>
                         setEditValues((prev) => ({
@@ -851,8 +878,13 @@ export function PlayerTrainingAdminPage({
                           [opt.key]: e.target.value,
                         }))
                       }
+                      onKeyDown={(e) =>
+                        handleSequentialFieldKeyDown(e, {
+                          scopeEl: e.currentTarget.form,
+                        })
+                      }
                       aria-label={`${opt.adminLabel} value`}
-                      className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] focus:outline-none focus:border-[#D90429]"
+                      className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] shrink-0 focus:outline-none focus:border-[#D90429]"
                     />
                   </div>
                 ))}

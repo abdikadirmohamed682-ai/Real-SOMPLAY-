@@ -85,14 +85,14 @@ export function NotificationsDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center"
+      className="fixed vv-overlay z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Notifications"
     >
       <div
-        className="w-full md:max-w-lg bg-white rounded-t-3xl md:rounded-2xl max-h-[82dvh] flex flex-col overflow-hidden shadow-xl"
+        className="w-full md:max-w-lg bg-white rounded-t-3xl md:rounded-2xl min-h-0 max-h-[min(82dvh,calc(var(--vvh,100dvh)-0.75rem))] flex flex-col overflow-hidden shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="md:hidden w-10 h-1.5 bg-[#D1D5DB] rounded-full mx-auto mt-2.5" />

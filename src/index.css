@@ -7,6 +7,13 @@
   --color-somplay-red-hover: #B80322;
 }
 
+:root {
+  --vvh: 100dvh;
+  --vvw: 100vw;
+  --vv-offset-top: 0px;
+  --keyboard-inset: 0px;
+}
+
 @layer base {
   html,
   body {
@@ -17,6 +24,21 @@
     overflow-x: clip;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: pan-x pan-y;
+    scroll-padding-top: 4.5rem;
+    scroll-padding-bottom: 5rem;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"],
+  [tabindex] {
+    touch-action: pan-x pan-y;
   }
 
   #root {
@@ -24,10 +46,20 @@
     min-height: 100dvh;
     display: flex;
     flex-direction: column;
+    overflow-x: clip;
+    touch-action: pan-x pan-y;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+  }
+}
+
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 }
 
@@ -41,6 +73,29 @@
 
 .pb-bottom-nav {
   padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+}
+
+.vv-overlay {
+  top: var(--vv-offset-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--vvh, 100dvh);
+}
+
+.vv-modal-max-h {
+  max-height: min(90dvh, calc(var(--vvh, 100dvh) - 1rem));
+}
+
+.vv-drawer-max-h {
+  max-height: min(85dvh, calc(var(--vvh, 100dvh) - 0.75rem));
+}
+
+[data-keyboard-open="true"] .somplay-hide-on-keyboard {
+  display: none !important;
+}
+
+[data-keyboard-open="true"] .pb-bottom-nav {
+  padding-bottom: 1rem;
 }
 
 .no-scrollbar {

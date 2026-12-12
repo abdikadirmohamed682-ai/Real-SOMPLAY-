@@ -4,6 +4,7 @@ import {
   BarChart3,
   Globe,
   History,
+  Inbox,
   LayoutDashboard,
   Menu,
   MessageSquare,
@@ -29,31 +30,28 @@ import { DashboardCharts } from '../components/dashboard/DashboardCharts';
 import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
 import { RefundRequestsPanel } from '../components/dashboard/RefundRequestsPanel';
 import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel';
+import { StaffNotificationCenterView } from '../components/dashboard/StaffNotificationCenterView';
 import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
+import { useStaffNotifications } from '../context/StaffNotificationsContext';
 import {
   createCoalescedAsyncRunner,
   subscribeToRealtimeCatchUp,
-  subscribeToRealtimeConnectionState,
-  type RealtimeConnectionState,
 } from '../services/dashboardRealtime';
 import {
-  listPaymentVerificationRequests,
-  subscribeToPaymentSyncSignals,
-  type PaymentVerificationRequest,
-} from '../services/paymentVerification';
+  buildAdminDashboardSearch,
+  commitDashboardSearch,
+  parseAdminDashboardUrl,
+  type AdminUrlSection,
+  type ShippingUrlBucket,
+} from '../services/dashboardUrlState';
+import { getShippingOrderDetail } from '../services/shippingOrders';
 import {
-  getShippingOrderDetail,
-  listShippingQueue,
-  subscribeToShippingSyncSignals,
-  type ShippingQueueItem,
-} from '../services/shippingOrders';
-import {
-  listStaffRefundRequests,
-  subscribeToRefundSyncSignals,
-  type StaffRefundRequest,
-} from '../services/staffRefunds';
+  formatBadgeCount,
+  type StaffNotificationItem,
+  type StaffOperationalDomain,
+} from '../services/staffNotifications';
 import {
   adminListEmployees,
   DEFAULT_SETTINGS_BUNDLE,
@@ -63,12 +61,6 @@ import {
   subscribeToStaffWorkSessions,
   toReadableStoreSettingsError,
 } from '../services/storeManagement';
-import {
-  listStoreOrderEvents,
-  listStoreOrdersForStaff,
-  subscribeToStoreOrdersRealtime,
-  type StoreOrder,
-} from '../services/storeOrders';
 import {
   formatUsdPrice,
   getStoreProducts,
@@ -80,7 +72,6 @@ import type {
   EmployeeAccount,
   SiteVisitRecord,
   StaffWorkSession,
-  StoreOrderEvent,
   StoreProduct,
   StoreSettingsBundle,
 } from '../types/database';
@@ -103,26 +94,13 @@ function getShippingCustomerStamp(row: {
   ].join('|');
 }
 
-export type AdminSection =
-  | 'overview'
-  | 'payment_verification'
-  | 'shipping_orders'
-  | 'refund_requests'
-  | 'support_tickets'
-  | 'orders'
-  | 'products'
-  | 'add_product'
-  | 'customers'
-  | 'employees'
-  | 'audit_logs'
-  | 'analytics'
-  | 'website_editor'
-  | 'settings';
+export type AdminSection = AdminUrlSection;
 
 interface AdminDashboardPageProps {
   onBack: () => void;
   onOpenAuth?: () => void;
   initialSection?: AdminSection;
+  notificationCenterLaunchNonce?: number;
 }
 
 const SIDEBAR_ITEMS: Array<{
@@ -130,6 +108,7 @@ const SIDEBAR_ITEMS: Array<{
   label: string;
   icon: typeof LayoutDashboard;
 }> = [
+  { id: 'notifications', label: 'Notifications', icon: Inbox },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'payment_verification', label: 'Payment Queue', icon: ShieldCheck },
   { id: 'shipping_orders', label: 'Shipping Queue', icon: Truck },
@@ -149,24 +128,54 @@ const SIDEBAR_ITEMS: Array<{
 export function AdminDashboardPage({
   onBack,
   onOpenAuth,
-  initialSection = 'overview',
+  initialSection = 'notifications',
+  notificationCenterLaunchNonce = 0,
 }: AdminDashboardPageProps) {
   const { user, isAdmin, profile } = useAuth();
-  const [section, setSection] = useState<AdminSection>(initialSection);
+  const {
+    realtimeState,
+    paymentRequests,
+    shippingOrders,
+    refundRequests,
+    supportTickets,
+    legacyOrders: orders,
+    legacyEvents: events,
+    loadedFlags: sharedLoadedFlags,
+    loadingQueues,
+    sectionBadges,
+    notifications,
+    readNotificationIds,
+    unreadNotificationsCount,
+    markNotificationRead,
+    markAllNotificationsRead,
+    setPaymentRequestsExternal,
+    setRefundRequestsExternal,
+    setSupportTicketsExternal,
+    setLegacyOrdersExternal,
+    setLegacyEventsExternal,
+    refreshDomain,
+    refreshAllAuthorizedQueues,
+  } = useStaffNotifications();
+
+  const [initialUrlState] = useState(() =>
+    parseAdminDashboardUrl(
+      typeof window !== 'undefined' ? window.location.search : ''
+    )
+  );
+  const [section, setSection] = useState<AdminSection>(
+    () => initialUrlState.section ?? initialSection
+  );
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(
+    () => initialUrlState.recordId
+  );
+  const [shippingBucket, setShippingBucket] = useState<ShippingUrlBucket>(
+    () => initialUrlState.shippingBucket ?? 'active'
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [orders, setOrders] = useState<StoreOrder[]>([]);
-  const [paymentRequests, setPaymentRequests] = useState<
-    PaymentVerificationRequest[]
-  >([]);
-  const [shippingOrders, setShippingOrders] = useState<ShippingQueueItem[]>([]);
-  const [refundRequests, setRefundRequests] = useState<StaffRefundRequest[]>(
-    []
-  );
   const [shpCustomerInfoById, setShpCustomerInfoById] = useState<
     Record<string, { email: string | null; playerId: string | null }>
   >({});
-  const [events, setEvents] = useState<StoreOrderEvent[]>([]);
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
   const [sessions, setSessions] = useState<StaffWorkSession[]>([]);
@@ -176,22 +185,12 @@ export function AdminDashboardPage({
   );
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [loadedFlags, setLoadedFlags] = useState({
-    paymentRequests: false,
-    shippingOrders: false,
-    refundRequests: false,
-    orders: false,
-    events: false,
     products: false,
     employees: false,
     sessions: false,
     visits: false,
   });
   const loadedRef = useRef({
-    paymentRequests: false,
-    shippingOrders: false,
-    refundRequests: false,
-    orders: false,
-    events: false,
     products: false,
     employees: false,
     sessions: false,
@@ -202,15 +201,11 @@ export function AdminDashboardPage({
     () => new Set()
   );
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [realtimeState, setRealtimeState] =
-    useState<RealtimeConnectionState>('connected');
   const [addProductResetTrigger, setAddProductResetTrigger] = useState(0);
-  const sectionRef = useRef<AdminSection>(section);
-  sectionRef.current = section;
-  const shippingDirtyRef = useRef(false);
   const shpCustomerStampByIdRef = useRef<Record<string, string>>({});
+  const lastLaunchNonceRef = useRef(notificationCenterLaunchNonce);
 
   const markLoaded = useCallback(
     (key: keyof typeof loadedFlags, value = true) => {
@@ -222,82 +217,31 @@ export function AdminDashboardPage({
     []
   );
 
-  const refreshPaymentQueueRaw = useCallback(async () => {
-    if (!user || !isAdmin) return;
-    const rows = await listPaymentVerificationRequests({ limit: 300 }).catch(
-      () => null
-    );
-    if (rows) {
-      setPaymentRequests(rows);
-      markLoaded('paymentRequests', true);
-    }
-  }, [user, isAdmin, markLoaded]);
-
-  const refreshShippingQueueRaw = useCallback(async () => {
-    if (!user || !isAdmin) return;
-    shippingDirtyRef.current = false;
-    const rows = await listShippingQueue({ bucket: null, limit: 300 }).catch(
-      () => null
-    );
-    if (rows) {
-      setShippingOrders(rows);
-      markLoaded('shippingOrders', true);
-      const changedIds: string[] = [];
-      for (const r of rows) {
-        const prevStamp = shpCustomerStampByIdRef.current[r.id];
-        const nextStamp = getShippingCustomerStamp(r);
-        if (prevStamp && prevStamp !== nextStamp) {
-          changedIds.push(r.id);
-        }
+  // Sync customer enrichment cache whenever shippingOrders changes
+  useEffect(() => {
+    const changedIds: string[] = [];
+    for (const r of shippingOrders) {
+      const prevStamp = shpCustomerStampByIdRef.current[r.id];
+      const nextStamp = getShippingCustomerStamp(r);
+      if (prevStamp && prevStamp !== nextStamp) {
+        changedIds.push(r.id);
       }
-      if (changedIds.length > 0) {
-        setShpCustomerInfoById((prev) => {
-          let mutated = false;
-          const next = { ...prev };
-          for (const id of changedIds) {
-            if (id in next) {
-              delete next[id];
-              delete shpCustomerStampByIdRef.current[id];
-              mutated = true;
-            }
+    }
+    if (changedIds.length > 0) {
+      setShpCustomerInfoById((prev) => {
+        let mutated = false;
+        const next = { ...prev };
+        for (const id of changedIds) {
+          if (id in next) {
+            delete next[id];
+            delete shpCustomerStampByIdRef.current[id];
+            mutated = true;
           }
-          return mutated ? next : prev;
-        });
-      }
+        }
+        return mutated ? next : prev;
+      });
     }
-  }, [user, isAdmin, markLoaded]);
-
-  const refreshRefundQueueRaw = useCallback(async () => {
-    if (!user || !isAdmin) return;
-    const rows = await listStaffRefundRequests({ limit: 300 }).catch(
-      () => null
-    );
-    if (rows) {
-      setRefundRequests(rows);
-      markLoaded('refundRequests', true);
-    }
-  }, [user, isAdmin, markLoaded]);
-
-  const refreshLegacyOrdersRaw = useCallback(
-    async (includeEvents = true) => {
-      if (!user || !isAdmin) return;
-      const [ordRows, evRows] = await Promise.all([
-        listStoreOrdersForStaff().catch(() => null),
-        includeEvents
-          ? listStoreOrderEvents().catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (ordRows) {
-        setOrders(ordRows);
-        markLoaded('orders', true);
-      }
-      if (evRows) {
-        setEvents(evRows);
-        markLoaded('events', true);
-      }
-    },
-    [user, isAdmin, markLoaded]
-  );
+  }, [shippingOrders]);
 
   const refreshProductsRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
@@ -349,10 +293,6 @@ export function AdminDashboardPage({
   }, [user, isAdmin]);
 
   const refreshRunnersRef = useRef<{
-    payment: ReturnType<typeof createCoalescedAsyncRunner>;
-    shipping: ReturnType<typeof createCoalescedAsyncRunner>;
-    refund: ReturnType<typeof createCoalescedAsyncRunner>;
-    legacy: ReturnType<typeof createCoalescedAsyncRunner>;
     products: ReturnType<typeof createCoalescedAsyncRunner>;
     employees: ReturnType<typeof createCoalescedAsyncRunner>;
     sessions: ReturnType<typeof createCoalescedAsyncRunner>;
@@ -361,10 +301,6 @@ export function AdminDashboardPage({
   } | null>(null);
 
   const latestRawRef = useRef({
-    refreshPaymentQueueRaw,
-    refreshShippingQueueRaw,
-    refreshRefundQueueRaw,
-    refreshLegacyOrdersRaw,
     refreshProductsRaw,
     refreshEmployeesRaw,
     refreshSessionsRaw,
@@ -372,10 +308,6 @@ export function AdminDashboardPage({
     refreshSettingsRaw,
   });
   latestRawRef.current = {
-    refreshPaymentQueueRaw,
-    refreshShippingQueueRaw,
-    refreshRefundQueueRaw,
-    refreshLegacyOrdersRaw,
     refreshProductsRaw,
     refreshEmployeesRaw,
     refreshSessionsRaw,
@@ -385,18 +317,6 @@ export function AdminDashboardPage({
 
   if (!refreshRunnersRef.current) {
     refreshRunnersRef.current = {
-      payment: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshPaymentQueueRaw()
-      ),
-      shipping: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshShippingQueueRaw()
-      ),
-      refund: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshRefundQueueRaw()
-      ),
-      legacy: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshLegacyOrdersRaw(loadedRef.current.events)
-      ),
       products: createCoalescedAsyncRunner(() =>
         latestRawRef.current.refreshProductsRaw()
       ),
@@ -423,30 +343,6 @@ export function AdminDashboardPage({
     };
   }, []);
 
-  const refreshPaymentQueue = useCallback(
-    () =>
-      refreshRunnersRef.current?.payment.trigger() ??
-      latestRawRef.current.refreshPaymentQueueRaw(),
-    []
-  );
-  const refreshShippingQueue = useCallback(
-    () =>
-      refreshRunnersRef.current?.shipping.trigger() ??
-      latestRawRef.current.refreshShippingQueueRaw(),
-    []
-  );
-  const refreshRefundQueue = useCallback(
-    () =>
-      refreshRunnersRef.current?.refund.trigger() ??
-      latestRawRef.current.refreshRefundQueueRaw(),
-    []
-  );
-  const refreshLegacyOrders = useCallback(
-    () =>
-      refreshRunnersRef.current?.legacy.trigger() ??
-      latestRawRef.current.refreshLegacyOrdersRaw(loadedRef.current.events),
-    []
-  );
   const refreshProducts = useCallback(
     () =>
       refreshRunnersRef.current?.products.trigger() ??
@@ -478,13 +374,6 @@ export function AdminDashboardPage({
     []
   );
 
-  const handleShippingPanelMutated = useCallback(() => {
-    shippingDirtyRef.current = true;
-    if (loadedRef.current.shippingOrders) {
-      void refreshShippingQueue();
-    }
-  }, [refreshShippingQueue]);
-
   const loadSectionDependencies = useCallback(
     async (targetSection: AdminSection, forceReload = false): Promise<void> => {
       if (!user || !isAdmin) {
@@ -492,11 +381,6 @@ export function AdminDashboardPage({
         return;
       }
 
-      const needsCoreOrders =
-        targetSection === 'overview' ||
-        targetSection === 'analytics' ||
-        targetSection === 'customers' ||
-        targetSection === 'employees';
       const needsVisits =
         targetSection === 'overview' || targetSection === 'analytics';
       const needsEmployees =
@@ -506,44 +390,45 @@ export function AdminDashboardPage({
         targetSection === 'support_tickets' ||
         targetSection === 'orders' ||
         targetSection === 'employees';
-      const needsSessionsAndEvents = targetSection === 'employees';
+      const needsSessions = targetSection === 'employees';
       const needsProducts =
-        targetSection === 'products' || targetSection === 'add_product';
+        targetSection === 'products' ||
+        targetSection === 'add_product' ||
+        targetSection === 'shipping_orders';
       const needsSettings =
         targetSection === 'website_editor' || targetSection === 'settings';
 
-      const fetchPayment =
-        needsCoreOrders && (forceReload || !loadedRef.current.paymentRequests);
-      const fetchShipping =
-        needsCoreOrders && (forceReload || !loadedRef.current.shippingOrders);
-      const fetchRefunds =
-        needsCoreOrders && (forceReload || !loadedRef.current.refundRequests);
-      const fetchOrders =
-        needsCoreOrders && (forceReload || !loadedRef.current.orders);
-      const fetchEvents =
-        needsSessionsAndEvents && (forceReload || !loadedRef.current.events);
       const fetchVisits =
         needsVisits && (forceReload || !loadedRef.current.visits);
       const fetchEmployees =
         needsEmployees && (forceReload || !loadedRef.current.employees);
       const fetchSessions =
-        needsSessionsAndEvents && (forceReload || !loadedRef.current.sessions);
+        needsSessions && (forceReload || !loadedRef.current.sessions);
       const fetchProducts =
         needsProducts && (forceReload || !loadedRef.current.products);
       const fetchSettings =
         needsSettings && (forceReload || !loadedRef.current.settings);
 
+      const shouldRefreshQueues =
+        forceReload &&
+        (targetSection === 'notifications' ||
+          targetSection === 'overview' ||
+          targetSection === 'analytics' ||
+          targetSection === 'customers' ||
+          targetSection === 'employees' ||
+          targetSection === 'payment_verification' ||
+          targetSection === 'shipping_orders' ||
+          targetSection === 'refund_requests' ||
+          targetSection === 'support_tickets' ||
+          targetSection === 'orders');
+
       if (
-        !fetchPayment &&
-        !fetchShipping &&
-        !fetchRefunds &&
-        !fetchOrders &&
-        !fetchEvents &&
         !fetchVisits &&
         !fetchEmployees &&
         !fetchSessions &&
         !fetchProducts &&
-        !fetchSettings
+        !fetchSettings &&
+        !shouldRefreshQueues
       ) {
         setLoading(false);
         return;
@@ -551,42 +436,19 @@ export function AdminDashboardPage({
 
       setLoading(true);
       setError(null);
-      if (fetchShipping) shippingDirtyRef.current = false;
 
       try {
         const [
-          prqData,
-          shpData,
-          rfdData,
-          ordersData,
-          eventsData,
+          ,
           productsData,
           employeesData,
           sessionsData,
           visitsData,
           settingsData,
         ] = await Promise.all([
-          fetchPayment
-            ? listPaymentVerificationRequests({ limit: 300 }).catch(
-                () => [] as PaymentVerificationRequest[]
-              )
-            : Promise.resolve(null),
-          fetchShipping
-            ? listShippingQueue({ bucket: null, limit: 300 }).catch(
-                () => [] as ShippingQueueItem[]
-              )
-            : Promise.resolve(null),
-          fetchRefunds
-            ? listStaffRefundRequests({ limit: 300 }).catch(
-                () => [] as StaffRefundRequest[]
-              )
-            : Promise.resolve(null),
-          fetchOrders
-            ? listStoreOrdersForStaff().catch(() => [] as StoreOrder[])
-            : Promise.resolve(null),
-          fetchEvents
-            ? listStoreOrderEvents().catch(() => [] as StoreOrderEvent[])
-            : Promise.resolve(null),
+          shouldRefreshQueues
+            ? refreshAllAuthorizedQueues(true)
+            : Promise.resolve(),
           fetchProducts
             ? getStoreProducts({
                 includeInactive: true,
@@ -614,26 +476,6 @@ export function AdminDashboardPage({
             : Promise.resolve(null),
         ]);
 
-        if (prqData) {
-          setPaymentRequests(prqData);
-          markLoaded('paymentRequests', true);
-        }
-        if (shpData) {
-          setShippingOrders(shpData);
-          markLoaded('shippingOrders', true);
-        }
-        if (rfdData) {
-          setRefundRequests(rfdData);
-          markLoaded('refundRequests', true);
-        }
-        if (ordersData) {
-          setOrders(ordersData);
-          markLoaded('orders', true);
-        }
-        if (eventsData) {
-          setEvents(eventsData);
-          markLoaded('events', true);
-        }
         if (productsData) {
           setProducts(productsData);
           markLoaded('products', true);
@@ -663,16 +505,11 @@ export function AdminDashboardPage({
         setLoading(false);
       }
     },
-    [user, isAdmin, markLoaded]
+    [user, isAdmin, markLoaded, refreshAllAuthorizedQueues]
   );
 
   useEffect(() => {
     loadedRef.current = {
-      paymentRequests: false,
-      shippingOrders: false,
-      refundRequests: false,
-      orders: false,
-      events: false,
       products: false,
       employees: false,
       sessions: false,
@@ -680,11 +517,6 @@ export function AdminDashboardPage({
       settings: false,
     };
     setLoadedFlags({
-      paymentRequests: false,
-      shippingOrders: false,
-      refundRequests: false,
-      orders: false,
-      events: false,
       products: false,
       employees: false,
       sessions: false,
@@ -697,42 +529,52 @@ export function AdminDashboardPage({
     void loadSectionDependencies(section, false);
   }, [section, loadSectionDependencies]);
 
+  // Normalize initial dashboard URL on entry while preserving deep-linked section/record/bucket
   useEffect(() => {
-    if (
-      section !== 'shipping_orders' &&
-      shippingDirtyRef.current &&
-      loadedRef.current.shippingOrders
-    ) {
-      void refreshShippingQueue();
-    }
-  }, [section, refreshShippingQueue]);
+    if (!user || !isAdmin || typeof window === 'undefined') return;
+    commitDashboardSearch(
+      buildAdminDashboardSearch(window.location.search, {
+        section,
+        recordId: selectedRecordId,
+        shippingBucket: section === 'shipping_orders' ? shippingBucket : null,
+      }),
+      'replace'
+    );
+    // Only normalize on initial mount/auth grant; user actions commit explicitly
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, isAdmin]);
+
+  // Respond to explicit Header Shield Notification Center clicks even when already inside AdminDashboardPage
+  useEffect(() => {
+    if (notificationCenterLaunchNonce === lastLaunchNonceRef.current) return;
+    lastLaunchNonceRef.current = notificationCenterLaunchNonce;
+    setSection('notifications');
+    setSelectedRecordId(null);
+    setMobileMenuOpen(false);
+  }, [notificationCenterLaunchNonce]);
+
+  // Browser back / forward recovery inside AdminDashboardPage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const rawRoute = new URLSearchParams(window.location.search).get('route');
+      if (rawRoute && rawRoute !== 'admin_dashboard') return;
+      const parsed = parseAdminDashboardUrl(window.location.search);
+      if (!parsed.section) return;
+      setSection(parsed.section);
+      setSelectedRecordId(parsed.recordId);
+      if (parsed.section === 'shipping_orders') {
+        setShippingBucket(parsed.shippingBucket ?? 'active');
+      }
+      setMobileMenuOpen(false);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     if (!isAdmin) return;
 
-    const unsubConn = subscribeToRealtimeConnectionState(setRealtimeState);
-    const unsubPayment = subscribeToPaymentSyncSignals(() => {
-      if (sectionRef.current === 'payment_verification') return;
-      if (!loadedRef.current.paymentRequests) return;
-      void refreshPaymentQueue();
-    });
-    const unsubShipping = subscribeToShippingSyncSignals(() => {
-      if (sectionRef.current === 'shipping_orders') {
-        shippingDirtyRef.current = true;
-      }
-      if (!loadedRef.current.shippingOrders) return;
-      void refreshShippingQueue();
-    });
-    const unsubRefund = subscribeToRefundSyncSignals(() => {
-      if (sectionRef.current === 'refund_requests') return;
-      if (!loadedRef.current.refundRequests) return;
-      void refreshRefundQueue();
-    });
-    const unsubLegacy = subscribeToStoreOrdersRealtime(() => {
-      if (sectionRef.current === 'orders') return;
-      if (!loadedRef.current.orders && !loadedRef.current.events) return;
-      void refreshLegacyOrders();
-    });
     const unsubProducts = subscribeToStoreProducts(() => {
       if (!loadedRef.current.products) return;
       void refreshProducts();
@@ -741,54 +583,22 @@ export function AdminDashboardPage({
       if (!loadedRef.current.sessions) return;
       void refreshSessions();
     });
-
     const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
       const loaded = loadedRef.current;
-      if (loaded.paymentRequests && sectionRef.current !== 'payment_verification') {
-        void refreshPaymentQueue();
-      }
-      if (loaded.shippingOrders) {
-        void refreshShippingQueue();
-      }
-      if (loaded.refundRequests && sectionRef.current !== 'refund_requests') {
-        void refreshRefundQueue();
-      }
-      if ((loaded.orders || loaded.events) && sectionRef.current !== 'orders') {
-        void refreshLegacyOrders();
-      }
-      if (loaded.products) {
-        void refreshProducts();
-      }
-      if (loaded.employees) {
-        void refreshEmployees();
-      }
-      if (loaded.sessions) {
-        void refreshSessions();
-      }
-      if (loaded.visits) {
-        void refreshVisits();
-      }
-      if (loaded.settings) {
-        void refreshSettings();
-      }
+      if (loaded.products) void refreshProducts();
+      if (loaded.employees) void refreshEmployees();
+      if (loaded.sessions) void refreshSessions();
+      if (loaded.visits) void refreshVisits();
+      if (loaded.settings) void refreshSettings();
     });
 
     return () => {
-      unsubConn();
-      unsubPayment();
-      unsubShipping();
-      unsubRefund();
-      unsubLegacy();
       unsubProducts();
       unsubWorkSessions();
       unsubCatchUp();
     };
   }, [
     isAdmin,
-    refreshPaymentQueue,
-    refreshShippingQueue,
-    refreshRefundQueue,
-    refreshLegacyOrders,
     refreshProducts,
     refreshEmployees,
     refreshSessions,
@@ -1028,6 +838,101 @@ export function AdminDashboardPage({
     );
   }, [unifiedOrders, shpCustomerInfoById]);
 
+  const commitAdminUrlState = useCallback(
+    (
+      nextSection: AdminSection,
+      nextRecordId: string | null,
+      nextBucket: ShippingUrlBucket,
+      mode: 'push' | 'replace' = 'push'
+    ) => {
+      if (typeof window === 'undefined') return;
+      commitDashboardSearch(
+        buildAdminDashboardSearch(window.location.search, {
+          section: nextSection,
+          recordId: nextRecordId,
+          shippingBucket:
+            nextSection === 'shipping_orders' ? nextBucket : null,
+        }),
+        mode
+      );
+    },
+    []
+  );
+
+  const handleSelectNotification = useCallback(
+    (item: StaffNotificationItem) => {
+      markNotificationRead(item.id);
+      setMobileMenuOpen(false);
+      const nextSection: AdminSection =
+        item.domain === 'payment'
+          ? 'payment_verification'
+          : item.domain === 'shipping'
+            ? 'shipping_orders'
+            : item.domain === 'refund'
+              ? 'refund_requests'
+              : item.domain === 'support'
+                ? 'support_tickets'
+                : 'orders';
+      const nextBucket: ShippingUrlBucket =
+        item.domain === 'shipping' && item.targetBucket
+          ? item.targetBucket
+          : shippingBucket;
+
+      setSection(nextSection);
+      setSelectedRecordId(item.recordId);
+      if (item.domain === 'shipping' && item.targetBucket) {
+        setShippingBucket(item.targetBucket);
+      }
+      commitAdminUrlState(nextSection, item.recordId, nextBucket, 'push');
+    },
+    [markNotificationRead, shippingBucket, commitAdminUrlState]
+  );
+
+  const handleOpenDomain = useCallback(
+    (domain: StaffOperationalDomain) => {
+      const nextSection: AdminSection =
+        domain === 'payment'
+          ? 'payment_verification'
+          : domain === 'shipping'
+            ? 'shipping_orders'
+            : domain === 'refund'
+              ? 'refund_requests'
+              : domain === 'support'
+                ? 'support_tickets'
+                : 'orders';
+      setSection(nextSection);
+      setSelectedRecordId(null);
+      setMobileMenuOpen(false);
+      commitAdminUrlState(nextSection, null, shippingBucket, 'push');
+    },
+    [shippingBucket, commitAdminUrlState]
+  );
+
+  const updateSelectedRecord = useCallback(
+    (targetSection: AdminSection, id: string | null) => {
+      setSelectedRecordId(id);
+      commitAdminUrlState(targetSection, id, shippingBucket, 'push');
+    },
+    [shippingBucket, commitAdminUrlState]
+  );
+
+  const updateShippingBucket = useCallback(
+    (nextBucket: ShippingUrlBucket) => {
+      setShippingBucket(nextBucket);
+      commitAdminUrlState('shipping_orders', selectedRecordId, nextBucket, 'replace');
+    },
+    [selectedRecordId, commitAdminUrlState]
+  );
+
+  const badgeCountBySection: Partial<Record<AdminSection, number>> = {
+    notifications: unreadNotificationsCount,
+    payment_verification: sectionBadges.payment,
+    shipping_orders: sectionBadges.shipping,
+    refund_requests: sectionBadges.refund,
+    support_tickets: sectionBadges.support,
+    orders: sectionBadges.legacy,
+  };
+
   // Strict Role Gate — Deny Unauthorized Access Even on Direct URL Entry
   if (!user || !isAdmin) {
     return (
@@ -1074,7 +979,9 @@ export function AdminDashboardPage({
       setAddProductResetTrigger((n) => n + 1);
     }
     setSection(s);
+    setSelectedRecordId(null);
     setMobileMenuOpen(false);
+    commitAdminUrlState(s, null, shippingBucket, 'push');
   };
 
   return (
@@ -1093,19 +1000,33 @@ export function AdminDashboardPage({
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
+          const badgeText = formatBadgeCount(badgeCountBySection[item.id] ?? 0);
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => selectSection(item.id)}
-              className={`w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-bold transition-colors ${
+              className={`w-full min-h-[38px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-bold transition-colors ${
                 active
                   ? 'bg-[#D90429] text-white'
                   : 'text-[#374151] hover:bg-[#F3F4F6]'
               }`}
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {badgeText && (
+                <span
+                  className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums shrink-0 ${
+                    active
+                      ? 'bg-white text-[#D90429]'
+                      : 'bg-[#D90429] text-white'
+                  }`}
+                >
+                  {badgeText}
+                </span>
+              )}
             </button>
           );
         })}
@@ -1125,13 +1046,13 @@ export function AdminDashboardPage({
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 space-y-4">
         {/* Top Bar (Mobile Menu Trigger + Current Section Title) */}
-        <div className="bg-white rounded-2xl border border-black/[0.06] px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="bg-white rounded-2xl border border-black/[0.06] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open Admin Menu"
-              className="lg:hidden min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] flex items-center justify-center text-[#111827]"
+              className="lg:hidden min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] flex items-center justify-center text-[#111827] shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -1139,7 +1060,7 @@ export function AdminDashboardPage({
               type="button"
               onClick={onBack}
               aria-label="Back to Store"
-              className="hidden sm:flex lg:hidden min-h-[38px] min-w-[38px] rounded-xl hover:bg-[#F3F4F6] items-center justify-center text-[#111827]"
+              className="hidden sm:flex lg:hidden min-h-[38px] min-w-[38px] rounded-xl hover:bg-[#F3F4F6] items-center justify-center text-[#111827] shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
@@ -1149,16 +1070,20 @@ export function AdminDashboardPage({
             </h1>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadSectionDependencies(section, true)}
-            className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] inline-flex items-center gap-1.5"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
-            />
-            <span>Refresh</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadSectionDependencies(section, true)}
+              className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] inline-flex items-center gap-1.5"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  loading || loadingQueues ? 'animate-spin' : ''
+                }`}
+              />
+              <span>Refresh</span>
+            </button>
+          </div>
         </div>
 
         {/* Mobile Quick Sidebar Strip */}
@@ -1166,6 +1091,7 @@ export function AdminDashboardPage({
           {SIDEBAR_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
+            const badgeText = formatBadgeCount(badgeCountBySection[item.id] ?? 0);
             return (
               <button
                 key={item.id}
@@ -1179,6 +1105,17 @@ export function AdminDashboardPage({
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{item.label}</span>
+                {badgeText && (
+                  <span
+                    className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums ${
+                      active
+                        ? 'bg-white text-[#D90429]'
+                        : 'bg-[#D90429] text-white'
+                    }`}
+                  >
+                    {badgeText}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1211,10 +1148,31 @@ export function AdminDashboardPage({
           </div>
         )}
 
+        {/* 0. DEDICATED NOTIFICATION CENTER */}
+        {section === 'notifications' && (
+          <StaffNotificationCenterView
+            mode="admin"
+            notifications={notifications}
+            readIds={readNotificationIds}
+            sectionBadges={sectionBadges}
+            access={{
+              canPayment: true,
+              canShipping: true,
+              canRefund: true,
+              canSupport: true,
+              canLegacy: true,
+            }}
+            onSelectNotification={handleSelectNotification}
+            onOpenDomain={handleOpenDomain}
+            onMarkAllRead={markAllNotificationsRead}
+            onOpenSecondaryOverview={() => selectSection('overview')}
+          />
+        )}
+
         {/* 1. OVERVIEW */}
         {section === 'overview' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
               {[
                 ['Visitors Today', String(metrics.visitorsToday)],
                 ['Total Visitors', String(metrics.totalVisitors)],
@@ -1231,10 +1189,10 @@ export function AdminDashboardPage({
               ].map(([label, val]) => (
                 <div
                   key={label}
-                  className="bg-white rounded-2xl border border-black/[0.06] p-3"
+                  className="bg-white rounded-2xl border border-black/[0.06] p-3 min-w-0"
                 >
                   <p className="text-[11px] text-[#6B7280] truncate">{label}</p>
-                  <p className="font-display text-lg font-extrabold text-[#111827] mt-1 tabular-nums">
+                  <p className="font-display text-base sm:text-lg font-extrabold text-[#111827] mt-1 tabular-nums break-words">
                     {val}
                   </p>
                 </div>
@@ -1251,14 +1209,13 @@ export function AdminDashboardPage({
             isAdmin
             employees={employees}
             initialRequests={paymentRequests}
-            hasExternalInitialRequests={loadedFlags.paymentRequests}
-            onRequestsLoaded={(rows) => {
-              setPaymentRequests(rows);
-              markLoaded('paymentRequests', true);
-            }}
-            onQueueMutated={
-              loadedFlags.shippingOrders ? refreshShippingQueue : undefined
+            hasExternalInitialRequests={sharedLoadedFlags.paymentRequests}
+            selectedRequestId={selectedRecordId}
+            onSelectRequestId={(id) =>
+              updateSelectedRecord('payment_verification', id)
             }
+            onRequestsLoaded={setPaymentRequestsExternal}
+            onQueueMutated={() => void refreshDomain('shipping')}
           />
         )}
 
@@ -1270,11 +1227,20 @@ export function AdminDashboardPage({
             employees={employees}
             externalProducts={loadedFlags.products ? products : undefined}
             externalPaymentRequests={
-              loadedFlags.paymentRequests ? paymentRequests : undefined
+              sharedLoadedFlags.paymentRequests ? paymentRequests : undefined
             }
             initialAllItems={shippingOrders}
-            hasExternalInitialItems={loadedFlags.shippingOrders}
-            onQueueMutated={handleShippingPanelMutated}
+            hasExternalInitialItems={sharedLoadedFlags.shippingOrders}
+            selectedOrderId={selectedRecordId}
+            onSelectOrderId={(id) =>
+              updateSelectedRecord('shipping_orders', id)
+            }
+            initialBucket={shippingBucket}
+            onBucketChange={updateShippingBucket}
+            onQueueMutated={() => {
+              void refreshDomain('shipping');
+              void refreshDomain('refund');
+            }}
           />
         )}
 
@@ -1285,14 +1251,13 @@ export function AdminDashboardPage({
             currentUserId={user.id}
             employees={employees}
             initialRequests={refundRequests}
-            hasExternalInitialRequests={loadedFlags.refundRequests}
-            onRequestsLoaded={(rows) => {
-              setRefundRequests(rows);
-              markLoaded('refundRequests', true);
-            }}
-            onQueueMutated={
-              loadedFlags.shippingOrders ? refreshShippingQueue : undefined
+            hasExternalInitialRequests={sharedLoadedFlags.refundRequests}
+            selectedRefundId={selectedRecordId}
+            onSelectRefundId={(id) =>
+              updateSelectedRecord('refund_requests', id)
             }
+            onRequestsLoaded={setRefundRequestsExternal}
+            onQueueMutated={() => void refreshDomain('shipping')}
           />
         )}
 
@@ -1302,6 +1267,13 @@ export function AdminDashboardPage({
             isAdmin
             currentUserId={user.id}
             employees={employees}
+            initialTickets={supportTickets}
+            hasExternalInitialTickets={sharedLoadedFlags.supportTickets}
+            selectedTicketId={selectedRecordId}
+            onSelectTicketId={(id) =>
+              updateSelectedRecord('support_tickets', id)
+            }
+            onTicketsLoaded={setSupportTicketsExternal}
           />
         )}
 
@@ -1315,17 +1287,13 @@ export function AdminDashboardPage({
             currentUserId={user.id}
             employees={employees}
             initialOrders={orders}
-            hasExternalInitialOrders={loadedFlags.orders}
+            hasExternalInitialOrders={sharedLoadedFlags.legacyOrders}
             initialEvents={events}
-            hasExternalInitialEvents={loadedFlags.events}
-            onOrdersChanged={(rows) => {
-              setOrders(rows);
-              markLoaded('orders', true);
-            }}
-            onEventsChanged={(evRows) => {
-              setEvents(evRows);
-              markLoaded('events', true);
-            }}
+            hasExternalInitialEvents={sharedLoadedFlags.legacyEvents}
+            selectedOrderId={selectedRecordId}
+            onSelectOrderId={(id) => updateSelectedRecord('orders', id)}
+            onOrdersChanged={setLegacyOrdersExternal}
+            onEventsChanged={setLegacyEventsExternal}
           />
         )}
 
@@ -1342,7 +1310,7 @@ export function AdminDashboardPage({
             mode="split"
             splitView={section === 'products' ? 'list' : 'form'}
             onSplitViewChange={(v) =>
-              setSection(v === 'list' ? 'products' : 'add_product')
+              selectSection(v === 'list' ? 'products' : 'add_product')
             }
             resetFormTrigger={addProductResetTrigger}
             onProductsMutated={refreshProducts}
@@ -1352,8 +1320,8 @@ export function AdminDashboardPage({
         {/* 5. CUSTOMERS (Only completed buyers, never unpurchased visitors) */}
         {section === 'customers' && (
           <div className="bg-white rounded-2xl border border-black/[0.06] overflow-hidden">
-            <div className="p-4 border-b border-black/[0.06] flex items-center justify-between">
-              <div>
+            <div className="p-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
                 <h2 className="font-display text-sm font-bold text-[#111827]">
                   Verified Customers ({completedCustomers.length})
                 </h2>
@@ -1483,12 +1451,12 @@ export function AdminDashboardPage({
                     .map(([wName, stats]) => (
                       <div
                         key={wName}
-                        className="flex items-center justify-between text-xs py-1.5 border-b border-black/[0.05] last:border-0"
+                        className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5 border-b border-black/[0.05] last:border-0"
                       >
-                        <span className="font-medium text-[#374151]">
+                        <span className="font-medium text-[#374151] min-w-0 break-words">
                           {wName} ({stats.count})
                         </span>
-                        <span className="font-bold text-[#111827] tabular-nums">
+                        <span className="font-bold text-[#111827] tabular-nums shrink-0">
                           {formatUsdPrice(stats.total)}
                         </span>
                       </div>
@@ -1557,11 +1525,11 @@ export function AdminDashboardPage({
       {/* Mobile Full Drawer Navigation */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-black/45 flex"
+          className="fixed vv-overlay z-50 lg:hidden bg-black/45 flex"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="w-64 bg-white h-full p-4 space-y-1.5 overflow-y-auto shadow-2xl"
+            className="w-[min(17rem,84vw)] bg-white h-full p-4 space-y-1.5 overflow-y-auto overscroll-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 mb-2 border-b border-black/[0.06]">
@@ -1579,19 +1547,35 @@ export function AdminDashboardPage({
             {SIDEBAR_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
+              const badgeText = formatBadgeCount(
+                badgeCountBySection[item.id] ?? 0
+              );
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => selectSection(item.id)}
-                  className={`w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-bold ${
+                  className={`w-full min-h-[40px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-bold ${
                     active
                       ? 'bg-[#D90429] text-white'
                       : 'text-[#374151] hover:bg-[#F3F4F6]'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {badgeText && (
+                    <span
+                      className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums shrink-0 ${
+                        active
+                          ? 'bg-white text-[#D90429]'
+                          : 'bg-[#D90429] text-white'
+                      }`}
+                    >
+                      {badgeText}
+                    </span>
+                  )}
                 </button>
               );
             })}

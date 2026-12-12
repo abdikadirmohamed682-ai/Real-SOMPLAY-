@@ -22,10 +22,24 @@ import {
 import { ensureUserProfile, touchLastSeen } from '../services/profiles';
 import type { Profile } from '../types/database';
 
+export function isProfileSetupRequired(
+  user: User | null,
+  profile: Profile | null
+): boolean {
+  if (!user || !profile) return false;
+  if (typeof profile.profile_completed === 'boolean') {
+    return !profile.profile_completed;
+  }
+  return user.user_metadata?.profile_completed === false;
+}
+
 interface AuthContextValue {
   user: User | null;
   session: Session | null;
   profile: Profile | null;
+  profileLoading: boolean;
+  profileError: string | null;
+  requiresProfileSetup: boolean;
   isAdmin: boolean;
   isEmployee: boolean;
   isStaffActive: boolean;
@@ -46,6 +60,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState<boolean>(isSupabaseConfigured);
+  const [profileLoading, setProfileLoading] =
+    useState<boolean>(isSupabaseConfigured);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(
     initialAuthCallbackInfo.isRecoveryUrl
   );
@@ -73,7 +90,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return inFlightProfileRef.current.promise;
       }
       if (!force && loadedProfileUserIdRef.current === authUser.id) {
+        setProfileLoading(false);
         return;
+      }
+
+      const showLoadingState =
+        !silent || loadedProfileUserIdRef.current !== authUser.id;
+      if (showLoadingState) {
+        setProfileLoading(true);
       }
 
       const task = (async () => {
@@ -86,13 +110,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
           loadedProfileUserIdRef.current = authUser.id;
           setProfile(userProfile);
-        } catch {
+          setProfileError(null);
+        } catch (err) {
           if (!silent) {
             setProfile(null);
+            setProfileError(
+              err instanceof Error
+                ? err.message
+                : 'Unable to load your profile. Please try again.'
+            );
           }
         } finally {
           if (inFlightProfileRef.current?.userId === authUser.id) {
             inFlightProfileRef.current = null;
+          }
+          if (showLoadingState) {
+            setProfileLoading(false);
           }
         }
       })();
@@ -106,6 +139,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isSupabaseConfigured) {
       setLoading(false);
+      setProfileLoading(false);
       return;
     }
 
@@ -120,11 +154,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       if (nextSession?.user) {
+        if (loadedProfileUserIdRef.current !== nextSession.user.id) {
+          setProfileLoading(true);
+        }
         void loadProfileForUser(nextSession.user);
       } else {
         loadedProfileUserIdRef.current = null;
         inFlightProfileRef.current = null;
         setProfile(null);
+        setProfileError(null);
+        setProfileLoading(false);
       }
       setLoading(false);
     });
@@ -147,6 +186,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setSession(verifiedSession);
               setUser(verifiedSession.user);
               await loadProfileForUser(verifiedSession.user);
+            } else {
+              setProfileLoading(false);
             }
             return;
           } catch (verifyErr) {
@@ -157,6 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 ? verifyErr.message
                 : 'This password recovery link is invalid or has expired.'
             );
+            setProfileLoading(false);
             return;
           }
         }
@@ -167,14 +209,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(currentSession?.user ?? null);
         if (currentSession?.user) {
           await loadProfileForUser(currentSession.user);
-        } else if (
-          initialAuthCallbackInfo.isRecoveryUrl &&
-          !initialAuthCallbackInfo.errorDescription
-        ) {
-          setIsPasswordRecovery(true);
-          setRecoveryError(
-            'Your password recovery link has expired or is missing a valid session. Request a new recovery email below.'
-          );
+        } else {
+          setProfileLoading(false);
+          if (
+            initialAuthCallbackInfo.isRecoveryUrl &&
+            !initialAuthCallbackInfo.errorDescription
+          ) {
+            setIsPasswordRecovery(true);
+            setRecoveryError(
+              'Your password recovery link has expired or is missing a valid session. Request a new recovery email below.'
+            );
+          }
         }
       } catch {
         if (active) {
@@ -182,6 +227,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setSession(null);
           setUser(null);
           setProfile(null);
+          setProfileError(null);
+          setProfileLoading(false);
         }
       } finally {
         if (active) setLoading(false);
@@ -240,8 +287,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user, loadProfileForUser]);
 
   const refreshProfile = useCallback(async () => {
-    if (!user) return;
-    await loadProfileForUser(user, { force: true });
+    const latestSession = await getCurrentSession().catch(() => null);
+    const activeUser = latestSession?.user ?? user;
+    if (latestSession) {
+      setSession(latestSession);
+      setUser(latestSession.user);
+    }
+    if (!activeUser) return;
+    await loadProfileForUser(activeUser, { force: true });
   }, [user, loadProfileForUser]);
 
   const logout = useCallback(async () => {
@@ -251,6 +304,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(null);
     setUser(null);
     setProfile(null);
+    setProfileError(null);
+    setProfileLoading(false);
     setIsPasswordRecovery(false);
     setRecoveryError(null);
     clearAuthCallbackUrlParams();
@@ -263,6 +318,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setSession(nextSession);
       setUser(nextSession.user);
+      setProfileLoading(true);
+      setProfileError(null);
       setIsPasswordRecovery(false);
       setRecoveryError(null);
       await loadProfileForUser(nextSession.user, { force: true });
@@ -281,12 +338,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isEmployee =
     Boolean(user) && profile?.role === 'employee' && isStaffActive;
   const isTrainingStaff = isAdmin || isEmployee;
+  const requiresProfileSetup = isProfileSetupRequired(user, profile);
 
   const contextValue = useMemo<AuthContextValue>(
     () => ({
       user,
       session,
       profile,
+      profileLoading,
+      profileError,
+      requiresProfileSetup,
       isAdmin,
       isEmployee,
       isStaffActive,
@@ -303,6 +364,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       session,
       profile,
+      profileLoading,
+      profileError,
+      requiresProfileSetup,
       isAdmin,
       isEmployee,
       isStaffActive,

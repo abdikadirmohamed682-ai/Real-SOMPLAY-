@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   ChevronRight,
   Loader2,
@@ -27,6 +28,11 @@ import {
   type RefundSourceTrigger,
   type StaffRefundRequest,
 } from '../../services/staffRefunds';
+import {
+  formatShortTimestamp,
+  isRefundPendingStatus as isPendingRefundStatus,
+  sortRefundRequestsFifo,
+} from '../../services/staffNotifications';
 import { formatUsdPrice } from '../../services/storeProducts';
 import type { EmployeeAccount, StaffPermissions } from '../../types/database';
 
@@ -44,6 +50,9 @@ interface RefundRequestsPanelProps {
   employees?: EmployeeAccount[];
   initialRequests?: StaffRefundRequest[];
   hasExternalInitialRequests?: boolean;
+  selectedRefundId?: string | null;
+  onSelectRefundId?: (id: string | null) => void;
+  focusTarget?: { id: string; nonce: number } | null;
   onQueueMutated?: () => void | Promise<void>;
   onRequestsLoaded?: (rows: StaffRefundRequest[]) => void;
 }
@@ -64,14 +73,6 @@ const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
   { id: 'rejected', label: 'Rejected' },
   { id: 'all', label: 'All' },
 ];
-
-function isPendingRefundStatus(status: RefundRequestStatus): boolean {
-  return (
-    status === 'pending_review' ||
-    status === 'escalated_mismatch_review' ||
-    status === 'approved_for_manual_payout'
-  );
-}
 
 function isRejectedRefundStatus(status: RefundRequestStatus): boolean {
   return status === 'rejected' || status === 'refund_failed';
@@ -114,11 +115,16 @@ export function RefundRequestsPanel({
   employees = [],
   initialRequests,
   hasExternalInitialRequests = false,
+  selectedRefundId: controlledSelectedRefundId,
+  onSelectRefundId,
+  focusTarget = null,
   onQueueMutated,
   onRequestsLoaded,
 }: RefundRequestsPanelProps) {
   const [requests, setRequests] = useState<StaffRefundRequest[]>(() =>
-    hasExternalInitialRequests && isAdmin ? (initialRequests ?? []) : []
+    hasExternalInitialRequests && isAdmin
+      ? sortRefundRequestsFifo(initialRequests ?? [])
+      : []
   );
   const [filterTab, setFilterTab] = useState<FilterTab>('pending');
   const [searchQuery, setSearchQuery] = useState('');
@@ -127,13 +133,23 @@ export function RefundRequestsPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [selectedRefundId, setSelectedRefundId] = useState<string | null>(null);
+  const [internalSelectedRefundId, setInternalSelectedRefundId] = useState<
+    string | null
+  >(null);
+  const effectiveSelectedRefundId =
+    controlledSelectedRefundId !== undefined
+      ? controlledSelectedRefundId
+      : internalSelectedRefundId;
+
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [modalDecision, setModalDecision] = useState<ModalDecisionState>(null);
   const [decisionNote, setDecisionNote] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
 
   const inFlightRef = useRef<Set<string>>(new Set());
+  const savedScrollYRef = useRef<number>(0);
+  const handledFocusNonceRef = useRef<number | null>(null);
 
   const employeeNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -166,10 +182,12 @@ export function RefundRequestsPanel({
       else setRefreshing(true);
       setError(null);
       try {
-        const rows = await listStaffRefundRequests({
-          status: null,
-          limit: 200,
-        });
+        const rows = sortRefundRequestsFifo(
+          await listStaffRefundRequests({
+            status: null,
+            limit: 300,
+          })
+        );
         setRequests(rows);
         onRequestsLoadedRef.current?.(rows);
       } catch (err) {
@@ -258,7 +276,7 @@ export function RefundRequestsPanel({
 
   const filteredRequests = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return requests.filter((row) => {
+    return sortRefundRequestsFifo(requests).filter((row) => {
       if (filterTab === 'pending' && !isPendingRefundStatus(row.status)) {
         return false;
       }
@@ -290,12 +308,66 @@ export function RefundRequestsPanel({
     });
   }, [filterTab, requests, searchQuery]);
 
+  const openDetailView = useCallback(
+    (refundId: string) => {
+      if (effectiveSelectedRefundId === null && typeof window !== 'undefined') {
+        savedScrollYRef.current = window.scrollY;
+      }
+      setError(null);
+      setNotice(null);
+      if (controlledSelectedRefundId === undefined) {
+        setInternalSelectedRefundId(refundId);
+      }
+      onSelectRefundId?.(refundId);
+      if (typeof window !== 'undefined') {
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        });
+      }
+    },
+    [controlledSelectedRefundId, effectiveSelectedRefundId, onSelectRefundId]
+  );
+
+  const closeDetailView = useCallback(
+    (force = false) => {
+      if (!force && (submittingId || modalDecision)) return;
+      if (controlledSelectedRefundId === undefined) {
+        setInternalSelectedRefundId(null);
+      }
+      onSelectRefundId?.(null);
+      if (typeof window !== 'undefined') {
+        const targetScroll = savedScrollYRef.current;
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: targetScroll, behavior: 'auto' });
+        });
+      }
+    },
+    [controlledSelectedRefundId, modalDecision, onSelectRefundId, submittingId]
+  );
+
+  useEffect(() => {
+    if (!focusTarget || loading) return;
+    if (handledFocusNonceRef.current === focusTarget.nonce) return;
+
+    const target = requests.find((r) => r.id === focusTarget.id);
+    if (!target) return;
+
+    handledFocusNonceRef.current = focusTarget.nonce;
+    openDetailView(target.id);
+    setHighlightedId(target.id);
+
+    const timer = window.setTimeout(() => {
+      setHighlightedId((prev) => (prev === target.id ? null : prev));
+    }, 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusTarget, loading, requests, openDetailView]);
+
   const selectedRefund = useMemo(
     () =>
-      selectedRefundId
-        ? requests.find((row) => row.id === selectedRefundId) ?? null
+      effectiveSelectedRefundId
+        ? requests.find((row) => row.id === effectiveSelectedRefundId) ?? null
         : null,
-    [requests, selectedRefundId]
+    [requests, effectiveSelectedRefundId]
   );
 
   const modalDecisionRow = useMemo(
@@ -319,17 +391,6 @@ export function RefundRequestsPanel({
       }
     }
   }, [modalDecision, modalDecisionRow, submittingId]);
-
-  const openDetailModal = (row: StaffRefundRequest) => {
-    setSelectedRefundId(row.id);
-    setError(null);
-    setNotice(null);
-  };
-
-  const closeDetailModal = () => {
-    if (submittingId || modalDecision) return;
-    setSelectedRefundId(null);
-  };
 
   const openDecisionModal = (
     type: 'completed' | 'rejected',
@@ -368,8 +429,8 @@ export function RefundRequestsPanel({
         note: decisionNote,
       });
       setModalDecision(null);
-      setSelectedRefundId(null);
       setDecisionNote('');
+      closeDetailView(true);
       setNotice(
         type === 'completed'
           ? `${res.refund_id} marked as Refund Completed.`
@@ -402,75 +463,265 @@ export function RefundRequestsPanel({
     );
   }
 
-  return (
-    <div className="space-y-4">
-      {/* Header & Filter Bar */}
-      <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="font-display text-base font-bold text-[#111827]">
-              Refund Requests (Admin Only)
-            </h2>
-            <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-              Click any request to inspect verified sender details and process
-              manual refunds · {countsByTab.pending} pending
-            </p>
+  if (effectiveSelectedRefundId === null) {
+    return (
+      <div className="space-y-4">
+        {/* Header & Filter Bar */}
+        <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="font-display text-base font-bold text-[#111827]">
+                Refund Requests Inbox (Admin Only)
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
+                Chronological FIFO (oldest #1 at top) · Click any row to inspect
+                verified sender details · {countsByTab.pending} pending
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadRefunds(true)}
+              disabled={loading || refreshing}
+              className="min-h-[40px] px-4 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  loading || refreshing ? 'animate-spin' : ''
+                }`}
+              />
+              <span>Refresh</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadRefunds(true)}
-            disabled={loading || refreshing}
-            className="min-h-[40px] px-4 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${
-                loading || refreshing ? 'animate-spin' : ''
-              }`}
-            />
-            <span>Refresh</span>
-          </button>
-        </div>
-
-        {/* Status Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {FILTER_TABS.map((tab) => {
-            const active = filterTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilterTab(tab.id)}
-                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border transition-colors ${
-                  active
-                    ? 'bg-[#D90429] text-white border-[#D90429]'
-                    : 'bg-[#F9FAFB] text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`tabular-nums ${
-                    active ? 'text-white/90' : 'text-[#6B7280]'
+          {/* Status Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            {FILTER_TABS.map((tab) => {
+              const active = filterTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilterTab(tab.id)}
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 border transition-colors ${
+                    active
+                      ? 'bg-[#D90429] text-white border-[#D90429]'
+                      : 'bg-[#F9FAFB] text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                   }`}
                 >
-                  ({countsByTab[tab.id]})
-                </span>
-              </button>
-            );
-          })}
+                  <span>{tab.label}</span>
+                  <span
+                    className={`tabular-nums ${
+                      active ? 'text-white/90' : 'text-[#6B7280]'
+                    }`}
+                  >
+                    ({countsByTab[tab.id]})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Search */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              enterKeyHint="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                }
+              }}
+              placeholder="Search by RFD, SHP, PRQ, customer, product, email, or verified sender phone..."
+              className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
+            />
+          </div>
         </div>
 
-        {/* Search */}
-        <div className="relative">
-          <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by RFD, SHP, PRQ, customer, product, email, or verified sender phone..."
-            className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
-          />
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs text-[#B91C1C]"
+          >
+            {error}
+          </div>
+        )}
+
+        {notice && (
+          <div
+            role="status"
+            className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs text-emerald-800"
+          >
+            {notice}
+          </div>
+        )}
+
+        {/* Refund List (Clean clickable rows opening Dedicated Full-Page Detail View) */}
+        <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden">
+          {loading ? (
+            <div className="p-4 divide-y divide-black/[0.06]">
+              {[0, 1, 2].map((skeleton) => (
+                <div key={skeleton} className="py-4 space-y-2.5 animate-pulse">
+                  <div className="h-4 w-44 bg-gray-200 rounded" />
+                  <div className="h-3.5 w-72 bg-gray-100 rounded" />
+                </div>
+              ))}
+            </div>
+          ) : filteredRequests.length === 0 ? (
+            <div className="p-8 text-center space-y-2">
+              <RotateCcw className="w-8 h-8 text-[#9CA3AF] mx-auto" />
+              <p className="font-display text-sm font-bold text-[#111827]">
+                No refund requests in this tab
+              </p>
+              <p className="text-xs text-[#6B7280]">
+                {searchQuery.trim()
+                  ? 'Try clearing your search query or switching tabs.'
+                  : 'Customer refund requests will appear here as soon as they are submitted.'}
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-black/[0.07]">
+              {filteredRequests.map((row, idx) => {
+                const displayNumber = idx + 1;
+                const statusMeta = getStatusMeta(row.status);
+                const isPending = isPendingRefundStatus(row.status);
+                const isHighlighted = highlightedId === row.id;
+                const customerDisplay = getCustomerDisplay(row);
+                const orderRef = row.shipping_order_id || row.payment_request_id;
+                const verifiedSender =
+                  row.verified_original_sender_raw?.trim() || 'Not recorded';
+
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => openDetailView(row.id)}
+                    className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-left transition-colors flex items-center gap-2.5 sm:gap-3 ${
+                      isHighlighted
+                        ? 'bg-red-50/40 ring-1 ring-inset ring-[#D90429]/30'
+                        : 'hover:bg-[#FAFAFB]'
+                    }`}
+                  >
+                    {/* Sequential Number Identifier */}
+                    <span className="w-7 h-7 rounded-lg border border-black/[0.08] bg-[#F9FAFB] text-xs font-mono font-bold text-[#111827] flex items-center justify-center shrink-0 tabular-nums">
+                      {displayNumber}
+                    </span>
+
+                    {/* Concise Summary */}
+                    <div className="min-w-0 space-y-0.5 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                        {isPending && (
+                          <span
+                            aria-label="Pending refund action"
+                            className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
+                          />
+                        )}
+                        <span
+                          className={`font-mono tabular-nums ${
+                            isPending
+                              ? 'font-bold text-[#111827]'
+                              : 'font-semibold text-[#374151]'
+                          }`}
+                        >
+                          {orderRef}
+                        </span>
+                        <span className="text-[#9CA3AF]" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                          {row.id}
+                        </span>
+                        <span className="text-[#9CA3AF]" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-semibold text-[#111827] truncate">
+                          {customerDisplay}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#6B7280] truncate">
+                        {row.product_name && (
+                          <>
+                            <span className="font-medium text-[#374151] truncate">
+                              {row.product_name}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
+                        <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#D90429] tabular-nums">
+                          <Phone className="w-3 h-3 shrink-0" />
+                          <span>{verifiedSender}</span>
+                        </span>
+                        {row.customer_reason && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate">{row.customer_reason}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Right Amount, Status & Timestamp */}
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div className="text-right space-y-0.5">
+                        <div className="flex items-center justify-end gap-2">
+                          <span className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums">
+                            {row.refund_amount !== null
+                              ? `${formatUsdPrice(row.refund_amount)} USD`
+                              : '—'}
+                          </span>
+                          <span
+                            className={`hidden sm:inline-block px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${statusMeta.badgeClass}`}
+                          >
+                            {statusMeta.label}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#6B7280] tabular-nums">
+                          {formatShortTimestamp(row.created_at)}
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Top Bar with Back Button */}
+      <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          disabled={Boolean(submittingId || modalDecision)}
+          onClick={() => closeDetailView(false)}
+          className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Back to Refund Requests</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void loadRefunds(true)}
+          disabled={loading || refreshing}
+          className="min-h-[40px] px-4 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${
+              loading || refreshing ? 'animate-spin' : ''
+            }`}
+          />
+          <span>Refresh</span>
+        </button>
       </div>
 
       {error && (
@@ -491,356 +742,260 @@ export function RefundRequestsPanel({
         </div>
       )}
 
-      {/* Refund List (Clean clickable rows opening Refund Detail Modal) */}
-      <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden">
-        {loading ? (
-          <div className="p-4 divide-y divide-black/[0.06]">
-            {[0, 1, 2].map((skeleton) => (
-              <div key={skeleton} className="py-4 space-y-2.5 animate-pulse">
-                <div className="h-4 w-44 bg-gray-200 rounded" />
-                <div className="h-3.5 w-72 bg-gray-100 rounded" />
-              </div>
-            ))}
-          </div>
-        ) : filteredRequests.length === 0 ? (
-          <div className="p-8 text-center space-y-2">
-            <RotateCcw className="w-8 h-8 text-[#9CA3AF] mx-auto" />
-            <p className="font-display text-sm font-bold text-[#111827]">
-              No refund requests in this tab
-            </p>
+      {!selectedRefund ? (
+        loading ? (
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center space-y-2">
+            <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
             <p className="text-xs text-[#6B7280]">
-              {searchQuery.trim()
-                ? 'Try clearing your search query or switching tabs.'
-                : 'Customer refund requests will appear here as soon as they are submitted.'}
+              Loading refund request {effectiveSelectedRefundId}...
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-black/[0.08]">
-            {filteredRequests.map((row) => {
-              const statusMeta = getStatusMeta(row.status);
-              const customerDisplay = getCustomerDisplay(row);
-              const orderRef = row.shipping_order_id || row.payment_request_id;
-              const verifiedSender =
-                row.verified_original_sender_raw?.trim() || 'Not recorded';
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center space-y-3">
+            <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
+            <div className="space-y-1">
+              <h2 className="font-display text-sm font-bold text-[#111827]">
+                Refund Request Not Available
+              </h2>
+              <p className="text-xs text-[#6B7280] max-w-md mx-auto">
+                Refund request{' '}
+                <span className="font-mono font-semibold text-[#111827]">
+                  {effectiveSelectedRefundId}
+                </span>{' '}
+                was not found or is no longer accessible.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => closeDetailView(true)}
+              className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Refund Requests</span>
+            </button>
+          </div>
+        )
+      ) : (
+        (() => {
+          const statusMeta = getStatusMeta(selectedRefund.status);
+          const isPending = isPendingRefundStatus(selectedRefund.status);
+          const verifiedSender =
+            selectedRefund.verified_original_sender_raw?.trim() ||
+            'Not recorded';
+          const customerDisplay = getCustomerDisplay(selectedRefund);
 
-              return (
-                <button
-                  key={row.id}
-                  type="button"
-                  onClick={() => openDetailModal(row)}
-                  className="w-full p-4 text-left hover:bg-[#FAFAFB] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-1 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      <span className="font-mono font-bold text-[#111827] tabular-nums">
-                        {orderRef}
-                      </span>
-                      <span className="text-[#9CA3AF]" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                        {row.id}
-                      </span>
-                      <span className="text-[#9CA3AF]" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="font-semibold text-[#111827] truncate">
-                        {customerDisplay}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#6B7280]">
-                      {row.product_name && (
-                        <>
-                          <span className="font-medium text-[#374151]">
-                            {row.product_name}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                        </>
-                      )}
-                      <span className="inline-flex items-center gap-1 font-mono font-semibold text-[#D90429] tabular-nums">
-                        <Phone className="w-3 h-3 shrink-0" />
-                        <span>{verifiedSender}</span>
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">
-                        {new Date(row.created_at).toLocaleString()}
-                      </span>
-                    </div>
+          return (
+            <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden">
+              <div className="bg-[#111827] text-white px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-[#D90429] flex items-center justify-center shrink-0">
+                    <RotateCcw className="w-4 h-4 text-white" />
                   </div>
-
-                  <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                    <div className="text-left sm:text-right">
-                      <p className="font-display text-sm sm:text-base font-extrabold text-[#111827] tabular-nums">
-                        {row.refund_amount !== null
-                          ? `${formatUsdPrice(row.refund_amount)} USD`
-                          : '—'}
-                      </p>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-display text-base sm:text-lg font-bold text-white truncate">
+                        Refund Request Details
+                      </h3>
                       <span
-                        className={`inline-block mt-0.5 px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusMeta.badgeClass}`}
+                        className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusMeta.badgeClass}`}
                       >
                         {statusMeta.label}
                       </span>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                    <p className="text-xs font-mono text-white/65 tabular-nums truncate">
+                      {selectedRefund.id} · {selectedRefund.payment_request_id}
+                      {selectedRefund.shipping_order_id
+                        ? ` · ${selectedRefund.shipping_order_id}`
+                        : ''}
+                    </p>
                   </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                </div>
+              </div>
 
-      {/* Refund Detail Modal */}
-      <CenteredOrderModal
-        open={Boolean(selectedRefund)}
-        onClose={submittingId || modalDecision ? undefined : closeDetailModal}
-        closeOnBackdrop={!submittingId && !modalDecision}
-        closeOnEscape={!submittingId && !modalDecision}
-        zIndexClass="z-[60]"
-        maxWidthClass="max-w-2xl"
-        backdropClassName="bg-black/65 backdrop-blur-[2px]"
-        panelClassName="overflow-hidden bg-[#F8F9FA]"
-        ariaLabel="Refund Request Details"
-      >
-        {selectedRefund &&
-          (() => {
-            const statusMeta = getStatusMeta(selectedRefund.status);
-            const isPending = isPendingRefundStatus(selectedRefund.status);
-            const verifiedSender =
-              selectedRefund.verified_original_sender_raw?.trim() ||
-              'Not recorded';
-            const customerDisplay = getCustomerDisplay(selectedRefund);
-
-            return (
-              <>
-                <div className="bg-[#111827] text-white px-5 sm:px-6 py-4 flex items-center justify-between gap-3 border-b border-white/10 shrink-0">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-xl bg-[#D90429] flex items-center justify-center shrink-0">
-                      <RotateCcw className="w-4 h-4 text-white" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-display text-base sm:text-lg font-bold text-white truncate">
-                          Refund Request Details
-                        </h3>
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusMeta.badgeClass}`}
-                        >
-                          {statusMeta.label}
-                        </span>
-                      </div>
-                      <p className="text-xs font-mono text-white/65 tabular-nums truncate">
-                        {selectedRefund.id} · {selectedRefund.payment_request_id}
-                        {selectedRefund.shipping_order_id
-                          ? ` · ${selectedRefund.shipping_order_id}`
-                          : ''}
-                      </p>
-                    </div>
+              <div className="p-5 sm:p-6 space-y-4 bg-[#F8F9FA]">
+                {/* Highlighted Verified Original Sender Payment Number */}
+                <div className="rounded-2xl border-2 border-[#D90429]/30 bg-[#FEF2F2] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#991B1B]">
+                      Original Verified Sender Phone Number
+                      {selectedRefund.wallet_name
+                        ? ` (${selectedRefund.wallet_name})`
+                        : ''}
+                    </p>
+                    <p className="font-mono text-lg sm:text-xl font-extrabold text-[#D90429] tracking-tight tabular-nums break-all">
+                      {verifiedSender}
+                    </p>
                   </div>
-
-                  <button
-                    type="button"
-                    disabled={Boolean(submittingId)}
-                    onClick={closeDetailModal}
-                    aria-label="Close"
-                    className="w-9 h-9 rounded-xl bg-white/10 hover:bg-[#D90429] text-white flex items-center justify-center disabled:opacity-50 transition-colors shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  {verifiedSender !== 'Not recorded' && (
+                    <CopyValueButton
+                      value={verifiedSender}
+                      label="verified sender number"
+                    />
+                  )}
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
-                  {/* Highlighted Verified Original Sender Payment Number */}
-                  <div className="rounded-2xl border-2 border-[#D90429]/30 bg-[#FEF2F2] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-0.5 min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-[#991B1B]">
-                        Original Verified Sender Phone Number
-                        {selectedRefund.wallet_name
-                          ? ` (${selectedRefund.wallet_name})`
-                          : ''}
-                      </p>
-                      <p className="font-mono text-lg sm:text-xl font-extrabold text-[#D90429] tracking-tight tabular-nums break-all">
-                        {verifiedSender}
-                      </p>
-                    </div>
-                    {verifiedSender !== 'Not recorded' && (
-                      <CopyValueButton
-                        value={verifiedSender}
-                        label="verified sender number"
-                      />
-                    )}
-                  </div>
-
-                  {/* Structured Refund & Order Info */}
-                  <div className="rounded-2xl border border-black/[0.08] bg-white p-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Order Reference
-                      </p>
-                      <p className="font-mono font-semibold text-[#111827] mt-0.5 tabular-nums">
-                        {selectedRefund.shipping_order_id ||
-                          selectedRefund.payment_request_id}
-                      </p>
-                      {selectedRefund.shipping_order_id && (
-                        <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                          Payment: {selectedRefund.payment_request_id}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Amount &amp; Currency
-                      </p>
-                      <p className="font-display text-base font-extrabold text-[#111827] mt-0.5 tabular-nums">
-                        {selectedRefund.refund_amount !== null
-                          ? `${formatUsdPrice(selectedRefund.refund_amount)} USD`
-                          : '—'}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Customer Name
-                      </p>
-                      <p className="font-semibold text-[#111827] mt-0.5 break-words">
-                        {customerDisplay}
-                      </p>
-                      {selectedRefund.customer_email &&
-                        selectedRefund.customer_email !== customerDisplay && (
-                          <p className="text-[11px] text-[#6B7280] break-all">
-                            {selectedRefund.customer_email}
-                          </p>
-                        )}
-                      {selectedRefund.player_id && (
-                        <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                          Player ID: {selectedRefund.player_id}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Product / Package
-                      </p>
-                      <p className="font-semibold text-[#111827] mt-0.5">
-                        {selectedRefund.product_name || '—'}
-                      </p>
-                      {(selectedRefund.product_type ||
-                        selectedRefund.platform) && (
-                        <p className="text-[11px] uppercase font-medium text-[#6B7280]">
-                          {[
-                            selectedRefund.product_type,
-                            selectedRefund.platform,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Request Date &amp; Time
-                      </p>
-                      <p className="font-semibold text-[#111827] mt-0.5 tabular-nums">
-                        {new Date(selectedRefund.created_at).toLocaleString()}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] text-[#6B7280]">
-                        Current Status
-                      </p>
-                      <p className="font-semibold text-[#111827] mt-0.5">
-                        {statusMeta.label}
-                      </p>
-                      <p className="text-[11px] text-[#6B7280]">
-                        {selectedRefund.confirmed_at
-                          ? `Completed by ${formatStaffRef(selectedRefund.confirmed_by)} · ${new Date(selectedRefund.confirmed_at).toLocaleString()}`
-                          : selectedRefund.reviewed_at
-                            ? `Updated by ${formatStaffRef(selectedRefund.reviewed_by)} · ${new Date(selectedRefund.reviewed_at).toLocaleString()}`
-                            : 'Awaiting admin decision'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Refund Reason */}
-                  <div className="rounded-2xl border border-black/[0.08] bg-white px-4 py-3 text-xs space-y-1">
-                    <p className="text-[11px] font-semibold text-[#6B7280]">
-                      Refund Reason
+                {/* Structured Refund & Order Info */}
+                <div className="rounded-2xl border border-black/[0.08] bg-white p-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+                  <div>
+                    <p className="text-[11px] text-[#6B7280]">
+                      Order Reference
                     </p>
-                    <p className="font-semibold text-[#111827]">
-                      {SOURCE_TRIGGER_LABELS[selectedRefund.source_trigger] ??
-                        selectedRefund.source_trigger}
+                    <p className="font-mono font-semibold text-[#111827] mt-0.5 tabular-nums">
+                      {selectedRefund.shipping_order_id ||
+                        selectedRefund.payment_request_id}
                     </p>
-                    {selectedRefund.customer_reason && (
-                      <p className="text-[#374151] leading-relaxed">
-                        {selectedRefund.customer_reason}
+                    {selectedRefund.shipping_order_id && (
+                      <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                        Payment: {selectedRefund.payment_request_id}
                       </p>
                     )}
                   </div>
 
-                  {selectedRefund.status === 'rejected' && (
-                    <div className="rounded-xl border border-red-200 bg-red-50/70 px-3.5 py-2.5 text-xs text-[#991B1B]">
-                      <span className="font-bold">Rejection Reason: </span>
-                      <span>
-                        {selectedRefund.review_note.trim() ||
-                          'No rejection reason provided.'}
-                      </span>
+                  <div>
+                    <p className="text-[11px] text-[#6B7280]">
+                      Amount &amp; Currency
+                    </p>
+                    <p className="font-display text-base font-extrabold text-[#111827] mt-0.5 tabular-nums">
+                      {selectedRefund.refund_amount !== null
+                        ? `${formatUsdPrice(selectedRefund.refund_amount)} USD`
+                        : '—'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] text-[#6B7280]">Customer Name</p>
+                    <p className="font-semibold text-[#111827] mt-0.5 break-words">
+                      {customerDisplay}
+                    </p>
+                    {selectedRefund.customer_email &&
+                      selectedRefund.customer_email !== customerDisplay && (
+                        <p className="text-[11px] text-[#6B7280] break-all">
+                          {selectedRefund.customer_email}
+                        </p>
+                      )}
+                    {selectedRefund.player_id && (
+                      <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                        Player ID: {selectedRefund.player_id}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] text-[#6B7280]">
+                      Product / Package
+                    </p>
+                    <p className="font-semibold text-[#111827] mt-0.5">
+                      {selectedRefund.product_name || '—'}
+                    </p>
+                    {(selectedRefund.product_type ||
+                      selectedRefund.platform) && (
+                      <p className="text-[11px] uppercase font-medium text-[#6B7280]">
+                        {[selectedRefund.product_type, selectedRefund.platform]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] text-[#6B7280]">
+                      Request Date &amp; Time
+                    </p>
+                    <p className="font-semibold text-[#111827] mt-0.5 tabular-nums">
+                      {new Date(selectedRefund.created_at).toLocaleString()}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] text-[#6B7280]">Current Status</p>
+                    <p className="font-semibold text-[#111827] mt-0.5">
+                      {statusMeta.label}
+                    </p>
+                    <p className="text-[11px] text-[#6B7280]">
+                      {selectedRefund.confirmed_at
+                        ? `Completed by ${formatStaffRef(selectedRefund.confirmed_by)} · ${new Date(selectedRefund.confirmed_at).toLocaleString()}`
+                        : selectedRefund.reviewed_at
+                          ? `Updated by ${formatStaffRef(selectedRefund.reviewed_by)} · ${new Date(selectedRefund.reviewed_at).toLocaleString()}`
+                          : 'Awaiting admin decision'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Refund Reason */}
+                <div className="rounded-2xl border border-black/[0.08] bg-white px-4 py-3 text-xs space-y-1">
+                  <p className="text-[11px] font-semibold text-[#6B7280]">
+                    Refund Reason
+                  </p>
+                  <p className="font-semibold text-[#111827]">
+                    {SOURCE_TRIGGER_LABELS[selectedRefund.source_trigger] ??
+                      selectedRefund.source_trigger}
+                  </p>
+                  {selectedRefund.customer_reason && (
+                    <p className="text-[#374151] leading-relaxed">
+                      {selectedRefund.customer_reason}
+                    </p>
+                  )}
+                </div>
+
+                {selectedRefund.status === 'rejected' && (
+                  <div className="rounded-xl border border-red-200 bg-red-50/70 px-3.5 py-2.5 text-xs text-[#991B1B]">
+                    <span className="font-bold">Rejection Reason: </span>
+                    <span>
+                      {selectedRefund.review_note.trim() ||
+                        'No rejection reason provided.'}
+                    </span>
+                  </div>
+                )}
+
+                {selectedRefund.status === 'refund_confirmed_completed' &&
+                  selectedRefund.confirmation_note.trim() && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
+                      <span className="font-bold">Completion Note: </span>
+                      <span>{selectedRefund.confirmation_note.trim()}</span>
                     </div>
                   )}
+              </div>
 
-                  {selectedRefund.status === 'refund_confirmed_completed' &&
-                    selectedRefund.confirmation_note.trim() && (
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-900">
-                        <span className="font-bold">Completion Note: </span>
-                        <span>{selectedRefund.confirmation_note.trim()}</span>
-                      </div>
-                    )}
-                </div>
-
-                {/* Admin Actions Footer */}
-                <div className="bg-white px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-end gap-2.5 border-t border-black/[0.08] shrink-0">
-                  {isPending ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openDecisionModal('rejected', selectedRefund)
-                        }
-                        className="flex-1 sm:flex-none min-h-[42px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-[#B91C1C] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <XCircle className="w-4 h-4" />
-                        <span>Reject Request</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openDecisionModal('completed', selectedRefund)
-                        }
-                        className="flex-1 sm:flex-none min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>Refund Completed</span>
-                      </button>
-                    </>
-                  ) : (
+              {/* Admin Actions Footer */}
+              <div className="bg-white px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-end gap-2.5 border-t border-black/[0.08]">
+                {isPending ? (
+                  <>
                     <button
                       type="button"
-                      onClick={closeDetailModal}
-                      className="min-h-[40px] px-5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151]"
+                      onClick={() =>
+                        openDecisionModal('rejected', selectedRefund)
+                      }
+                      className="flex-1 sm:flex-none min-h-[42px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-[#B91C1C] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
                     >
-                      Close
+                      <XCircle className="w-4 h-4" />
+                      <span>Reject Request</span>
                     </button>
-                  )}
-                </div>
-              </>
-            );
-          })()}
-      </CenteredOrderModal>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openDecisionModal('completed', selectedRefund)
+                      }
+                      className="flex-1 sm:flex-none min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Refund Completed</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => closeDetailView(false)}
+                    className="min-h-[40px] px-5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151]"
+                  >
+                    Back to Refund Requests
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()
+      )}
 
       {/* Confirmation / Rejection Dialog */}
       <CenteredOrderModal
@@ -937,10 +1092,21 @@ export function RefundRequestsPanel({
                     </span>
                     <input
                       type="text"
+                      enterKeyHint="done"
                       value={decisionNote}
                       onChange={(e) => setDecisionNote(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'Enter' &&
+                          !submittingId &&
+                          modalDecisionRow.verified_original_sender_raw?.trim()
+                        ) {
+                          e.preventDefault();
+                          void handleConfirmModalDecision();
+                        }
+                      }}
                       placeholder="Optional payout note or reference..."
-                      className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.12] text-xs text-[#111827] outline-none focus:border-[#D90429]"
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-black/[0.12] text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
                     />
                   </label>
                 </div>
@@ -960,7 +1126,7 @@ export function RefundRequestsPanel({
                       value={decisionNote}
                       onChange={(e) => setDecisionNote(e.target.value)}
                       placeholder="Optional reason shown to the customer (leave blank to use the standard message)..."
-                      className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-xs text-[#111827] outline-none focus:border-[#D90429]"
+                      className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
                     />
                   </label>
                 </div>

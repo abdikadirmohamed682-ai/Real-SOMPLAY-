@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeft,
   Award,
+  Inbox,
   Loader2,
   MessageSquare,
   Package,
@@ -19,30 +20,28 @@ import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel
 import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
 import { RefundRequestsPanel } from '../components/dashboard/RefundRequestsPanel';
 import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel';
+import { StaffNotificationCenterView } from '../components/dashboard/StaffNotificationCenterView';
 import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
+import { useStaffNotifications } from '../context/StaffNotificationsContext';
 import {
   createCoalescedAsyncRunner,
   subscribeToRealtimeCatchUp,
-  subscribeToRealtimeConnectionState,
-  type RealtimeConnectionState,
 } from '../services/dashboardRealtime';
 import {
-  listPaymentVerificationRequests,
-  subscribeToPaymentSyncSignals,
-  type PaymentVerificationRequest,
-} from '../services/paymentVerification';
+  buildEmployeeDashboardSearch,
+  commitDashboardSearch,
+  isEmployeeTabAuthorized,
+  parseEmployeeDashboardUrl,
+  type EmployeeUrlTab,
+  type ShippingUrlBucket,
+} from '../services/dashboardUrlState';
 import {
-  listShippingQueue,
-  subscribeToShippingSyncSignals,
-  type ShippingQueueItem,
-} from '../services/shippingOrders';
-import {
-  listStaffRefundRequests,
-  subscribeToRefundSyncSignals,
-  type StaffRefundRequest,
-} from '../services/staffRefunds';
+  formatBadgeCount,
+  type StaffNotificationItem,
+  type StaffOperationalDomain,
+} from '../services/staffNotifications';
 import {
   clockInStaff,
   clockOutStaff,
@@ -50,249 +49,205 @@ import {
   listWorkSessions,
   subscribeToStaffWorkSessions,
 } from '../services/storeManagement';
-import {
-  listStoreOrderEvents,
-  listStoreOrdersForStaff,
-  subscribeToStoreOrdersRealtime,
-  toReadableOrderError,
-  type StoreOrder,
-} from '../services/storeOrders';
+import { toReadableOrderError } from '../services/storeOrders';
 import {
   getStoreProducts,
   subscribeToStoreProducts,
 } from '../services/storeProducts';
 import { buildUnifiedOrderMetrics } from '../services/unifiedOrderMetrics';
-import type {
-  StaffWorkSession,
-  StoreOrderEvent,
-  StoreProduct,
-} from '../types/database';
+import type { StaffWorkSession, StoreProduct } from '../types/database';
 
-type EmployeeTab =
-  | 'payment_queue'
-  | 'shipping_queue'
-  | 'refunds'
-  | 'support'
-  | 'products'
-  | 'performance'
-  | 'legacy_orders';
+type EmployeeTab = EmployeeUrlTab;
 
 interface EmployeeDashboardPageProps {
   onBack: () => void;
+  notificationCenterLaunchNonce?: number;
 }
 
-export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
+export function EmployeeDashboardPage({
+  onBack,
+  notificationCenterLaunchNonce = 0,
+}: EmployeeDashboardPageProps) {
   const { user, profile, isAdmin, isEmployee, isStaffActive } = useAuth();
-  const [activeTab, setActiveTab] = useState<EmployeeTab>('performance');
+  const {
+    permissions,
+    domainAccess,
+    realtimeState,
+    paymentRequests,
+    shippingOrders,
+    refundRequests,
+    supportTickets,
+    legacyOrders,
+    legacyEvents: events,
+    loadedFlags: sharedLoadedFlags,
+    loadingQueues,
+    sectionBadges,
+    notifications,
+    readNotificationIds,
+    unreadNotificationsCount,
+    markNotificationRead,
+    markAllNotificationsRead,
+    setPaymentRequestsExternal,
+    setRefundRequestsExternal,
+    setSupportTicketsExternal,
+    setLegacyOrdersExternal,
+    setLegacyEventsExternal,
+    refreshDomain,
+    refreshAllAuthorizedQueues,
+  } = useStaffNotifications();
+
+  const [initialUrlState] = useState(() =>
+    parseEmployeeDashboardUrl(
+      typeof window !== 'undefined' ? window.location.search : ''
+    )
+  );
+  const [activeTab, setActiveTab] = useState<EmployeeTab>(
+    () => initialUrlState.tab ?? 'notifications'
+  );
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(
+    () => initialUrlState.recordId
+  );
+  const [shippingBucket, setShippingBucket] = useState<ShippingUrlBucket>(
+    () => initialUrlState.shippingBucket ?? 'active'
+  );
+  const [urlRequestedTab, setUrlRequestedTab] = useState<EmployeeTab | null>(
+    () => initialUrlState.tab
+  );
   const [tabInitialized, setTabInitialized] = useState(false);
 
-  const [paymentRequests, setPaymentRequests] = useState<
-    PaymentVerificationRequest[]
-  >([]);
-  const [shippingOrders, setShippingOrders] = useState<ShippingQueueItem[]>([]);
-  const [refundRequests, setRefundRequests] = useState<StaffRefundRequest[]>(
-    []
-  );
-  const [legacyOrders, setLegacyOrders] = useState<StoreOrder[]>([]);
-  const [events, setEvents] = useState<StoreOrderEvent[]>([]);
   const [sessions, setSessions] = useState<StaffWorkSession[]>([]);
   const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
-  const [loadedFlags, setLoadedFlags] = useState({
-    paymentRequests: false,
-    shippingOrders: false,
-    refundRequests: false,
-    legacyOrders: false,
-    events: false,
-    sessions: false,
-    products: false,
-  });
   const loadedRef = useRef({
-    paymentRequests: false,
-    shippingOrders: false,
-    refundRequests: false,
-    legacyOrders: false,
-    events: false,
     sessions: false,
     products: false,
   });
   const [loading, setLoading] = useState(false);
   const [clockBusy, setClockBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [realtimeState, setRealtimeState] =
-    useState<RealtimeConnectionState>('connected');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const lastLaunchNonceRef = useRef(notificationCenterLaunchNonce);
 
-  const markLoaded = useCallback(
-    (key: keyof typeof loadedFlags, value = true) => {
-      loadedRef.current[key] = value;
-      setLoadedFlags((prev) =>
-        prev[key] === value ? prev : { ...prev, [key]: value }
+  const hasAccess = Boolean(user) && (isEmployee || isAdmin) && isStaffActive;
+  const permissionsLoaded = isAdmin || Boolean(profile);
+
+  const {
+    canPayment: canAccessPayment,
+    canShipping: canAccessShipping,
+    canRefund: canAccessRefunds,
+    canSupport: canAccessSupport,
+    canManageProducts,
+    canManageProductImages,
+    canAccessProducts,
+    canLegacy: canAccessLegacy,
+  } = domainAccess;
+
+  const isCurrentTabAuthorized = isEmployeeTabAuthorized(activeTab, domainAccess);
+
+  const commitEmployeeUrlState = useCallback(
+    (
+      nextTab: EmployeeTab,
+      nextRecordId: string | null,
+      nextBucket: ShippingUrlBucket,
+      mode: 'push' | 'replace' = 'push'
+    ) => {
+      if (typeof window === 'undefined') return;
+      commitDashboardSearch(
+        buildEmployeeDashboardSearch(window.location.search, {
+          tab: nextTab,
+          recordId: nextRecordId,
+          shippingBucket: nextTab === 'shipping_queue' ? nextBucket : null,
+        }),
+        mode
       );
     },
     []
   );
 
-  const hasAccess = Boolean(user) && (isEmployee || isAdmin) && isStaffActive;
-  const permissions = useMemo(
-    () =>
-      isAdmin
-        ? {
-            can_verify_payment: true,
-            can_verify_code: true,
-            can_complete_order: true,
-            can_handle_refund: true,
-            can_view_unassigned_orders: true,
-            manage_product_images: true,
-            can_handle_shipping: true,
-            can_verify_email: true,
-            can_review_refund: true,
-            can_confirm_refund: true,
-            can_correct_verified_sender: true,
-            can_handle_support: true,
-            can_manage_products: true,
-            can_view_audit_logs: true,
-          }
-        : (profile?.staff_permissions ?? {
-            can_verify_payment: false,
-            can_verify_code: false,
-            can_complete_order: false,
-            can_handle_refund: false,
-            can_view_unassigned_orders: false,
-            manage_product_images: false,
-            can_handle_shipping: false,
-            can_verify_email: false,
-            can_review_refund: false,
-            can_confirm_refund: false,
-            can_correct_verified_sender: false,
-            can_handle_support: false,
-            can_manage_products: false,
-            can_view_audit_logs: false,
-          }),
-    [isAdmin, profile?.staff_permissions]
-  );
-
-  const canAccessPayment = Boolean(
-    isAdmin || permissions.can_verify_payment === true
-  );
-  const canAccessShipping = Boolean(
-    isAdmin ||
-      permissions.can_handle_shipping === true ||
-      permissions.can_complete_order === true ||
-      permissions.can_verify_email === true ||
-      permissions.can_verify_code === true
-  );
-  const canAccessRefunds = Boolean(isAdmin);
-  const canAccessSupport = Boolean(
-    isAdmin || permissions.can_handle_support === true
-  );
-  const canManageProducts = Boolean(
-    isAdmin || permissions.can_manage_products === true
-  );
-  const canManageProductImages = Boolean(
-    isAdmin ||
-      permissions.can_manage_products === true ||
-      permissions.manage_product_images === true
-  );
-  const canAccessProducts = canManageProducts || canManageProductImages;
-
   useEffect(() => {
-    if (!hasAccess) {
+    if (!hasAccess || !permissionsLoaded) {
       setTabInitialized(false);
       return;
     }
     if (tabInitialized) return;
-    const firstTab: EmployeeTab = canAccessPayment
-      ? 'payment_queue'
-      : canAccessShipping
-        ? 'shipping_queue'
-        : canAccessRefunds
-          ? 'refunds'
-          : canAccessSupport
-            ? 'support'
-            : canAccessProducts
-              ? 'products'
-              : 'performance';
-    setActiveTab(firstTab);
+    if (initialUrlState.tab) {
+      setActiveTab(initialUrlState.tab);
+      setTabInitialized(true);
+      return;
+    }
+    setActiveTab('notifications');
     setTabInitialized(true);
+    commitEmployeeUrlState('notifications', null, shippingBucket, 'replace');
   }, [
-    canAccessPayment,
-    canAccessProducts,
-    canAccessRefunds,
-    canAccessShipping,
-    canAccessSupport,
     hasAccess,
+    permissionsLoaded,
     tabInitialized,
+    initialUrlState.tab,
+    shippingBucket,
+    commitEmployeeUrlState,
   ]);
 
-  const activeTabRef = useRef<EmployeeTab>(activeTab);
-  activeTabRef.current = activeTab;
-  const shippingDirtyRef = useRef(false);
+  // Clear revoked domain state if permissions change live; redirect only if NOT an explicit URL request
+  useEffect(() => {
+    if (!canAccessProducts) {
+      setStoreProducts([]);
+      loadedRef.current.products = false;
+    }
+
+    if (!hasAccess || !permissionsLoaded || !tabInitialized) return;
+
+    if (!isCurrentTabAuthorized && urlRequestedTab !== activeTab) {
+      setSelectedRecordId(null);
+      setActiveTab('notifications');
+      commitEmployeeUrlState('notifications', null, shippingBucket, 'replace');
+    }
+  }, [
+    activeTab,
+    canAccessProducts,
+    commitEmployeeUrlState,
+    hasAccess,
+    isCurrentTabAuthorized,
+    permissionsLoaded,
+    shippingBucket,
+    tabInitialized,
+    urlRequestedTab,
+  ]);
+
+  // Respond to explicit Header Briefcase Notification Center clicks even when already inside EmployeeDashboardPage
+  useEffect(() => {
+    if (notificationCenterLaunchNonce === lastLaunchNonceRef.current) return;
+    lastLaunchNonceRef.current = notificationCenterLaunchNonce;
+    setUrlRequestedTab(null);
+    setActiveTab('notifications');
+    setSelectedRecordId(null);
+  }, [notificationCenterLaunchNonce]);
+
+  // Browser back / forward recovery inside EmployeeDashboardPage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const rawRoute = new URLSearchParams(window.location.search).get('route');
+      if (rawRoute && rawRoute !== 'employee_dashboard') return;
+      const parsed = parseEmployeeDashboardUrl(window.location.search);
+      if (!parsed.tab) return;
+      setUrlRequestedTab(parsed.tab);
+      setActiveTab(parsed.tab);
+      setSelectedRecordId(parsed.recordId);
+      if (parsed.tab === 'shipping_queue') {
+        setShippingBucket(parsed.shippingBucket ?? 'active');
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const refreshWorkSessionsRaw = useCallback(async () => {
     if (!user || !hasAccess) return;
     const rows = await listWorkSessions(user.id).catch(() => null);
     if (rows) {
       setSessions(rows);
-      markLoaded('sessions', true);
+      loadedRef.current.sessions = true;
     }
-  }, [user, hasAccess, markLoaded]);
-
-  const refreshPaymentQueueRaw = useCallback(async () => {
-    if (!user || !hasAccess || !canAccessPayment) return;
-    const rows = await listPaymentVerificationRequests({ limit: 300 }).catch(
-      () => null
-    );
-    if (rows) {
-      setPaymentRequests(rows);
-      markLoaded('paymentRequests', true);
-    }
-  }, [user, hasAccess, canAccessPayment, markLoaded]);
-
-  const refreshShippingQueueRaw = useCallback(async () => {
-    if (!user || !hasAccess || !canAccessShipping) return;
-    shippingDirtyRef.current = false;
-    const rows = await listShippingQueue({ bucket: null, limit: 300 }).catch(
-      () => null
-    );
-    if (rows) {
-      setShippingOrders(rows);
-      markLoaded('shippingOrders', true);
-    }
-  }, [user, hasAccess, canAccessShipping, markLoaded]);
-
-  const refreshRefundQueueRaw = useCallback(async () => {
-    if (!user || !hasAccess || !canAccessRefunds) return;
-    const rows = await listStaffRefundRequests({ limit: 300 }).catch(
-      () => null
-    );
-    if (rows) {
-      setRefundRequests(rows);
-      markLoaded('refundRequests', true);
-    }
-  }, [user, hasAccess, canAccessRefunds, markLoaded]);
-
-  const refreshLegacyOrdersAndEventsRaw = useCallback(
-    async (includeOrders = true, includeEvents = true) => {
-      if (!user || !hasAccess) return;
-      const [ordList, evList] = await Promise.all([
-        includeOrders
-          ? listStoreOrdersForStaff().catch(() => null)
-          : Promise.resolve(null),
-        includeEvents
-          ? listStoreOrderEvents().catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (ordList) {
-        setLegacyOrders(ordList);
-        markLoaded('legacyOrders', true);
-      }
-      if (evList) {
-        setEvents(evList);
-        markLoaded('events', true);
-      }
-    },
-    [user, hasAccess, markLoaded]
-  );
+  }, [user, hasAccess]);
 
   const refreshProductsRaw = useCallback(async () => {
     if (!user || !hasAccess || !canAccessProducts) return;
@@ -302,33 +257,21 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     }).catch(() => null);
     if (rows) {
       setStoreProducts(rows);
-      markLoaded('products', true);
+      loadedRef.current.products = true;
     }
-  }, [user, hasAccess, canAccessProducts, markLoaded]);
+  }, [user, hasAccess, canAccessProducts]);
 
   const runnersRef = useRef<{
     sessions: ReturnType<typeof createCoalescedAsyncRunner>;
-    payment: ReturnType<typeof createCoalescedAsyncRunner>;
-    shipping: ReturnType<typeof createCoalescedAsyncRunner>;
-    refund: ReturnType<typeof createCoalescedAsyncRunner>;
-    legacy: ReturnType<typeof createCoalescedAsyncRunner>;
     products: ReturnType<typeof createCoalescedAsyncRunner>;
   } | null>(null);
 
   const latestRawRef = useRef({
     refreshWorkSessionsRaw,
-    refreshPaymentQueueRaw,
-    refreshShippingQueueRaw,
-    refreshRefundQueueRaw,
-    refreshLegacyOrdersAndEventsRaw,
     refreshProductsRaw,
   });
   latestRawRef.current = {
     refreshWorkSessionsRaw,
-    refreshPaymentQueueRaw,
-    refreshShippingQueueRaw,
-    refreshRefundQueueRaw,
-    refreshLegacyOrdersAndEventsRaw,
     refreshProductsRaw,
   };
 
@@ -336,21 +279,6 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     runnersRef.current = {
       sessions: createCoalescedAsyncRunner(() =>
         latestRawRef.current.refreshWorkSessionsRaw()
-      ),
-      payment: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshPaymentQueueRaw()
-      ),
-      shipping: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshShippingQueueRaw()
-      ),
-      refund: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshRefundQueueRaw()
-      ),
-      legacy: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshLegacyOrdersAndEventsRaw(
-          loadedRef.current.legacyOrders,
-          loadedRef.current.events
-        )
       ),
       products: createCoalescedAsyncRunner(() =>
         latestRawRef.current.refreshProductsRaw()
@@ -372,46 +300,12 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
       latestRawRef.current.refreshWorkSessionsRaw(),
     []
   );
-  const refreshPaymentQueue = useCallback(
-    () =>
-      runnersRef.current?.payment.trigger() ??
-      latestRawRef.current.refreshPaymentQueueRaw(),
-    []
-  );
-  const refreshShippingQueue = useCallback(
-    () =>
-      runnersRef.current?.shipping.trigger() ??
-      latestRawRef.current.refreshShippingQueueRaw(),
-    []
-  );
-  const refreshRefundQueue = useCallback(
-    () =>
-      runnersRef.current?.refund.trigger() ??
-      latestRawRef.current.refreshRefundQueueRaw(),
-    []
-  );
-  const refreshLegacyOrdersAndEvents = useCallback(
-    () =>
-      runnersRef.current?.legacy.trigger() ??
-      latestRawRef.current.refreshLegacyOrdersAndEventsRaw(
-        loadedRef.current.legacyOrders,
-        loadedRef.current.events
-      ),
-    []
-  );
   const refreshProducts = useCallback(
     () =>
       runnersRef.current?.products.trigger() ??
       latestRawRef.current.refreshProductsRaw(),
     []
   );
-
-  const handleShippingPanelMutated = useCallback(() => {
-    shippingDirtyRef.current = true;
-    if (loadedRef.current.shippingOrders) {
-      void refreshShippingQueue();
-    }
-  }, [refreshShippingQueue]);
 
   const loadTabDependencies = useCallback(
     async (tab: EmployeeTab, forceReload = false) => {
@@ -422,77 +316,23 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
 
       const fetchSessions = forceReload || !loadedRef.current.sessions;
       const fetchProducts =
-        tab === 'products' &&
+        (tab === 'products' || tab === 'shipping_queue') &&
         canAccessProducts &&
         (forceReload || !loadedRef.current.products);
+      const shouldRefreshQueues = forceReload;
 
-      const isPerformance = tab === 'performance';
-      const fetchPayment =
-        (isPerformance || (forceReload && tab === 'payment_queue')) &&
-        canAccessPayment &&
-        (forceReload || !loadedRef.current.paymentRequests);
-      const fetchShipping =
-        (isPerformance || (forceReload && tab === 'shipping_queue')) &&
-        canAccessShipping &&
-        (forceReload || !loadedRef.current.shippingOrders);
-      const fetchRefunds =
-        (isPerformance || (forceReload && tab === 'refunds')) &&
-        canAccessRefunds &&
-        (forceReload || !loadedRef.current.refundRequests);
-      const fetchLegacyOrders =
-        (isPerformance || (forceReload && tab === 'legacy_orders')) &&
-        (forceReload || !loadedRef.current.legacyOrders);
-      const fetchEvents =
-        (isPerformance || (forceReload && tab === 'legacy_orders')) &&
-        (forceReload || !loadedRef.current.events);
-
-      if (
-        !fetchSessions &&
-        !fetchProducts &&
-        !fetchPayment &&
-        !fetchShipping &&
-        !fetchRefunds &&
-        !fetchLegacyOrders &&
-        !fetchEvents
-      ) {
+      if (!fetchSessions && !fetchProducts && !shouldRefreshQueues) {
         setLoading(false);
         return;
       }
 
       setLoading(true);
       setError(null);
-      if (fetchShipping) shippingDirtyRef.current = false;
       try {
-        const [
-          prqList,
-          shpList,
-          rfdList,
-          ordList,
-          evList,
-          shiftList,
-          prodList,
-        ] = await Promise.all([
-          fetchPayment
-            ? listPaymentVerificationRequests({ limit: 300 }).catch(
-                () => [] as PaymentVerificationRequest[]
-              )
-            : Promise.resolve(null),
-          fetchShipping
-            ? listShippingQueue({ bucket: null, limit: 300 }).catch(
-                () => [] as ShippingQueueItem[]
-              )
-            : Promise.resolve(null),
-          fetchRefunds
-            ? listStaffRefundRequests({ limit: 300 }).catch(
-                () => [] as StaffRefundRequest[]
-              )
-            : Promise.resolve(null),
-          fetchLegacyOrders
-            ? listStoreOrdersForStaff().catch(() => [] as StoreOrder[])
-            : Promise.resolve(null),
-          fetchEvents
-            ? listStoreOrderEvents().catch(() => [] as StoreOrderEvent[])
-            : Promise.resolve(null),
+        const [, shiftList, prodList] = await Promise.all([
+          shouldRefreshQueues
+            ? refreshAllAuthorizedQueues(true)
+            : Promise.resolve(),
           fetchSessions
             ? listWorkSessions(user.id).catch(() => [] as StaffWorkSession[])
             : Promise.resolve(null),
@@ -502,33 +342,13 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
               )
             : Promise.resolve(null),
         ]);
-        if (prqList) {
-          setPaymentRequests(prqList);
-          markLoaded('paymentRequests', true);
-        }
-        if (shpList) {
-          setShippingOrders(shpList);
-          markLoaded('shippingOrders', true);
-        }
-        if (rfdList) {
-          setRefundRequests(rfdList);
-          markLoaded('refundRequests', true);
-        }
-        if (ordList) {
-          setLegacyOrders(ordList);
-          markLoaded('legacyOrders', true);
-        }
-        if (evList) {
-          setEvents(evList);
-          markLoaded('events', true);
-        }
         if (shiftList) {
           setSessions(shiftList);
-          markLoaded('sessions', true);
+          loadedRef.current.sessions = true;
         }
         if (prodList) {
           setStoreProducts(prodList);
-          markLoaded('products', true);
+          loadedRef.current.products = true;
         }
       } catch (err) {
         setError(
@@ -538,36 +358,14 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         setLoading(false);
       }
     },
-    [
-      user,
-      hasAccess,
-      canAccessPayment,
-      canAccessProducts,
-      canAccessShipping,
-      canAccessRefunds,
-      markLoaded,
-    ]
+    [user, hasAccess, canAccessProducts, refreshAllAuthorizedQueues]
   );
 
   useEffect(() => {
     loadedRef.current = {
-      paymentRequests: false,
-      shippingOrders: false,
-      refundRequests: false,
-      legacyOrders: false,
-      events: false,
       sessions: false,
       products: false,
     };
-    setLoadedFlags({
-      paymentRequests: false,
-      shippingOrders: false,
-      refundRequests: false,
-      legacyOrders: false,
-      events: false,
-      sessions: false,
-      products: false,
-    });
   }, [user?.id, hasAccess]);
 
   useEffect(() => {
@@ -576,47 +374,8 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
   }, [hasAccess, tabInitialized, activeTab, loadTabDependencies]);
 
   useEffect(() => {
-    if (
-      activeTab !== 'shipping_queue' &&
-      shippingDirtyRef.current &&
-      loadedRef.current.shippingOrders
-    ) {
-      void refreshShippingQueue();
-    }
-  }, [activeTab, refreshShippingQueue]);
-
-  useEffect(() => {
     if (!hasAccess) return;
 
-    const unsubConn = subscribeToRealtimeConnectionState(setRealtimeState);
-    const unsubPayment = canAccessPayment
-      ? subscribeToPaymentSyncSignals(() => {
-          if (activeTabRef.current === 'payment_queue') return;
-          if (!loadedRef.current.paymentRequests) return;
-          void refreshPaymentQueue();
-        })
-      : () => {};
-    const unsubShipping = canAccessShipping
-      ? subscribeToShippingSyncSignals(() => {
-          if (activeTabRef.current === 'shipping_queue') {
-            shippingDirtyRef.current = true;
-          }
-          if (!loadedRef.current.shippingOrders) return;
-          void refreshShippingQueue();
-        })
-      : () => {};
-    const unsubRefund = canAccessRefunds
-      ? subscribeToRefundSyncSignals(() => {
-          if (activeTabRef.current === 'refunds') return;
-          if (!loadedRef.current.refundRequests) return;
-          void refreshRefundQueue();
-        })
-      : () => {};
-    const unsubLegacy = subscribeToStoreOrdersRealtime(() => {
-      if (activeTabRef.current === 'legacy_orders') return;
-      if (!loadedRef.current.legacyOrders && !loadedRef.current.events) return;
-      void refreshLegacyOrdersAndEvents();
-    });
     const unsubProducts = canAccessProducts
       ? subscribeToStoreProducts(() => {
           if (!loadedRef.current.products) return;
@@ -626,61 +385,19 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     const unsubWorkSessions = subscribeToStaffWorkSessions(() => {
       void refreshWorkSessions();
     });
-
     const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
-      const loaded = loadedRef.current;
       void refreshWorkSessions();
-      if (
-        canAccessPayment &&
-        loaded.paymentRequests &&
-        activeTabRef.current !== 'payment_queue'
-      ) {
-        void refreshPaymentQueue();
-      }
-      if (canAccessShipping && loaded.shippingOrders) {
-        void refreshShippingQueue();
-      }
-      if (
-        canAccessRefunds &&
-        loaded.refundRequests &&
-        activeTabRef.current !== 'refunds'
-      ) {
-        void refreshRefundQueue();
-      }
-      if (
-        (loaded.legacyOrders || loaded.events) &&
-        activeTabRef.current !== 'legacy_orders'
-      ) {
-        void refreshLegacyOrdersAndEvents();
-      }
-      if (canAccessProducts && loaded.products) {
+      if (canAccessProducts && loadedRef.current.products) {
         void refreshProducts();
       }
     });
 
     return () => {
-      unsubConn();
-      unsubPayment();
-      unsubShipping();
-      unsubRefund();
-      unsubLegacy();
       unsubProducts();
       unsubWorkSessions();
       unsubCatchUp();
     };
-  }, [
-    hasAccess,
-    canAccessPayment,
-    canAccessShipping,
-    canAccessRefunds,
-    canAccessProducts,
-    refreshWorkSessions,
-    refreshPaymentQueue,
-    refreshShippingQueue,
-    refreshRefundQueue,
-    refreshLegacyOrdersAndEvents,
-    refreshProducts,
-  ]);
+  }, [hasAccess, canAccessProducts, refreshWorkSessions, refreshProducts]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.clock_out === null) ?? null,
@@ -703,6 +420,119 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         storeOrders: legacyOrders,
       }),
     [paymentRequests, shippingOrders, refundRequests, legacyOrders]
+  );
+
+  const selectTab = useCallback(
+    (nextTab: EmployeeTab) => {
+      setUrlRequestedTab(null);
+      setActiveTab(nextTab);
+      setSelectedRecordId(null);
+      commitEmployeeUrlState(nextTab, null, shippingBucket, 'push');
+    },
+    [shippingBucket, commitEmployeeUrlState]
+  );
+
+  const handleSelectNotification = useCallback(
+    (item: StaffNotificationItem) => {
+      if (
+        (item.domain === 'payment' && !canAccessPayment) ||
+        (item.domain === 'shipping' && !canAccessShipping) ||
+        (item.domain === 'refund' && !canAccessRefunds) ||
+        (item.domain === 'support' && !canAccessSupport) ||
+        (item.domain === 'legacy' && !canAccessLegacy)
+      ) {
+        return;
+      }
+
+      markNotificationRead(item.id);
+      setUrlRequestedTab(null);
+
+      const nextTab: EmployeeTab =
+        item.domain === 'payment'
+          ? 'payment_queue'
+          : item.domain === 'shipping'
+            ? 'shipping_queue'
+            : item.domain === 'refund'
+              ? 'refunds'
+              : item.domain === 'support'
+                ? 'support'
+                : 'legacy_orders';
+      const nextBucket: ShippingUrlBucket =
+        item.domain === 'shipping' && item.targetBucket
+          ? item.targetBucket
+          : shippingBucket;
+
+      setActiveTab(nextTab);
+      setSelectedRecordId(item.recordId);
+      if (item.domain === 'shipping' && item.targetBucket) {
+        setShippingBucket(item.targetBucket);
+      }
+      commitEmployeeUrlState(nextTab, item.recordId, nextBucket, 'push');
+    },
+    [
+      canAccessPayment,
+      canAccessShipping,
+      canAccessRefunds,
+      canAccessSupport,
+      canAccessLegacy,
+      markNotificationRead,
+      shippingBucket,
+      commitEmployeeUrlState,
+    ]
+  );
+
+  const handleOpenDomain = useCallback(
+    (domain: StaffOperationalDomain) => {
+      if (
+        (domain === 'payment' && !canAccessPayment) ||
+        (domain === 'shipping' && !canAccessShipping) ||
+        (domain === 'refund' && !canAccessRefunds) ||
+        (domain === 'support' && !canAccessSupport) ||
+        (domain === 'legacy' && !canAccessLegacy)
+      ) {
+        return;
+      }
+      const nextTab: EmployeeTab =
+        domain === 'payment'
+          ? 'payment_queue'
+          : domain === 'shipping'
+            ? 'shipping_queue'
+            : domain === 'refund'
+              ? 'refunds'
+              : domain === 'support'
+                ? 'support'
+                : 'legacy_orders';
+      selectTab(nextTab);
+    },
+    [
+      canAccessPayment,
+      canAccessShipping,
+      canAccessRefunds,
+      canAccessSupport,
+      canAccessLegacy,
+      selectTab,
+    ]
+  );
+
+  const updateSelectedRecord = useCallback(
+    (targetTab: EmployeeTab, id: string | null) => {
+      setSelectedRecordId(id);
+      commitEmployeeUrlState(targetTab, id, shippingBucket, 'push');
+    },
+    [shippingBucket, commitEmployeeUrlState]
+  );
+
+  const updateShippingBucket = useCallback(
+    (nextBucket: ShippingUrlBucket) => {
+      setShippingBucket(nextBucket);
+      commitEmployeeUrlState(
+        'shipping_queue',
+        selectedRecordId,
+        nextBucket,
+        'replace'
+      );
+    },
+    [selectedRecordId, commitEmployeeUrlState]
   );
 
   if (!hasAccess) {
@@ -790,6 +620,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
     label: string;
     icon: typeof ShieldCheck;
   }> = [
+    { id: 'notifications', label: 'Notifications', icon: Inbox },
     ...(canAccessPayment
       ? [
           {
@@ -836,8 +667,25 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         ]
       : []),
     { id: 'performance', label: 'My Performance', icon: Award },
-    { id: 'legacy_orders', label: 'Legacy Archive', icon: Archive },
+    ...(canAccessLegacy
+      ? [
+          {
+            id: 'legacy_orders' as const,
+            label: 'Legacy Archive',
+            icon: Archive,
+          },
+        ]
+      : []),
   ];
+
+  const badgeCountByTab: Partial<Record<EmployeeTab, number>> = {
+    notifications: unreadNotificationsCount,
+    payment_queue: sectionBadges.payment,
+    shipping_queue: sectionBadges.shipping,
+    refunds: sectionBadges.refund,
+    support: sectionBadges.support,
+    legacy_orders: sectionBadges.legacy,
+  };
 
   return (
     <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4">
@@ -863,7 +711,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {activeSession ? (
             <button
               type="button"
@@ -907,7 +755,9 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
             className="min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center"
           >
             <RefreshCw
-              className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`}
+              className={`w-4 h-4 ${
+                loading || loadingQueues ? 'animate-spin' : ''
+              }`}
             />
           </button>
         </div>
@@ -945,11 +795,12 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
+          const badgeText = formatBadgeCount(badgeCountByTab[tab.id] ?? 0);
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => selectTab(tab.id)}
               className={`min-h-[38px] px-3 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 border transition-colors shrink-0 ${
                 active
                   ? 'bg-[#D90429] text-white border-[#D90429]'
@@ -958,78 +809,158 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{tab.label}</span>
+              {badgeText && (
+                <span
+                  className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums ${
+                    active
+                      ? 'bg-white text-[#D90429]'
+                      : 'bg-[#D90429] text-white'
+                  }`}
+                >
+                  {badgeText}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {activeTab === 'payment_queue' && canAccessPayment && (
+      {!permissionsLoaded && (
+        <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-2">
+          <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
+          <p className="text-xs text-[#6B7280]">
+            Verifying staff permissions...
+          </p>
+        </div>
+      )}
+
+      {permissionsLoaded && !isCurrentTabAuthorized && (
+        <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-3">
+          <ShieldAlert className="w-9 h-9 text-[#D90429] mx-auto" />
+          <div className="space-y-1">
+            <h2 className="font-display text-base font-bold text-[#111827]">
+              Access Not Authorized
+            </h2>
+            <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
+              Your staff account does not have permission to open{' '}
+              {selectedRecordId ? (
+                <>
+                  request{' '}
+                  <span className="font-mono font-semibold text-[#111827]">
+                    {selectedRecordId}
+                  </span>{' '}
+                  in this section.
+                </>
+              ) : (
+                'this section.'
+              )}
+            </p>
+          </div>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => selectTab('notifications')}
+              className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Notification Center</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {permissionsLoaded && isCurrentTabAuthorized && activeTab === 'notifications' && (
+        <StaffNotificationCenterView
+          mode="employee"
+          notifications={notifications}
+          readIds={readNotificationIds}
+          sectionBadges={sectionBadges}
+          access={{
+            canPayment: canAccessPayment,
+            canShipping: canAccessShipping,
+            canRefund: canAccessRefunds,
+            canSupport: canAccessSupport,
+            canLegacy: canAccessLegacy,
+          }}
+          onSelectNotification={handleSelectNotification}
+          onOpenDomain={handleOpenDomain}
+          onMarkAllRead={markAllNotificationsRead}
+          onOpenSecondaryOverview={() => selectTab('performance')}
+        />
+      )}
+
+      {permissionsLoaded && activeTab === 'payment_queue' && canAccessPayment && (
         <PaymentVerificationQueuePanel
           isAdmin={isAdmin}
           permissions={permissions}
           initialRequests={paymentRequests}
-          hasExternalInitialRequests={loadedFlags.paymentRequests}
-          onRequestsLoaded={(rows) => {
-            setPaymentRequests(rows);
-            markLoaded('paymentRequests', true);
-          }}
+          hasExternalInitialRequests={sharedLoadedFlags.paymentRequests}
+          selectedRequestId={selectedRecordId}
+          onSelectRequestId={(id) =>
+            updateSelectedRecord('payment_queue', id)
+          }
+          onRequestsLoaded={setPaymentRequestsExternal}
           onQueueMutated={
-            canAccessShipping && loadedFlags.shippingOrders
-              ? refreshShippingQueue
-              : undefined
+            canAccessShipping ? () => void refreshDomain('shipping') : undefined
           }
         />
       )}
 
-      {activeTab === 'shipping_queue' && canAccessShipping && (
+      {permissionsLoaded && activeTab === 'shipping_queue' && canAccessShipping && (
         <ShippingOrdersPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
           permissions={permissions}
           externalProducts={
-            canAccessProducts && loadedFlags.products
+            canAccessProducts && loadedRef.current.products
               ? storeProducts
               : undefined
           }
           externalPaymentRequests={
-            canAccessPayment && loadedFlags.paymentRequests
+            canAccessPayment && sharedLoadedFlags.paymentRequests
               ? paymentRequests
               : undefined
           }
           initialAllItems={shippingOrders}
-          hasExternalInitialItems={loadedFlags.shippingOrders}
-          onQueueMutated={handleShippingPanelMutated}
+          hasExternalInitialItems={sharedLoadedFlags.shippingOrders}
+          selectedOrderId={selectedRecordId}
+          onSelectOrderId={(id) => updateSelectedRecord('shipping_queue', id)}
+          initialBucket={shippingBucket}
+          onBucketChange={updateShippingBucket}
+          onQueueMutated={() => void refreshDomain('shipping')}
         />
       )}
 
-      {activeTab === 'refunds' && isAdmin && canAccessRefunds && (
+      {permissionsLoaded && activeTab === 'refunds' && isAdmin && canAccessRefunds && (
         <RefundRequestsPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
           permissions={permissions}
           initialRequests={refundRequests}
-          hasExternalInitialRequests={loadedFlags.refundRequests}
-          onRequestsLoaded={(rows) => {
-            setRefundRequests(rows);
-            markLoaded('refundRequests', true);
-          }}
+          hasExternalInitialRequests={sharedLoadedFlags.refundRequests}
+          selectedRefundId={selectedRecordId}
+          onSelectRefundId={(id) => updateSelectedRecord('refunds', id)}
+          onRequestsLoaded={setRefundRequestsExternal}
           onQueueMutated={
-            canAccessShipping && loadedFlags.shippingOrders
-              ? refreshShippingQueue
-              : undefined
+            canAccessShipping ? () => void refreshDomain('shipping') : undefined
           }
         />
       )}
 
-      {activeTab === 'support' && canAccessSupport && (
+      {permissionsLoaded && activeTab === 'support' && canAccessSupport && (
         <SupportTicketsPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
           permissions={permissions}
+          initialTickets={supportTickets}
+          hasExternalInitialTickets={sharedLoadedFlags.supportTickets}
+          selectedTicketId={selectedRecordId}
+          onSelectTicketId={(id) => updateSelectedRecord('support', id)}
+          onTicketsLoaded={setSupportTicketsExternal}
         />
       )}
 
-      {activeTab === 'products' && canAccessProducts && user && (
+      {permissionsLoaded && activeTab === 'products' && canAccessProducts && user && (
         <StoreProductsManagerPanel
           userId={user.id}
           isAdmin={isAdmin}
@@ -1043,7 +974,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
         />
       )}
 
-      {activeTab === 'legacy_orders' && (
+      {permissionsLoaded && activeTab === 'legacy_orders' && canAccessLegacy && (
         <StoreOrdersStaffPanel
           isAdmin={isAdmin}
           currentUserId={user?.id}
@@ -1051,45 +982,41 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
           initialFilter="all"
           assignedOnly={false}
           initialOrders={legacyOrders}
-          hasExternalInitialOrders={loadedFlags.legacyOrders}
+          hasExternalInitialOrders={sharedLoadedFlags.legacyOrders}
           initialEvents={events}
-          hasExternalInitialEvents={loadedFlags.events}
-          onOrdersChanged={(rows) => {
-            setLegacyOrders(rows);
-            markLoaded('legacyOrders', true);
-          }}
-          onEventsChanged={(evRows) => {
-            setEvents(evRows);
-            markLoaded('events', true);
-          }}
+          hasExternalInitialEvents={sharedLoadedFlags.legacyEvents}
+          selectedOrderId={selectedRecordId}
+          onSelectOrderId={(id) => updateSelectedRecord('legacy_orders', id)}
+          onOrdersChanged={setLegacyOrdersExternal}
+          onEventsChanged={setLegacyEventsExternal}
         />
       )}
 
       {activeTab === 'performance' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5">
-              <p className="text-[11px] text-[#6B7280]">Completed Today</p>
+            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
+              <p className="text-[11px] text-[#6B7280] truncate">Completed Today</p>
               <p className="font-display text-xl font-extrabold text-[#16A34A] mt-1 tabular-nums">
                 {completedToday}
               </p>
             </div>
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5">
-              <p className="text-[11px] text-[#6B7280]">Pending Assigned</p>
+            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
+              <p className="text-[11px] text-[#6B7280] truncate">Pending Assigned</p>
               <p className="font-display text-xl font-extrabold text-[#111827] mt-1 tabular-nums">
                 {myPendingCount}
               </p>
             </div>
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5">
-              <p className="text-[11px] text-[#6B7280]">
+            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
+              <p className="text-[11px] text-[#6B7280] truncate">
                 Failed / Refunded
               </p>
               <p className="font-display text-xl font-extrabold text-[#D90429] mt-1 tabular-nums">
                 {myUnsuccessfulCount}
               </p>
             </div>
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5">
-              <p className="text-[11px] text-[#6B7280]">Recorded Hours</p>
+            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
+              <p className="text-[11px] text-[#6B7280] truncate">Recorded Hours</p>
               <p className="font-display text-xl font-extrabold text-[#111827] mt-1 tabular-nums">
                 {formatDurationMs(totalWorkedMs)}
               </p>
@@ -1116,7 +1043,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
                   return (
                     <div
                       key={s.id}
-                      className="flex items-center justify-between gap-2 text-xs rounded-xl bg-[#F9FAFB] border border-black/[0.05] px-3 py-2"
+                      className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-xl bg-[#F9FAFB] border border-black/[0.05] px-3 py-2"
                     >
                       <div>
                         <p className="font-semibold text-[#111827]">
@@ -1156,7 +1083,7 @@ export function EmployeeDashboardPage({ onBack }: EmployeeDashboardPageProps) {
                 {myEvents.slice(0, 30).map((ev) => (
                   <div
                     key={ev.id}
-                    className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-black/[0.05] last:border-0"
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5 border-b border-black/[0.05] last:border-0"
                   >
                     <span>
                       <span className="font-mono font-bold text-[#111827]">

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { KeyRound, LogOut, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { focusFieldAndScroll, handleSequentialFieldKeyDown } from '../lib/mobileFormNavigation';
 import { updatePassword } from '../services/auth';
 
 interface SettingsModalProps {
@@ -14,6 +15,8 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const newPasswordInputRef = useRef<HTMLInputElement | null>(null);
+  const confirmPasswordInputRef = useRef<HTMLInputElement | null>(null);
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -22,10 +25,12 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
     if (newPassword.length < 6) {
       setError('Password must be at least 6 characters.');
+      focusFieldAndScroll(newPasswordInputRef.current);
       return;
     }
     if (newPassword !== confirmPassword) {
       setError('Passwords do not match.');
+      focusFieldAndScroll(confirmPasswordInputRef.current);
       return;
     }
 
@@ -51,14 +56,14 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center"
+      className="fixed vv-overlay z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Account Settings"
     >
       <div
-        className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 space-y-5 shadow-xl"
+        className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-2xl max-h-[min(90dvh,calc(var(--vvh,100dvh)-0.75rem))] overflow-y-auto overscroll-contain p-4 min-[360px]:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-6 space-y-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -93,21 +98,32 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
           </div>
 
           <input
+            ref={newPasswordInputRef}
             type="password"
             minLength={6}
+            enterKeyHint="next"
+            autoComplete="new-password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
+            onKeyDown={(e) =>
+              handleSequentialFieldKeyDown(e, {
+                nextTarget: confirmPasswordInputRef.current,
+              })
+            }
             placeholder="New password (min 6 characters)"
-            className="w-full min-h-[42px] px-3.5 rounded-xl border border-black/[0.1] text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
+            className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.1] text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
 
           <input
+            ref={confirmPasswordInputRef}
             type="password"
             minLength={6}
+            enterKeyHint="done"
+            autoComplete="new-password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             placeholder="Confirm new password"
-            className="w-full min-h-[42px] px-3.5 rounded-xl border border-black/[0.1] text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
+            className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.1] text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
 
           {error && (

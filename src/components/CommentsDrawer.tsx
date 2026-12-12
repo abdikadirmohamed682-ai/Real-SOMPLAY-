@@ -161,14 +161,14 @@ export function CommentsDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center"
+      className="fixed vv-overlay z-50 bg-black/45 backdrop-blur-[2px] flex items-end md:items-center justify-center md:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Comments"
     >
       <div
-        className="w-full md:max-w-lg bg-white rounded-t-3xl md:rounded-2xl max-h-[85dvh] flex flex-col overflow-hidden shadow-xl"
+        className="w-full md:max-w-lg bg-white rounded-t-3xl md:rounded-2xl min-h-0 vv-drawer-max-h flex flex-col overflow-hidden shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="md:hidden w-10 h-1.5 bg-[#D1D5DB] rounded-full mx-auto mt-2.5" />
@@ -296,16 +296,17 @@ export function CommentsDrawer({
           >
             <input
               type="text"
+              enterKeyHint="send"
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="Write a comment..."
-              className="flex-1 min-h-[44px] px-4 rounded-full bg-[#F3F4F6] text-sm text-[#111827] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/30"
+              className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-[#F3F4F6] text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/30"
             />
             <button
               type="submit"
               disabled={!content.trim() || submitting}
               aria-label="Send comment"
-              className="min-h-[44px] min-w-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white flex items-center justify-center disabled:opacity-40 transition-colors"
+              className="min-h-[44px] min-w-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white flex items-center justify-center disabled:opacity-40 transition-colors shrink-0"
             >
               <Send className="w-4 h-4" />
             </button>

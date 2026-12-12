@@ -16,7 +16,7 @@ export function OrderResumeBar({
 
   return (
     <div
-      className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-5 left-3 right-3 md:left-20 lg:left-64 md:right-0 xl:right-80 z-30 pointer-events-none flex justify-center md:px-6"
+      className="somplay-hide-on-keyboard fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-5 left-3 right-3 md:left-20 lg:left-64 md:right-0 xl:right-80 z-30 pointer-events-none flex justify-center md:px-6"
       role="region"
       aria-label="Active order continuation"
     >

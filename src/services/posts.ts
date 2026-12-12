@@ -12,6 +12,18 @@ import type {
 } from '../types/database';
 import { PUBLIC_PROFILE_COLUMNS } from './profiles';
 import { uploadPostImage } from './storage';
+import {
+  MissingBackendFeatureError,
+  REPOST_BACKEND_AVAILABLE,
+  VIDEO_VIEWS_BACKEND_AVAILABLE,
+  validateRepostAttempt,
+} from '../lib/profileSocialCapabilities';
+
+export {
+  MissingBackendFeatureError,
+  REPOST_BACKEND_AVAILABLE,
+  VIDEO_VIEWS_BACKEND_AVAILABLE,
+};
 
 interface RawPostRow {
   id: string;
@@ -482,6 +494,29 @@ export async function getUserRepliedPosts(
     limit: 12,
   });
   return posts;
+}
+
+export async function getUserRepostedPostsPage(
+  _targetUserId: string,
+  _currentUserId: string | null,
+  _options?: { limit?: number; cursor?: PostCursor }
+): Promise<PostsPageResult> {
+  // Backend table `post_reposts` is not provisioned yet (pending Migration 016).
+  // Return an empty result cleanly rather than issuing failing REST queries or using mock/localStorage data.
+  return {
+    posts: [],
+    hasMore: false,
+    nextCursor: null,
+  };
+}
+
+export async function togglePostRepost(params: {
+  postId: string;
+  userId: string;
+  authorId: string;
+  currentlyReposted: boolean;
+}): Promise<boolean> {
+  return validateRepostAttempt(params);
 }
 
 export async function getSavedPostsPage(

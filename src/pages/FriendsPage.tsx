@@ -193,12 +193,12 @@ export function FriendsPage({
                     return (
                       <div
                         key={req.id}
-                        className="px-4 py-3 flex items-center justify-between gap-3"
+                        className="px-3 min-[360px]:px-4 py-3 flex items-center justify-between gap-2 sm:gap-3"
                       >
                         <button
                           type="button"
                           onClick={() => onOpenProfile(sender.id)}
-                          className="flex items-center gap-3 min-w-0 text-left"
+                          className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left"
                         >
                           <Avatar
                             src={sender.avatar_url}
@@ -209,20 +209,20 @@ export function FriendsPage({
                             <p className="font-display text-sm font-bold text-[#111827] truncate">
                               {sender.username}
                             </p>
-                            <p className="text-xs text-[#6B7280]">
+                            <p className="text-xs text-[#6B7280] truncate">
                               Sent a friend request
                             </p>
                           </div>
                         </button>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() =>
                               void handleRespondRequest(req.id, 'accepted')
                             }
-                            className="min-h-[38px] px-3.5 rounded-lg bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                            className="min-h-[38px] px-2.5 sm:px-3.5 rounded-lg bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
                           >
                             <Check className="w-3.5 h-3.5" />
                             <span>Accept</span>
@@ -330,12 +330,12 @@ export function FriendsPage({
                   return (
                     <div
                       key={friend.id}
-                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
+                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-2.5 sm:gap-3"
                     >
                       <button
                         type="button"
                         onClick={() => onOpenProfile(friend.id)}
-                        className="flex items-center gap-3 min-w-0 text-left group"
+                        className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left group"
                       >
                         <Avatar
                           src={friend.avatar_url}
@@ -347,7 +347,7 @@ export function FriendsPage({
                             {friend.username}
                           </p>
                           <p
-                            className={`text-xs ${
+                            className={`text-xs truncate ${
                               presence.isOnline
                                 ? 'text-emerald-700 font-medium'
                                 : 'text-[#6B7280]'
@@ -361,7 +361,7 @@ export function FriendsPage({
                       <button
                         type="button"
                         onClick={() => void onStartMessage(friend)}
-                        className="min-h-[38px] px-4 rounded-lg border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                        className="min-h-[38px] px-2.5 min-[360px]:px-4 rounded-lg border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 shrink-0 transition-colors"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
                         <span>Message</span>

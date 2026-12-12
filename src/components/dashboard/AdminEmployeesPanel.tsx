@@ -10,6 +10,7 @@ import {
   UserPlus,
   UserX,
 } from 'lucide-react';
+import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   adminCreateOrGrantEmployee,
   adminUpdateEmployeeAccount,
@@ -237,34 +238,54 @@ export function AdminEmployeesPanel({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <input
             type="email"
+            inputMode="email"
+            enterKeyHint="next"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            onKeyDown={(e) =>
+              handleSequentialFieldKeyDown(e, {
+                scopeEl: e.currentTarget.form,
+              })
+            }
             placeholder="Employee email"
-            className="min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
+            className="min-h-[42px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
           <input
             type="password"
+            enterKeyHint="next"
             minLength={6}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) =>
+              handleSequentialFieldKeyDown(e, {
+                scopeEl: e.currentTarget.form,
+              })
+            }
             placeholder="Password (optional if existing user)"
-            className="min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
+            className="min-h-[42px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
           <input
             type="text"
+            enterKeyHint="done"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
+            onKeyDown={(e) =>
+              handleSequentialFieldKeyDown(e, {
+                scopeEl: e.currentTarget.form,
+                onSubmitLast: () => e.currentTarget.form?.requestSubmit(),
+              })
+            }
             placeholder="Full name"
-            className="min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
+            className="min-h-[42px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
         </div>
 
-        <div className="flex flex-wrap gap-3 pt-1">
+        <div className="flex flex-wrap gap-x-3 gap-y-1.5 pt-1">
           {PERMISSION_LABELS.map((p) => (
             <label
               key={p.key}
-              className="inline-flex items-center gap-1.5 text-xs text-[#374151] cursor-pointer"
+              className="min-h-[32px] inline-flex items-center gap-1.5 text-xs text-[#374151] cursor-pointer"
             >
               <input
                 type="checkbox"
@@ -338,9 +359,9 @@ export function AdminEmployeesPanel({
                 className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <p className="font-display text-sm font-bold text-[#111827]">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-display text-sm font-bold text-[#111827] truncate">
                         {emp.full_name || emp.username}
                       </p>
                       <span
@@ -364,13 +385,13 @@ export function AdminEmployeesPanel({
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-[#6B7280]">
+                    <p className="text-[11px] text-[#6B7280] truncate">
                       {emp.email || `@${emp.username}`}
                     </p>
                   </div>
 
                   {!isSelfAdmin && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         disabled={busy}
@@ -408,7 +429,7 @@ export function AdminEmployeesPanel({
                 </div>
 
                 {/* Performance Summary Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center bg-[#F9FAFB] rounded-xl border border-black/[0.05] p-2.5 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 text-center bg-[#F9FAFB] rounded-xl border border-black/[0.05] p-2.5 text-xs">
                   <div>
                     <p className="text-[10px] text-[#6B7280]">Assigned</p>
                     <p className="font-bold text-[#111827] tabular-nums">
@@ -443,11 +464,11 @@ export function AdminEmployeesPanel({
 
                 {/* Granular Permissions Checkboxes (Employees Only) */}
                 {!isSelfAdmin && (
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#374151]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#374151]">
                     {PERMISSION_LABELS.map((p) => (
                       <label
                         key={p.key}
-                        className="inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[32px] inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <input
                           type="checkbox"

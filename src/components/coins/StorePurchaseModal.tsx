@@ -40,10 +40,19 @@ import type {
 } from '../../types/database';
 import { CenteredOrderModal } from './CenteredOrderModal';
 import { BufferingSpinner } from './OrderFlowSubModals';
+import { scrollFocusedFieldIntoView } from '../../lib/mobileFormNavigation';
+import type { PurchaseModalDraft } from '../../lib/purchaseIntent';
 
 interface StorePurchaseModalProps {
   product: StoreProduct | null;
   settings?: StoreSettingsBundle;
+  restoredDraft?: PurchaseModalDraft | null;
+  onRequireAuth?: (draft: {
+    product: StoreProduct;
+    step: 'payment' | 'sender_phone';
+    walletId: WalletId;
+    senderPhone: string;
+  }) => void;
   onClose: () => void;
   onOrderCreated?: (paymentRequestId: string) => void;
 }
@@ -96,11 +105,16 @@ function clearAttemptKey(productId: string): void {
 export function StorePurchaseModal({
   product,
   settings = DEFAULT_SETTINGS_BUNDLE,
+  restoredDraft = null,
+  onRequireAuth,
   onClose,
   onOrderCreated,
 }: StorePurchaseModalProps) {
   const { user } = useAuth();
   const lastProductRef = useRef<StoreProduct | null>(product);
+  const restoredDraftRef = useRef<PurchaseModalDraft | null>(restoredDraft);
+  restoredDraftRef.current = restoredDraft;
+  const appliedDraftIdRef = useRef<string | null>(null);
   if (product) {
     lastProductRef.current = product;
   }
@@ -170,13 +184,31 @@ export function StorePurchaseModal({
     setShowQr(false);
     setQrImageError(false);
     setProductImgError(false);
-    setLocalStep('payment');
     setCreatedOrderId(null);
-    setSenderPhone('');
     setFormError(null);
     setPaymentLoadError(null);
     setCheckoutPaymentCfg(DEFAULT_PAYMENT_CONFIG);
     submittingRef.current = false;
+
+    const matchingDraft =
+      product?.id &&
+      restoredDraftRef.current &&
+      restoredDraftRef.current.productId === product.id &&
+      appliedDraftIdRef.current !== restoredDraftRef.current.intentId
+        ? restoredDraftRef.current
+        : null;
+
+    if (matchingDraft) {
+      appliedDraftIdRef.current = matchingDraft.intentId;
+      setLocalStep(matchingDraft.step ?? 'payment');
+      setSenderPhone(matchingDraft.senderPhone ?? '');
+      if (matchingDraft.walletId) {
+        setSelectedWalletId(matchingDraft.walletId);
+      }
+    } else {
+      setLocalStep('payment');
+      setSenderPhone('');
+    }
 
     if (!product?.id) {
       submissionKeyRef.current = null;
@@ -184,7 +216,7 @@ export function StorePurchaseModal({
       return;
     }
 
-    submissionKeyRef.current = readOrCreateAttemptKey(product.id);
+    submissionKeyRef.current = user ? readOrCreateAttemptKey(product.id) : null;
     let cancelled = false;
     setPaymentLoading(true);
 
@@ -210,6 +242,31 @@ export function StorePurchaseModal({
       cancelled = true;
     };
   }, [product?.id]);
+
+  useEffect(() => {
+    if (!product?.id || !restoredDraft || restoredDraft.productId !== product.id) {
+      return;
+    }
+    if (appliedDraftIdRef.current === restoredDraft.intentId) return;
+    appliedDraftIdRef.current = restoredDraft.intentId;
+    if (restoredDraft.walletId) {
+      setSelectedWalletId(restoredDraft.walletId);
+    }
+    if (typeof restoredDraft.senderPhone === 'string') {
+      setSenderPhone(restoredDraft.senderPhone);
+    }
+    if (restoredDraft.step) {
+      setLocalStep(restoredDraft.step);
+    }
+  }, [product?.id, restoredDraft]);
+
+  useEffect(() => {
+    if (product?.id && user && !submissionKeyRef.current) {
+      submissionKeyRef.current = readOrCreateAttemptKey(product.id);
+    } else if (!user) {
+      submissionKeyRef.current = null;
+    }
+  }, [product?.id, user]);
 
   // Adapt modal max-height cleanly when mobile virtual keyboard opens
   useEffect(() => {
@@ -255,13 +312,14 @@ export function StorePurchaseModal({
 
   const isIosBlocked =
     activeProduct.platform === 'ios' && !storeCfg.ios_enabled;
-  const isGuestBlocked = !storeCfg.allow_guest_orders && !user;
+  const isGuestBlocked = !user;
 
   const handleInputFocus = (
     e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>
   ) => {
+    const target = e.currentTarget;
     window.setTimeout(() => {
-      e.target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      scrollFocusedFieldIntoView(target);
     }, 180);
   };
 
@@ -293,8 +351,17 @@ export function StorePurchaseModal({
     if (!product || submitting || submittingRef.current) return;
     setFormError(null);
 
-    if (isGuestBlocked) {
-      setFormError('Please sign in to place an order.');
+    if (isGuestBlocked || !user) {
+      if (onRequireAuth) {
+        onRequireAuth({
+          product: activeProduct,
+          step: localStep === 'sender_phone' ? 'sender_phone' : 'payment',
+          walletId: selectedWalletId,
+          senderPhone,
+        });
+      } else {
+        setFormError('An account is required to make purchases. Please log in or create an account.');
+      }
       return;
     }
     if (isIosBlocked) {
@@ -363,8 +430,8 @@ export function StorePurchaseModal({
   };
 
   const modalMaxHeight = viewportHeight
-    ? `${Math.max(300, Math.floor(viewportHeight - 24))}px`
-    : '90dvh';
+    ? `${Math.max(280, Math.floor(viewportHeight - 16))}px`
+    : 'min(90dvh, calc(var(--vvh, 100dvh) - 1rem))';
 
   return (
     <>
@@ -473,9 +540,27 @@ export function StorePurchaseModal({
               )}
 
               {isGuestBlocked ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-                  Guest checkout is currently disabled by store settings. Please
-                  sign in to place a new order.
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-2.5">
+                  <p className="leading-relaxed">
+                    An account is required to make purchases on SOMPLAY. Log in
+                    or create an account to continue buying {displayTitle}.
+                  </p>
+                  {onRequireAuth && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRequireAuth({
+                          product: activeProduct,
+                          step: 'payment',
+                          walletId: selectedWalletId,
+                          senderPhone,
+                        })
+                      }
+                      className="w-full min-h-[40px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-xs transition-colors"
+                    >
+                      Log In or Create Account
+                    </button>
+                  )}
                 </div>
               ) : isIosBlocked ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
@@ -617,6 +702,21 @@ export function StorePurchaseModal({
                     <button
                       type="button"
                       onClick={() => {
+                        if (!user) {
+                          if (onRequireAuth) {
+                            onRequireAuth({
+                              product: activeProduct,
+                              step: 'payment',
+                              walletId: selectedWalletId,
+                              senderPhone,
+                            });
+                          } else {
+                            setFormError(
+                              'An account is required to make purchases. Please log in or create an account.'
+                            );
+                          }
+                          return;
+                        }
                         setFormError(null);
                         setLocalStep('sender_phone');
                       }}
@@ -659,6 +759,7 @@ export function StorePurchaseModal({
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel"
+                enterKeyHint="done"
                 autoFocus
                 value={senderPhone}
                 onFocus={handleInputFocus}
@@ -667,7 +768,7 @@ export function StorePurchaseModal({
                   setFormError(null);
                 }}
                 placeholder="Sender phone number (e.g. 061xxxxxxx)"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
                 required
               />
 
@@ -733,7 +834,7 @@ export function StorePurchaseModal({
         </div>
 
         {qrImageUrl && !qrImageError ? (
-          <div className="mx-auto w-52 h-52 rounded-xl border border-black/[0.08] bg-white p-2 flex items-center justify-center overflow-hidden">
+          <div className="mx-auto w-44 h-44 sm:w-52 sm:h-52 rounded-xl border border-black/[0.08] bg-white p-2 flex items-center justify-center overflow-hidden">
             <img
               src={qrImageUrl}
               alt="Merchant payment QR code"

@@ -12,8 +12,24 @@ import {
 } from './components/Navigation';
 import { SomplayLogo } from './components/SomplayLogo';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import {
+  StaffNotificationsProvider,
+  useStaffNotifications,
+} from './context/StaffNotificationsContext';
 import { isSupabaseConfigured } from './lib/supabase';
+import { useVisualViewport } from './hooks/useVisualViewport';
 import { HomePage } from './pages/HomePage';
+import {
+  buildAdminDashboardSearch,
+  buildEmployeeDashboardSearch,
+  commitDashboardSearch,
+} from './services/dashboardUrlState';
+import type { PurchaseAuthRequestInput } from './components/coins/CoinsPacksSection';
+import {
+  buildPurchaseAuthReason,
+  createPendingPurchaseIntent,
+  type PendingPurchaseIntent,
+} from './lib/purchaseIntent';
 
 const AdminDashboardPage = lazy(() =>
   import('./pages/AdminDashboardPage').then((m) => ({
@@ -68,6 +84,11 @@ const ProfilePage = lazy(() =>
 const AuthPage = lazy(() =>
   import('./pages/AuthPage').then((m) => ({
     default: m.AuthPage,
+  }))
+);
+const CompleteProfilePage = lazy(() =>
+  import('./pages/CompleteProfilePage').then((m) => ({
+    default: m.CompleteProfilePage,
   }))
 );
 const CustomerOrderTrackingModal = lazy(() =>
@@ -282,7 +303,15 @@ function clearDashboardQueryParams() {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
   let changed = false;
-  for (const key of ['route', 'view', 'panel']) {
+  for (const key of [
+    'route',
+    'view',
+    'panel',
+    'section',
+    'tab',
+    'record',
+    'bucket',
+  ]) {
     if (url.searchParams.has(key)) {
       url.searchParams.delete(key);
       changed = true;
@@ -293,21 +322,43 @@ function clearDashboardQueryParams() {
   }
 }
 
-function MainShell() {
+interface MainShellProps {
+  pendingPurchase: PendingPurchaseIntent | null;
+  onSetPendingPurchase: (intent: PendingPurchaseIntent) => void;
+  onConsumePendingPurchase: (intentId: string) => void;
+  onCancelPendingPurchase: () => void;
+}
+
+function MainShell({
+  pendingPurchase,
+  onSetPendingPurchase,
+  onConsumePendingPurchase,
+  onCancelPendingPurchase,
+}: MainShellProps) {
   const { user, isTrainingStaff, isAdmin, isEmployee, isStaffActive } = useAuth();
+  const { hasStaffAccess, unreadNotificationsCount: staffUnreadCount } =
+    useStaffNotifications();
   const [initialPlayerId] = useState<string | null>(() => getPlayerIdFromUrl());
   const [initialDashboardRoute] = useState<
     'admin_dashboard' | 'employee_dashboard' | null
   >(() => getDashboardRouteFromUrl());
   const [route, setRoute] = useState<AppRoute>(() =>
-    initialPlayerId
-      ? 'player_detail'
-      : initialDashboardRoute
-        ? initialDashboardRoute
-        : 'home'
+    pendingPurchase
+      ? pendingPurchase.route
+      : initialPlayerId
+        ? 'player_detail'
+        : initialDashboardRoute
+          ? initialDashboardRoute
+          : 'home'
   );
+  const [adminCenterLaunchNonce, setAdminCenterLaunchNonce] = useState(0);
+  const [employeeCenterLaunchNonce, setEmployeeCenterLaunchNonce] = useState(0);
   const [homeTab, setHomeTab] = useState<HomeFeedTab>(() =>
-    initialPlayerId ? 'player_training' : 'community'
+    pendingPurchase
+      ? pendingPurchase.homeTab
+      : initialPlayerId
+        ? 'player_training'
+        : 'community'
   );
   const [selectedTrainingPlayerId, setSelectedTrainingPlayerId] = useState<
     string | null
@@ -434,6 +485,19 @@ function MainShell() {
     };
   }, [user, scheduleUnreadRefresh]);
 
+  const pendingPurchaseRef = useRef(pendingPurchase);
+  pendingPurchaseRef.current = pendingPurchase;
+
+  useEffect(() => {
+    if (!user || !pendingPurchase) return;
+    if (routeRef.current !== pendingPurchase.route) {
+      setRoute(pendingPurchase.route);
+    }
+    if (pendingPurchase.route === 'home') {
+      setHomeTab(pendingPurchase.homeTab);
+    }
+  }, [user, pendingPurchase]);
+
   const requireAuth = useCallback(
     (
       reason: string,
@@ -443,6 +507,26 @@ function MainShell() {
       setAuthPrompt({ reason, initialStep, onSuccess });
     },
     []
+  );
+
+  const requirePurchaseAuth = useCallback(
+    (input: PurchaseAuthRequestInput) => {
+      const intent = createPendingPurchaseIntent({
+        product: input.product,
+        route: input.route,
+        homeTab: 'coins_packs',
+        platform: input.platform,
+        step: input.step,
+        walletId: input.walletId,
+        senderPhone: input.senderPhone,
+      });
+      onSetPendingPurchase(intent);
+      setAuthPrompt({
+        reason: buildPurchaseAuthReason(input.product),
+        initialStep: 'choose',
+      });
+    },
+    [onSetPendingPurchase]
   );
 
   const openDirectAuth = useCallback((step: 'login' | 'signup') => {
@@ -459,12 +543,21 @@ function MainShell() {
         setSelectedTrainingPlayerId(playerId);
         setHomeTab('player_training');
         setRoute('player_detail');
-      } else {
-        setSelectedTrainingPlayerId(null);
-        setRoute((current) =>
-          current === 'player_detail' ? 'home' : current
-        );
+        return;
       }
+      const dashRoute = getDashboardRouteFromUrl();
+      setSelectedTrainingPlayerId(null);
+      if (dashRoute === 'admin_dashboard' || dashRoute === 'employee_dashboard') {
+        setRoute(dashRoute);
+        return;
+      }
+      setRoute((current) =>
+        current === 'player_detail' ||
+        current === 'admin_dashboard' ||
+        current === 'employee_dashboard'
+          ? 'home'
+          : current
+      );
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -500,6 +593,46 @@ function MainShell() {
     [user, isTrainingStaff]
   );
 
+  const handleOpenAdminCenter = useCallback(() => {
+    if (!user || !isAdmin || !isStaffActive) return;
+    if (getPlayerIdFromUrl()) {
+      updatePlayerQueryParam(null);
+    }
+    if (typeof window !== 'undefined') {
+      commitDashboardSearch(
+        buildAdminDashboardSearch(window.location.search, {
+          section: 'notifications',
+          recordId: null,
+          shippingBucket: null,
+        }),
+        'push'
+      );
+    }
+    setRoute('admin_dashboard');
+    setAdminCenterLaunchNonce((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [user, isAdmin, isStaffActive]);
+
+  const handleOpenEmployeeCenter = useCallback(() => {
+    if (!user || (!isEmployee && !isAdmin) || !isStaffActive) return;
+    if (getPlayerIdFromUrl()) {
+      updatePlayerQueryParam(null);
+    }
+    if (typeof window !== 'undefined') {
+      commitDashboardSearch(
+        buildEmployeeDashboardSearch(window.location.search, {
+          tab: 'notifications',
+          recordId: null,
+          shippingBucket: null,
+        }),
+        'push'
+      );
+    }
+    setRoute('employee_dashboard');
+    setEmployeeCenterLaunchNonce((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [user, isEmployee, isAdmin, isStaffActive]);
+
   const handleNavigate = useCallback(
     (nextRoute: AppRoute) => {
       if (nextRoute === 'create' && !user) {
@@ -514,17 +647,13 @@ function MainShell() {
         return;
       }
 
-      if (
-        nextRoute === 'admin_dashboard' &&
-        (!user || !isAdmin || !isStaffActive)
-      ) {
+      if (nextRoute === 'admin_dashboard') {
+        handleOpenAdminCenter();
         return;
       }
 
-      if (
-        nextRoute === 'employee_dashboard' &&
-        (!user || (!isEmployee && !isAdmin) || !isStaffActive)
-      ) {
+      if (nextRoute === 'employee_dashboard') {
+        handleOpenEmployeeCenter();
         return;
       }
 
@@ -539,12 +668,7 @@ function MainShell() {
         updatePlayerQueryParam(null);
       }
 
-      if (
-        nextRoute !== 'admin_dashboard' &&
-        nextRoute !== 'employee_dashboard'
-      ) {
-        clearDashboardQueryParams();
-      }
+      clearDashboardQueryParams();
 
       setRoute(nextRoute);
       if (nextRoute === 'profile') {
@@ -557,7 +681,15 @@ function MainShell() {
         setCreateFocusImage(false);
       }
     },
-    [user, isTrainingStaff, isAdmin, isEmployee, isStaffActive, requireAuth]
+    [
+      user,
+      isTrainingStaff,
+      isAdmin,
+      isStaffActive,
+      requireAuth,
+      handleOpenAdminCenter,
+      handleOpenEmployeeCenter,
+    ]
   );
 
   const handleOpenProfile = useCallback(
@@ -664,19 +796,21 @@ function MainShell() {
   );
   const handleOpenCoinsAdmin = useCallback(() => {
     if (user && isAdmin && isStaffActive) {
-      setRoute('admin_dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      handleOpenAdminCenter();
     } else if (user && isEmployee && isStaffActive) {
-      setRoute('employee_dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      handleOpenEmployeeCenter();
     }
-  }, [user, isAdmin, isEmployee, isStaffActive]);
+  }, [
+    user,
+    isAdmin,
+    isEmployee,
+    isStaffActive,
+    handleOpenAdminCenter,
+    handleOpenEmployeeCenter,
+  ]);
   const handleOpenEmployeeDashboard = useCallback(() => {
-    if (user && (isEmployee || isAdmin) && isStaffActive) {
-      setRoute('employee_dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  }, [user, isEmployee, isAdmin, isStaffActive]);
+    handleOpenEmployeeCenter();
+  }, [handleOpenEmployeeCenter]);
   const handleOpenTrainingAdminDefault = useCallback(
     () => handleOpenTrainingAdmin(),
     [handleOpenTrainingAdmin]
@@ -704,8 +838,8 @@ function MainShell() {
         : route;
 
   return (
-    <div className="min-h-[100dvh] w-full flex flex-col bg-[#F8F9FA] text-[#111827]">
-      <div className="w-full max-w-[1440px] mx-auto flex-1 flex flex-col md:flex-row">
+    <div className="min-h-[100dvh] w-full flex flex-col bg-[#F8F9FA] text-[#111827] overflow-x-clip">
+      <div className="w-full max-w-[1440px] 2xl:max-w-[1600px] mx-auto flex-1 flex flex-col md:flex-row">
         <DesktopSidebar
           activeRoute={navActiveRoute}
           onNavigate={handleNavigate}
@@ -717,6 +851,9 @@ function MainShell() {
           onOpenAuth={openDirectAuth}
           unreadNotificationsCount={unreadNotificationsCount}
           unreadMessagesCount={unreadMessagesCount}
+          staffUnreadCount={hasStaffAccess ? staffUnreadCount : 0}
+          onOpenAdminCenter={handleOpenAdminCenter}
+          onOpenEmployeeCenter={handleOpenEmployeeCenter}
         />
 
         <div className="flex-1 min-w-0 flex flex-col">
@@ -730,6 +867,9 @@ function MainShell() {
               onOpenOrders={handleOpenOrders}
               ordersOpen={ordersModalOpen}
               unreadNotificationsCount={unreadNotificationsCount}
+              staffUnreadCount={hasStaffAccess ? staffUnreadCount : 0}
+              onOpenAdminCenter={handleOpenAdminCenter}
+              onOpenEmployeeCenter={handleOpenEmployeeCenter}
             />
           )}
 
@@ -738,8 +878,8 @@ function MainShell() {
               route === 'messages'
                 ? 'w-full'
                 : isDashboardRoute
-                  ? 'w-full md:max-w-5xl xl:max-w-6xl md:mx-auto md:px-6 pb-bottom-nav md:pb-8'
-                  : 'w-full md:max-w-3xl xl:max-w-[680px] md:mx-auto md:px-6 pb-bottom-nav md:pb-8'
+                  ? 'w-full md:max-w-5xl xl:max-w-6xl 2xl:max-w-7xl md:mx-auto md:px-5 lg:px-6 pb-bottom-nav md:pb-8'
+                  : 'w-full md:max-w-3xl xl:max-w-[680px] 2xl:max-w-[740px] md:mx-auto md:px-5 lg:px-6 pb-bottom-nav md:pb-8'
             }`}
           >
             {route === 'home' && (
@@ -751,10 +891,14 @@ function MainShell() {
                 onOpenCoinsCategory={handleOpenCoinsCategory}
                 onOpenCoinsAdmin={handleOpenCoinsAdmin}
                 onOpenEmployeeDashboard={handleOpenEmployeeDashboard}
+                staffUnreadCount={hasStaffAccess ? staffUnreadCount : 0}
                 onOpenCreate={handleOpenCreate}
                 onOpenProfile={handleOpenProfile}
                 onOpenComments={handleOpenComments}
                 onRequireAuth={requireAuth}
+                onRequirePurchaseAuth={requirePurchaseAuth}
+                pendingPurchase={pendingPurchase}
+                onConsumePendingPurchase={onConsumePendingPurchase}
                 feedRefreshKey={feedRefreshKey}
                 communityVisitKey={communityVisitKey}
                 commentCountDelta={commentCountDelta}
@@ -779,16 +923,11 @@ function MainShell() {
                       setHomeTab('coins_packs');
                       setRoute('home');
                     }}
-                    onOpenAdmin={() => {
-                      if (user && isAdmin && isStaffActive) {
-                        setRoute('admin_dashboard');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      } else if (user && isEmployee && isStaffActive) {
-                        setRoute('employee_dashboard');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }
-                    }}
+                    onOpenAdmin={handleOpenCoinsAdmin}
                     isExternalOrderModalOpen={ordersModalOpen}
+                    onRequirePurchaseAuth={requirePurchaseAuth}
+                    pendingPurchase={pendingPurchase}
+                    onConsumePendingPurchase={onConsumePendingPurchase}
                   />
                 )}
 
@@ -809,6 +948,7 @@ function MainShell() {
                       setRoute('home');
                     }}
                     onOpenAuth={() => openDirectAuth('login')}
+                    notificationCenterLaunchNonce={adminCenterLaunchNonce}
                   />
                 )}
 
@@ -819,6 +959,7 @@ function MainShell() {
                       setHomeTab('coins_packs');
                       setRoute('home');
                     }}
+                    notificationCenterLaunchNonce={employeeCenterLaunchNonce}
                   />
                 )}
 
@@ -981,12 +1122,18 @@ function MainShell() {
             <AuthPromptModal
               reason={authPrompt.reason}
               initialStep={authPrompt.initialStep}
-              onClose={() => setAuthPrompt(null)}
+              onClose={() => {
+                setAuthPrompt(null);
+                onCancelPendingPurchase();
+              }}
               onAuthenticated={(authedUserId, options) => {
                 const callback = authPrompt.onSuccess;
                 setAuthPrompt(null);
 
                 if (options?.isNewSignup) {
+                  if (pendingPurchaseRef.current) {
+                    return;
+                  }
                   setViewedProfileId(null);
                   setSelectedConversationId(null);
                   setCreateFocusImage(false);
@@ -1010,10 +1157,38 @@ function MainShell() {
   );
 }
 
-function AppGate() {
-  const { loading, isPasswordRecovery } = useAuth();
+function AppGate({
+  pendingPurchase,
+  onSetPendingPurchase,
+  onConsumePendingPurchase,
+  onClearPendingPurchase,
+}: {
+  pendingPurchase: PendingPurchaseIntent | null;
+  onSetPendingPurchase: (intent: PendingPurchaseIntent) => void;
+  onConsumePendingPurchase: (intentId: string) => void;
+  onClearPendingPurchase: () => void;
+}) {
+  const {
+    user,
+    profile,
+    profileLoading,
+    profileError,
+    requiresProfileSetup,
+    loading,
+    isPasswordRecovery,
+    refreshProfile,
+    logout,
+  } = useAuth();
 
-  if (loading) {
+  const hadUserRef = useRef(Boolean(user));
+  useEffect(() => {
+    if (hadUserRef.current && !user) {
+      onClearPendingPurchase();
+    }
+    hadUserRef.current = Boolean(user);
+  }, [user, onClearPendingPurchase]);
+
+  if (loading || (Boolean(user) && profileLoading)) {
     return (
       <div className="min-h-[100dvh] w-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-3">
         <SomplayLogo />
@@ -1037,13 +1212,98 @@ function AppGate() {
     );
   }
 
-  return <MainShell />;
+  if (user && !profile) {
+    return (
+      <div className="min-h-[100dvh] w-full bg-[#F8F9FA] flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white rounded-2xl border border-black/[0.06] shadow-sm p-6 text-center space-y-4">
+          <div className="flex justify-center">
+            <SomplayLogo />
+          </div>
+          <div className="space-y-1">
+            <h1 className="font-display text-lg font-bold text-[#111827]">
+              Unable to load your profile
+            </h1>
+            <p className="text-xs text-[#6B7280] leading-relaxed">
+              {profileError ||
+                'Check your connection and retry to continue into SOMPLAY.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void refreshProfile()}
+              className="flex-1 min-h-[44px] rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-semibold transition-colors"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="flex-1 min-h-[44px] rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-[#111827] text-xs font-semibold transition-colors"
+            >
+              Log Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (user && requiresProfileSetup) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-[100dvh] w-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-3">
+            <SomplayLogo />
+            <p className="text-xs text-[#6B7280]">Loading profile setup...</p>
+          </div>
+        }
+      >
+        <CompleteProfilePage
+          onCompleted={() => {
+            if (getPlayerIdFromUrl()) {
+              updatePlayerQueryParam(null);
+            }
+            clearDashboardQueryParams();
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <MainShell
+      pendingPurchase={pendingPurchase}
+      onSetPendingPurchase={onSetPendingPurchase}
+      onConsumePendingPurchase={onConsumePendingPurchase}
+      onCancelPendingPurchase={onClearPendingPurchase}
+    />
+  );
 }
 
 export default function App() {
+  useVisualViewport();
+  const [pendingPurchase, setPendingPurchase] =
+    useState<PendingPurchaseIntent | null>(null);
+
+  const handleConsumePendingPurchase = useCallback((intentId: string) => {
+    setPendingPurchase((prev) => (prev?.id === intentId ? null : prev));
+  }, []);
+
+  const handleClearPendingPurchase = useCallback(() => {
+    setPendingPurchase(null);
+  }, []);
+
   return (
     <AuthProvider>
-      <AppGate />
+      <StaffNotificationsProvider>
+        <AppGate
+          pendingPurchase={pendingPurchase}
+          onSetPendingPurchase={setPendingPurchase}
+          onConsumePendingPurchase={handleConsumePendingPurchase}
+          onClearPendingPurchase={handleClearPendingPurchase}
+        />
+      </StaffNotificationsProvider>
     </AuthProvider>
   );
 }

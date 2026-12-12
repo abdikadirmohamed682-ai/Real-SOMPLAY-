@@ -479,7 +479,7 @@ export function SquareImageCropModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
+      className="fixed vv-overlay z-[70] bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-2.5 min-[360px]:p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -488,38 +488,39 @@ export function SquareImageCropModal({
       }}
     >
       <div
-        className="w-full max-w-md bg-white rounded-2xl border border-black/[0.08] shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)]"
+        className="w-full max-w-md bg-white rounded-2xl border border-black/[0.08] shadow-2xl overflow-hidden flex flex-col min-h-0 max-h-[calc(var(--vvh,100dvh)-1.25rem)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-black/[0.06] flex items-center justify-between gap-2 shrink-0">
-          <div>
-            <h2 className="font-display text-base font-bold text-[#111827]">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-bold text-[#111827] truncate">
               {title}
             </h2>
-            <p className="text-[11px] text-[#6B7280]">{subtitle}</p>
+            <p className="text-[11px] text-[#6B7280] truncate">{subtitle}</p>
           </div>
           <button
             type="button"
             disabled={exporting}
             onClick={onCancel}
             aria-label="Cancel crop"
-            className="min-h-[38px] min-w-[38px] rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-50 transition-colors"
+            className="min-h-[38px] min-w-[38px] rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-50 transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Fixed 1:1 Square Cropping Stage */}
-        <div className="bg-[#0F172A] px-4 py-4 sm:px-6 sm:py-5 flex items-center justify-center shrink-0">
+        <div className="bg-[#0F172A] px-3 py-3 sm:px-6 sm:py-5 flex items-center justify-center shrink-0">
           <div
             ref={frameRef}
+            data-internal-crop-stage="true"
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUpOrCancel}
             onPointerCancel={handlePointerUpOrCancel}
             onWheel={handleWheel}
-            className={`relative w-[min(100%,340px,46dvh)] aspect-square overflow-hidden select-none touch-none bg-black cursor-grab active:cursor-grabbing ${
+            className={`relative w-[min(100%,340px,42dvh)] aspect-square overflow-hidden select-none touch-none bg-black cursor-grab active:cursor-grabbing ${
               previewClean ? 'rounded-xl' : 'rounded-sm'
             }`}
           >

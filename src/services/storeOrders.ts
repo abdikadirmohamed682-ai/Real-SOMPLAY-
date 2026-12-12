@@ -276,9 +276,14 @@ export async function listStoreOrdersForStaff(): Promise<StoreOrder[]> {
   const { data, error } = await client.rpc('staff_list_store_orders');
 
   if (error) throw error;
-  return ((data ?? []) as Array<Record<string, unknown>>).map((row) =>
-    normalizeOrder(row)
-  );
+  return ((data ?? []) as Array<Record<string, unknown>>)
+    .map((row) => normalizeOrder(row))
+    .sort((a, b) => {
+      const timeDiff =
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      if (timeDiff !== 0) return timeDiff;
+      return a.id.localeCompare(b.id);
+    });
 }
 
 export async function listStoreOrderEvents(

@@ -203,7 +203,7 @@ export function AdminAuditLogsPanel({
             onChange={(e) =>
               setEntityType(e.target.value as '' | SystemAuditEntityType)
             }
-            className="min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-white text-[#111827] outline-none focus:border-[#D90429]"
+            className="min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
           >
             {AUDIT_ENTITY_TYPE_OPTIONS.map((opt) => (
               <option key={opt.value || 'all'} value={opt.value}>
@@ -217,14 +217,15 @@ export function AdminAuditLogsPanel({
               e.preventDefault();
               setAppliedEntityId(entityIdInput.trim());
             }}
-            className="flex items-center gap-1.5 lg:col-span-2"
+            className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 lg:col-span-2"
           >
             <input
               type="text"
+              enterKeyHint="search"
               value={entityIdInput}
               onChange={(e) => setEntityIdInput(e.target.value)}
               placeholder="Exact Entity ID filter (e.g. PRQ-..., SHP-..., RFD-..., SUP-...)"
-              className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-[#F9FAFB] focus:bg-white font-mono text-xs text-[#111827] placeholder:font-sans placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
+              className="flex-1 min-w-[160px] min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-[#F9FAFB] focus:bg-white font-mono text-base sm:text-xs text-[#111827] placeholder:font-sans placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
             />
             <button
               type="submit"
@@ -250,7 +251,7 @@ export function AdminAuditLogsPanel({
             aria-label="Maximum audit records"
             value={limit}
             onChange={(e) => setLimit(Number(e.target.value))}
-            className="min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-white text-[#111827] outline-none focus:border-[#D90429]"
+            className="min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
           >
             {LIMIT_OPTIONS.map((n) => (
               <option key={n} value={n}>
@@ -265,10 +266,16 @@ export function AdminAuditLogsPanel({
           <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
+            enterKeyHint="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
             placeholder="Filter loaded logs by actor, role, action, status transition, or note..."
-            className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
+            className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
           />
         </div>
       </div>
@@ -350,7 +357,7 @@ export function AdminAuditLogsPanel({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <span className="text-[11px] text-[#6B7280] tabular-nums">
                         {new Date(log.created_at).toLocaleString()}
                       </span>

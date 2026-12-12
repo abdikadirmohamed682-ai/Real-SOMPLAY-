@@ -53,31 +53,38 @@ export function SearchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-start justify-center pt-0 md:pt-16"
+      className="fixed vv-overlay z-50 bg-black/45 backdrop-blur-[2px] flex items-start justify-center pt-0 md:pt-16 md:px-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Search"
     >
       <div
-        className="w-full md:max-w-xl bg-white md:rounded-2xl h-[100dvh] md:h-auto md:max-h-[75dvh] pt-safe md:pt-0 flex flex-col overflow-hidden shadow-xl"
+        className="w-full md:max-w-xl bg-white md:rounded-2xl h-[var(--vvh,100dvh)] md:h-auto md:max-h-[min(75dvh,calc(var(--vvh,100dvh)-5rem))] pt-safe md:pt-0 flex flex-col overflow-hidden shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b border-black/[0.06] flex items-center gap-3">
+        <div className="px-3 min-[360px]:px-4 py-3 border-b border-black/[0.06] flex items-center gap-2.5 min-[360px]:gap-3">
           <Search className="w-5 h-5 text-[#6B7280] shrink-0" />
           <input
             type="search"
             autoFocus
+            enterKeyHint="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
             placeholder="Search players or posts..."
-            className="flex-1 min-h-[40px] text-sm text-[#111827] placeholder:text-[#6B7280] focus:outline-none"
+            className="flex-1 min-w-0 min-h-[40px] text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close search"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#6B7280] hover:bg-[#F3F4F6]"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-[#6B7280] hover:bg-[#F3F4F6] shrink-0"
           >
             <X className="w-5 h-5" />
           </button>

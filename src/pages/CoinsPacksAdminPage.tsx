@@ -159,7 +159,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
   return (
     <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 bg-white rounded-2xl border border-black/[0.06] px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-black/[0.06] px-3 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"

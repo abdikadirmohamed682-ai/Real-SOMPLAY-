@@ -35,6 +35,10 @@ import {
   MAX_CODE_ATTEMPTS,
   type ActiveVerificationTimerSnapshot,
 } from '../../services/verificationFlow';
+import {
+  focusFieldAndScroll,
+  handleSequentialFieldKeyDown,
+} from '../../lib/mobileFormNavigation';
 import { CenteredOrderModal } from './CenteredOrderModal';
 
 function formatCountdown(seconds: number | null): string {
@@ -336,7 +340,7 @@ export function QueueNumberModal({
       <MinimalCloseHeader onClose={onClose} />
 
       {isYourTurn ? (
-        <div className="px-6 pt-1 pb-6 text-center flex flex-col items-center">
+        <div className="px-4 min-[360px]:px-6 pt-1 pb-6 overflow-y-auto overscroll-contain text-center flex flex-col items-center">
           <div className="mb-3 flex items-center justify-center text-[#D90429]">
             <Users className="w-11 h-11" strokeWidth={2} />
           </div>
@@ -361,7 +365,7 @@ export function QueueNumberModal({
           )}
 
           <div
-            className={`w-full grid grid-cols-2 gap-3 ${
+            className={`w-full grid grid-cols-2 gap-2.5 min-[360px]:gap-3 ${
               canContinue ? 'mt-2.5' : ''
             }`}
           >
@@ -369,14 +373,14 @@ export function QueueNumberModal({
               href={supportHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
+              className="min-h-[44px] px-2.5 min-[360px]:px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-xs min-[360px]:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
             >
               Help
             </a>
             <button
               type="button"
               onClick={onAcknowledgeVerified}
-              className={`min-h-[44px] px-4 rounded-full font-display text-sm whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] px-2.5 min-[360px]:px-4 rounded-full font-display text-xs min-[360px]:text-sm whitespace-nowrap transition-colors ${
                 canContinue
                   ? 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
                   : 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
@@ -387,7 +391,7 @@ export function QueueNumberModal({
           </div>
         </div>
       ) : isStatusMode ? (
-        <div className="px-6 pt-2 pb-6 text-center flex flex-col items-center">
+        <div className="px-4 min-[360px]:px-6 pt-2 pb-6 overflow-y-auto overscroll-contain text-center flex flex-col items-center">
           {(productTitle || orderDisplayRef) && (
             <p className="text-[11px] font-semibold text-[#6B7280] truncate max-w-full mb-1.5 tabular-nums">
               {productTitle ? `${productTitle}` : ''}
@@ -409,7 +413,7 @@ export function QueueNumberModal({
             {queueNumberCaption}
           </p>
 
-          <div className="relative my-3.5 w-24 h-24 flex items-center justify-center">
+          <div className="relative my-3 w-24 h-24 flex items-center justify-center shrink-0">
             <span
               aria-hidden="true"
               className="somplay-coin-halo motion-reduce:animate-none pointer-events-none absolute inset-0 rounded-full"
@@ -429,19 +433,19 @@ export function QueueNumberModal({
             </button>
           )}
 
-          <div className="w-full grid grid-cols-2 gap-3 pt-1">
+          <div className="w-full grid grid-cols-2 gap-2.5 min-[360px]:gap-3 pt-1">
             <a
               href={supportHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
+              className="min-h-[44px] px-2.5 min-[360px]:px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-xs min-[360px]:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
             >
               Help
             </a>
             <button
               type="button"
               onClick={onAcknowledgeVerified}
-              className={`min-h-[44px] px-4 rounded-full font-display text-sm whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] px-2.5 min-[360px]:px-4 rounded-full font-display text-xs min-[360px]:text-sm whitespace-nowrap transition-colors ${
                 canContinue
                   ? 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
                   : 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
@@ -452,9 +456,9 @@ export function QueueNumberModal({
           </div>
         </div>
       ) : (
-        <div className="px-6 pt-3 pb-7 min-h-[372px] text-center flex flex-col items-center justify-between">
+        <div className="px-4 min-[360px]:px-6 pt-3 pb-6 min-h-[296px] sm:min-h-[360px] overflow-y-auto overscroll-contain text-center flex flex-col items-center justify-between">
           <div className="flex flex-col items-center">
-            <div className="w-13 h-13 rounded-full bg-emerald-50 border border-emerald-200 mb-5 flex items-center justify-center">
+            <div className="w-13 h-13 rounded-full bg-emerald-50 border border-emerald-200 mb-4 flex items-center justify-center">
               <Check className="w-6 h-6 text-[#16A34A]" strokeWidth={2.75} />
             </div>
 
@@ -464,12 +468,12 @@ export function QueueNumberModal({
             <p className="mt-2 text-sm text-[#4B5563]">Your Coin Number</p>
           </div>
 
-          <div className="relative my-5 w-28 h-28 flex items-center justify-center">
+          <div className="relative my-4 w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center shrink-0">
             <span
               aria-hidden="true"
               className="somplay-coin-halo motion-reduce:animate-none pointer-events-none absolute inset-0 rounded-full"
             />
-            <span className="relative z-10 font-display text-[48px] font-extrabold text-[#D90429] leading-none tracking-tight tabular-nums">
+            <span className="relative z-10 font-display text-[44px] sm:text-[48px] font-extrabold text-[#D90429] leading-none tracking-tight tabular-nums">
               {queuePos !== null ? queuePos : '—'}
             </span>
           </div>
@@ -485,19 +489,19 @@ export function QueueNumberModal({
               </button>
             )}
 
-            <div className="w-full grid grid-cols-2 gap-3">
+            <div className="w-full grid grid-cols-2 gap-2.5 min-[360px]:gap-3">
               <a
                 href={supportHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
+                className="min-h-[44px] px-2.5 min-[360px]:px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-xs min-[360px]:text-sm font-semibold text-[#111827] whitespace-nowrap inline-flex items-center justify-center transition-colors"
               >
                 Help
               </a>
               <button
                 type="button"
                 onClick={onAcknowledgeVerified}
-                className={`min-h-[44px] px-4 rounded-full font-display text-sm whitespace-nowrap transition-colors ${
+                className={`min-h-[44px] px-2.5 min-[360px]:px-4 rounded-full font-display text-xs min-[360px]:text-sm whitespace-nowrap transition-colors ${
                   showVerifiedContinue
                     ? 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
                     : 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
@@ -553,6 +557,8 @@ export function AccountDetailsModal({
   onSubmit,
 }: AccountDetailsModalProps) {
   const isLimitReached = attemptsRemaining <= 0;
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const playerIdInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <CenteredOrderModal
@@ -574,7 +580,7 @@ export function AccountDetailsModal({
       <form
         noValidate
         onSubmit={onSubmit}
-        className="px-6 pt-1 pb-6 flex flex-col items-center"
+        className="px-4 min-[360px]:px-6 pt-1 pb-6 flex flex-col items-center overflow-y-auto overscroll-contain"
       >
         <div className="mb-2.5 flex items-center justify-center text-[#D90429]">
           <User className="w-9 h-9" strokeWidth={2.2} />
@@ -606,14 +612,21 @@ export function AccountDetailsModal({
             <span className="sr-only">Email Address</span>
             <Mail className="w-4 h-4 text-[#6B7280] pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
+              ref={emailInputRef}
               type="email"
               autoFocus
               autoComplete="email"
+              enterKeyHint="next"
               disabled={submitting || isLimitReached}
               value={accountEmail}
               onChange={(e) => onChangeEmail(e.target.value)}
+              onKeyDown={(e) =>
+                handleSequentialFieldKeyDown(e, {
+                  nextTarget: playerIdInputRef.current,
+                })
+              }
               placeholder="Email Address"
-              className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] placeholder:text-[#6B7280] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+              className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
             />
           </label>
 
@@ -621,12 +634,14 @@ export function AccountDetailsModal({
             <span className="sr-only">Player ID</span>
             <Gamepad2 className="w-4 h-4 text-[#6B7280] pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
+              ref={playerIdInputRef}
               type="text"
+              enterKeyHint="done"
               disabled={submitting || isLimitReached}
               value={accountPlayerId}
               onChange={(e) => onChangePlayerId(e.target.value)}
               placeholder="Player ID"
-              className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] placeholder:text-[#6B7280] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+              className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
             />
           </label>
         </div>
@@ -1155,7 +1170,7 @@ export function VerificationCodeModal({
         disabled={submitting}
       />
 
-      <div className="px-6 pt-1 pb-6 space-y-4">
+      <div className="px-4 min-[360px]:px-6 pt-1 pb-6 space-y-4 overflow-y-auto overscroll-contain">
         <div className="text-center space-y-1">
           <div className="mx-auto mb-2 flex items-center justify-center text-[#D90429]">
             <KeyRound className="w-9 h-9" strokeWidth={2} />
@@ -1227,6 +1242,7 @@ export function VerificationCodeModal({
               inputMode="numeric"
               pattern="[0-9]*"
               autoComplete="one-time-code"
+              enterKeyHint="done"
               required
               autoFocus
               disabled={submitting || isStageTimerExpired}
@@ -1565,7 +1581,7 @@ export function ResubmitPaymentModal({
         </button>
       </div>
 
-      <div className="p-5 sm:p-6">
+      <div className="p-4 min-[360px]:p-5 sm:p-6 overflow-y-auto overscroll-contain">
         {availableWallets.length === 0 ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
@@ -1649,6 +1665,7 @@ export function ResubmitPaymentModal({
               <input
                 type="tel"
                 inputMode="tel"
+                enterKeyHint="done"
                 required
                 autoFocus
                 value={senderPhone}
@@ -1657,7 +1674,7 @@ export function ResubmitPaymentModal({
                   setLocalError(null);
                 }}
                 placeholder="e.g. 061xxxxxxx"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
 
@@ -1754,7 +1771,7 @@ export function OrderLookupModal({
         </button>
       </div>
 
-      <div className="p-5 sm:p-6">
+      <div className="p-4 min-[360px]:p-5 sm:p-6 overflow-y-auto overscroll-contain">
         {step === 'order_id' ? (
           <form onSubmit={onSubmitLookup} className="space-y-3.5">
             <label className="space-y-1.5 block">
@@ -1763,12 +1780,13 @@ export function OrderLookupModal({
               </span>
               <input
                 type="text"
+                enterKeyHint="search"
                 autoFocus
                 required
                 value={lookupRef}
                 onChange={(e) => onChangeLookupRef(e.target.value)}
                 placeholder="SHP-123456 or PRQ-123456"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
 
@@ -1819,11 +1837,12 @@ export function OrderLookupModal({
               <input
                 type="password"
                 autoComplete="off"
+                enterKeyHint="done"
                 autoFocus
                 value={manualTokenInput}
                 onChange={(e) => onChangeManualToken(e.target.value)}
                 placeholder="Paste guest access token (UUID)"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
 
@@ -1952,7 +1971,7 @@ export function SupportTicketModal({
         </button>
       </div>
 
-      <div className="p-5 sm:p-6">
+      <div className="p-4 min-[360px]:p-5 sm:p-6 overflow-y-auto overscroll-contain">
         {step === 'topic' ? (
           <div className="space-y-4">
             <div className="space-y-2">
@@ -2018,6 +2037,7 @@ export function SupportTicketModal({
                 type="text"
                 required
                 autoFocus
+                enterKeyHint="next"
                 maxLength={160}
                 value={supportSubject}
                 onChange={(e) => {
@@ -2025,7 +2045,7 @@ export function SupportTicketModal({
                   setLocalError(null);
                 }}
                 placeholder="Short summary of your issue"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
 
@@ -2061,6 +2081,7 @@ export function SupportTicketModal({
                 rows={4}
                 required
                 autoFocus
+                enterKeyHint="done"
                 maxLength={4000}
                 value={supportMessage}
                 onChange={(e) => {
@@ -2068,7 +2089,7 @@ export function SupportTicketModal({
                   setLocalError(null);
                 }}
                 placeholder="Describe how our support team can help..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
 
@@ -2147,7 +2168,7 @@ export function TicketReplyModal({
         </button>
       </div>
 
-      <form onSubmit={onSubmit} className="p-5 sm:p-6 space-y-4">
+      <form onSubmit={onSubmit} className="p-4 min-[360px]:p-5 sm:p-6 space-y-4 overflow-y-auto overscroll-contain">
         <label className="space-y-1.5 block">
           <span className="text-xs font-medium text-[#374151]">
             Your Message
@@ -2156,11 +2177,12 @@ export function TicketReplyModal({
             rows={3}
             required
             autoFocus
+            enterKeyHint="send"
             maxLength={2000}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder="Write your reply..."
-            className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.12] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
           />
         </label>
 
