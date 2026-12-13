@@ -80,7 +80,13 @@ import {
 import {
   DEFAULT_SETTINGS_BUNDLE,
   getStoreSettings,
+  subscribeToStoreSettings,
 } from '../../services/storeManagement';
+import {
+  getCheckoutFieldByKey,
+  getCheckoutFieldLabel,
+  normalizeCheckoutFormConfig,
+} from '../../lib/checkoutForm';
 import { STORE_WALLETS, type WalletId } from '../../services/storeOrders';
 import { formatUsdPrice } from '../../services/storeProducts';
 import type { StoreProduct, StoreSettingsBundle } from '../../types/database';
@@ -146,7 +152,8 @@ function formatShortTime(iso: string | null): string {
 
 function getStageSummary(
   bundle: CustomerOrderBundle,
-  isTimerExpired: boolean
+  isTimerExpired: boolean,
+  customLabels?: { emailLabel?: string; playerIdLabel?: string }
 ): {
   title: string;
   description: string;
@@ -287,10 +294,10 @@ function getStageSummary(
         };
       }
       return {
-        title: 'Submit Your Account Email & Player ID',
+        title: `Submit Your ${customLabels?.emailLabel || 'Account Email'} & ${customLabels?.playerIdLabel || 'Player ID'}`,
         description:
           shp.customer_status_note ||
-          'Enter the account email (and Player ID if applicable) so staff can verify the destination account.',
+          `Enter your ${customLabels?.emailLabel || 'account email'} (and ${customLabels?.playerIdLabel || 'Player ID'} if applicable) so staff can verify the destination account.`,
         tone: 'action',
       };
     case 'email_not_verified':
@@ -673,6 +680,20 @@ export function CustomerOrderTrackingModal({
     settings !== DEFAULT_SETTINGS_BUNDLE
       ? settings
       : (fallbackSettings ?? settings);
+  const checkoutFormConfig = useMemo(
+    () => normalizeCheckoutFormConfig(resolvedSettings.website_content),
+    [resolvedSettings.website_content]
+  );
+  const emailFieldConfig = useMemo(
+    () => getCheckoutFieldByKey(checkoutFormConfig, 'customer_email'),
+    [checkoutFormConfig]
+  );
+  const playerFieldConfig = useMemo(
+    () => getCheckoutFieldByKey(checkoutFormConfig, 'player_id'),
+    [checkoutFormConfig]
+  );
+  const resolvedEmailLabel = getCheckoutFieldLabel(emailFieldConfig);
+  const resolvedPlayerIdLabel = getCheckoutFieldLabel(playerFieldConfig);
 
   const availableWallets = useMemo(
     () =>
@@ -1401,13 +1422,18 @@ export function CustomerOrderTrackingModal({
       return;
     }
     let cancelled = false;
-    void getStoreSettings()
-      .then((loaded) => {
-        if (!cancelled) setFallbackSettings(loaded);
-      })
-      .catch(() => {});
+    const loadLatest = () => {
+      void getStoreSettings()
+        .then((loaded) => {
+          if (!cancelled) setFallbackSettings(loaded);
+        })
+        .catch(() => {});
+    };
+    loadLatest();
+    const unsub = subscribeToStoreSettings(loadLatest);
     return () => {
       cancelled = true;
+      unsub();
     };
   }, [open, settings]);
 
@@ -1753,7 +1779,10 @@ export function CustomerOrderTrackingModal({
   }, [open, bundle, verificationFlow.isVerificationExhausted, codeModalOpen, userId]);
 
   const stage = bundle
-    ? getStageSummary(bundle, timerState.isExpired)
+    ? getStageSummary(bundle, timerState.isExpired, {
+        emailLabel: resolvedEmailLabel,
+        playerIdLabel: resolvedPlayerIdLabel,
+      })
     : null;
   const hasRefundHistory = Boolean(
     bundle &&
@@ -1972,9 +2001,17 @@ export function CustomerOrderTrackingModal({
     setAccountFormError(null);
     setActionSuccess(null);
 
-    if (!isValidEmail(accountEmail)) {
+    const trimmedEmail = accountEmail.trim();
+    const trimmedPlayerId = accountPlayerId.trim();
+
+    if (!isValidEmail(trimmedEmail)) {
       setAccountModalOpen(false);
       setInvalidEmailModalOpen(true);
+      return;
+    }
+
+    if (!trimmedPlayerId) {
+      setAccountFormError(`Please enter ${resolvedPlayerIdLabel}.`);
       return;
     }
 
@@ -2002,8 +2039,8 @@ export function CustomerOrderTrackingModal({
           latestBundle = await submitCustomerShippingAccount({
             shippingOrderId: shp.id,
             accessToken: activeToken,
-            customerEmail: accountEmail,
-            playerId: accountPlayerId || null,
+            customerEmail: trimmedEmail,
+            playerId: trimmedPlayerId,
           });
           setBundle(latestBundle);
         } catch (err) {
@@ -3067,7 +3104,9 @@ export function CustomerOrderTrackingModal({
 
                 {bundle.shipping_order?.player_id?.trim() && (
                   <div className="py-2.5 flex items-start justify-between gap-4">
-                    <dt className="text-[#6B7280] shrink-0">Player ID</dt>
+                    <dt className="text-[#6B7280] shrink-0">
+                      {resolvedPlayerIdLabel}
+                    </dt>
                     <dd className="font-mono font-semibold text-[#111827] text-right tabular-nums break-all">
                       {bundle.shipping_order.player_id}
                     </dd>
@@ -3076,7 +3115,9 @@ export function CustomerOrderTrackingModal({
 
                 {bundle.shipping_order?.customer_email?.trim() && (
                   <div className="py-2.5 flex items-start justify-between gap-4">
-                    <dt className="text-[#6B7280] shrink-0">Linked Email</dt>
+                    <dt className="text-[#6B7280] shrink-0">
+                      {resolvedEmailLabel}
+                    </dt>
                     <dd className="font-medium text-[#111827] text-right break-all">
                       {bundle.shipping_order.customer_email}
                     </dd>
@@ -3207,8 +3248,12 @@ export function CustomerOrderTrackingModal({
           setAccountEmail(val);
           setAccountFormError(null);
         }}
-        onChangePlayerId={setAccountPlayerId}
+        onChangePlayerId={(val) => {
+          setAccountPlayerId(val);
+          setAccountFormError(null);
+        }}
         shippingOrder={bundle?.shipping_order ?? null}
+        checkoutFormConfig={checkoutFormConfig}
         attemptsUsed={verificationFlow.emailAttemptsUsed}
         attemptsRemaining={verificationFlow.emailAttemptsRemaining}
         hasCodeFailure={verificationFlow.hasCodeFailure}

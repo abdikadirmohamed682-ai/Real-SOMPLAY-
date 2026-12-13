@@ -114,7 +114,7 @@ export function HomePage({
   isOrdersModalOpen = false,
   commentCountDelta = null,
 }: HomePageProps) {
-  const { user, profile } = useAuth();
+  const { user, profile, isAdmin } = useAuth();
   const [internalTab, setInternalTab] = useState<HomeFeedTab>('community');
   const activeTab = controlledTab ?? internalTab;
   const [visitedTabs, setVisitedTabs] = useState<Set<HomeFeedTab>>(
@@ -753,7 +753,8 @@ export function HomePage({
   );
 
   const handleDeletePost = useCallback(async (postId: string) => {
-    await deletePost(postId);
+    const target = postsRef.current.find((p) => p.id === postId);
+    await deletePost(postId, { imageUrl: target?.image_url ?? null });
     setPosts((prev) => prev.filter((p) => p.id !== postId));
   }, []);
 
@@ -762,6 +763,7 @@ export function HomePage({
       <PostCard
         post={post}
         currentUserId={user?.id ?? null}
+        isAdmin={isAdmin}
         priority={index < 2}
         onOpenProfile={onOpenProfile}
         onToggleLike={handleToggleLike}
@@ -773,6 +775,7 @@ export function HomePage({
     ),
     [
       user,
+      isAdmin,
       onOpenProfile,
       handleToggleLike,
       handleToggleSave,

@@ -11,7 +11,7 @@ import type {
   Profile,
 } from '../types/database';
 import { PUBLIC_PROFILE_COLUMNS } from './profiles';
-import { uploadPostImage } from './storage';
+import { removePostImageByUrl, uploadPostImage } from './storage';
 import {
   MissingBackendFeatureError,
   REPOST_BACKEND_AVAILABLE,
@@ -664,10 +664,43 @@ export async function createPost(params: {
   return created;
 }
 
-export async function deletePost(postId: string): Promise<void> {
+export async function deletePost(
+  postId: string,
+  options?: { imageUrl?: string | null }
+): Promise<void> {
   const client = requireSupabase();
-  const { error } = await client.from('posts').delete().eq('id', postId);
-  if (error) throw error;
+  const { data, error } = await client
+    .from('posts')
+    .delete()
+    .eq('id', postId)
+    .select('id');
+
+  if (error) {
+    const code =
+      typeof (error as { code?: unknown }).code === 'string'
+        ? (error as { code: string }).code
+        : '';
+    if (code === '42501' || /row-level security/i.test(error.message ?? '')) {
+      throw new Error(
+        'Permission denied by Supabase RLS: deleting another user’s post requires the Admin delete-post policy (Migration 016).'
+      );
+    }
+    throw error;
+  }
+
+  if (!data || data.length === 0) {
+    throw new Error(
+      'Post was not deleted in Supabase. Deleting another user’s post requires the Admin delete-post RLS policy (Migration 016).'
+    );
+  }
+
+  if (options?.imageUrl) {
+    try {
+      await removePostImageByUrl(options.imageUrl);
+    } catch {
+      // Best-effort storage cleanup; another user's post-images folder may also require Admin storage policy in Migration 016
+    }
+  }
 }
 
 export async function togglePostLike(

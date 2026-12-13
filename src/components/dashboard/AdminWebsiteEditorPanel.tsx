@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { CenteredOrderModal } from '../coins/CenteredOrderModal';
 import { WhatsAppIcon } from '../coins/OrderFlowSubModals';
+import { normalizeCheckoutFormConfig } from '../../lib/checkoutForm';
 import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   removePaymentQrImage,
@@ -441,13 +442,32 @@ export function AdminWebsiteEditorPanel({
   };
 
   const updateWeb = (
-    key: keyof StoreSettingsBundle['website_content'],
+    key: Exclude<keyof StoreSettingsBundle['website_content'], 'checkout_form'>,
     value: string
   ) => {
-    setDraft((prev) => ({
-      ...prev,
-      website_content: { ...prev.website_content, [key]: value },
-    }));
+    setDraft((prev) => {
+      const nextWebsite = { ...prev.website_content, [key]: value };
+      if (key === 'email_field_label' || key === 'player_id_field_label') {
+        const normalizedForm = normalizeCheckoutFormConfig(prev.website_content);
+        const targetFieldKey =
+          key === 'email_field_label' ? 'customer_email' : 'player_id';
+        nextWebsite.checkout_form = {
+          ...normalizedForm,
+          fields: normalizedForm.fields.map((f) =>
+            f.key === targetFieldKey
+              ? {
+                  ...f,
+                  label: value,
+                }
+              : f
+          ),
+        };
+      }
+      return {
+        ...prev,
+        website_content: nextWebsite,
+      };
+    });
   };
 
   const updateWallet = (

@@ -91,7 +91,7 @@ export function ProfilePage({
   onOpenAuth,
   commentCountDelta = null,
 }: ProfilePageProps) {
-  const { user, profile: ownProfile, refreshProfile } = useAuth();
+  const { user, profile: ownProfile, isAdmin, refreshProfile } = useAuth();
   const isOwner = Boolean(user && targetUserId && user.id === targetUserId);
 
   const [profileData, setProfileData] = useState<Profile | null>(null);
@@ -102,6 +102,8 @@ export function ProfilePage({
   });
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
   const [posts, setPosts] = useState<PostWithRelations[]>([]);
+  const postsRef = useRef<PostWithRelations[]>(posts);
+  postsRef.current = posts;
   const [hasMorePosts, setHasMorePosts] = useState(false);
   const [loadingMorePosts, setLoadingMorePosts] = useState(false);
   const [isFollowing, setIsFollowing] = useState(false);
@@ -669,14 +671,20 @@ export function ProfilePage({
     [user, onRequireAuth, loadTabPosts]
   );
 
-  const handleDeletePost = useCallback(async (postId: string) => {
-    await deletePost(postId);
-    setPosts((prev) => prev.filter((p) => p.id !== postId));
-    setStats((prev) => ({
-      ...prev,
-      posts_count: Math.max(0, prev.posts_count - 1),
-    }));
-  }, []);
+  const handleDeletePost = useCallback(
+    async (postId: string) => {
+      const targetPost = postsRef.current.find((p) => p.id === postId);
+      await deletePost(postId, { imageUrl: targetPost?.image_url ?? null });
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      if (!targetPost || targetPost.author_id === targetUserId) {
+        setStats((prev) => ({
+          ...prev,
+          posts_count: Math.max(0, prev.posts_count - 1),
+        }));
+      }
+    },
+    [targetUserId]
+  );
 
   const mediaPosts = useMemo(
     () =>
@@ -696,6 +704,7 @@ export function ProfilePage({
       <PostCard
         post={post}
         currentUserId={user?.id ?? null}
+        isAdmin={isAdmin}
         priority={index < 2}
         onOpenProfile={onOpenProfile}
         onToggleLike={handleToggleLike}
@@ -704,11 +713,12 @@ export function ProfilePage({
         repostFeedback={repostFeedbackByPostId[post.id] ?? null}
         onOpenComments={onOpenComments}
         onVotePoll={handleVotePoll}
-        onDeletePost={isOwner ? handleDeletePost : undefined}
+        onDeletePost={isOwner || isAdmin ? handleDeletePost : undefined}
       />
     ),
     [
       user?.id,
+      isAdmin,
       onOpenProfile,
       handleToggleLike,
       handleToggleSave,

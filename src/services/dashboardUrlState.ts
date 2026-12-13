@@ -20,6 +20,7 @@ export type AdminUrlSection =
   | 'audit_logs'
   | 'analytics'
   | 'website_editor'
+  | 'checkout_form'
   | 'settings';
 
 export type EmployeeUrlTab =
@@ -47,6 +48,7 @@ export const VALID_ADMIN_SECTIONS: readonly AdminUrlSection[] = [
   'audit_logs',
   'analytics',
   'website_editor',
+  'checkout_form',
   'settings',
 ];
 

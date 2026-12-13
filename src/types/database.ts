@@ -151,6 +151,21 @@ export interface StoreConfigSettings {
   allow_guest_orders: boolean;
 }
 
+export type CheckoutFieldKey = 'customer_email' | 'player_id';
+
+export interface CheckoutFormFieldConfig {
+  key: CheckoutFieldKey;
+  label: string;
+  placeholder: string;
+  order: number;
+  visible: true;
+  required: true;
+}
+
+export interface CheckoutFormConfig {
+  fields: CheckoutFormFieldConfig[];
+}
+
 export interface WebsiteContentSettings {
   store_tab_label: string;
   discount_heading: string;
@@ -171,6 +186,7 @@ export interface WebsiteContentSettings {
   code_field_label: string;
   verify_button_label: string;
   refund_button_label: string;
+  checkout_form?: CheckoutFormConfig;
 }
 
 export interface StoreSettingsBundle {

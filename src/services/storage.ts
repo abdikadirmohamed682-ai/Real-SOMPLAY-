@@ -170,6 +170,29 @@ async function removeBucketObject(
   }
 }
 
+export const POST_IMAGES_BUCKET = 'post-images';
+
+export async function removePostImageByUrl(publicUrl: string): Promise<void> {
+  const fullPath = extractStoragePathFromPublicUrl(
+    publicUrl,
+    POST_IMAGES_BUCKET
+  );
+  if (!fullPath) return;
+
+  const pathsToRemove = [fullPath];
+  if (fullPath.includes('__full.')) {
+    pathsToRemove.push(fullPath.replace('__full.', '__thumb.'));
+  }
+
+  const client = requireSupabase();
+  const { error } = await client.storage
+    .from(POST_IMAGES_BUCKET)
+    .remove(pathsToRemove);
+  if (error && !/not found/i.test(error.message ?? '')) {
+    throw error;
+  }
+}
+
 export async function uploadTrainingPlayerImage(
   userId: string,
   file: File

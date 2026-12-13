@@ -29,7 +29,15 @@ import {
 } from '../../services/customerOrders';
 import { CUSTOMER_HELP_WHATSAPP_URL } from '../../services/storeManagement';
 import { STORE_WALLETS, type WalletId } from '../../services/storeOrders';
-import type { StoreSettingsBundle } from '../../types/database';
+import type {
+  CheckoutFormConfig,
+  StoreSettingsBundle,
+} from '../../types/database';
+import {
+  getCheckoutFieldLabel,
+  getCheckoutFieldPlaceholder,
+  normalizeCheckoutFormConfig,
+} from '../../lib/checkoutForm';
 import {
   MAX_ACCOUNT_DETAIL_SUBMISSIONS,
   MAX_CODE_ATTEMPTS,
@@ -528,6 +536,7 @@ interface AccountDetailsModalProps {
   onChangeEmail: (val: string) => void;
   onChangePlayerId: (val: string) => void;
   shippingOrder: CustomerShippingOrder | null;
+  checkoutFormConfig?: CheckoutFormConfig;
   attemptsUsed?: number;
   attemptsRemaining?: number;
   hasCodeFailure?: boolean;
@@ -546,6 +555,7 @@ export function AccountDetailsModal({
   onChangeEmail,
   onChangePlayerId,
   shippingOrder,
+  checkoutFormConfig,
   attemptsUsed = 0,
   attemptsRemaining = MAX_ACCOUNT_DETAIL_SUBMISSIONS,
   hasCodeFailure = false,
@@ -559,6 +569,10 @@ export function AccountDetailsModal({
   const isLimitReached = attemptsRemaining <= 0;
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const playerIdInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resolvedConfig = normalizeCheckoutFormConfig(
+    checkoutFormConfig ? { checkout_form: checkoutFormConfig } : undefined
+  );
 
   return (
     <CenteredOrderModal
@@ -607,43 +621,61 @@ export function AccountDetailsModal({
           </p>
         )}
 
-        <div className="w-full mt-4 space-y-2.5">
-          <label className="relative block">
-            <span className="sr-only">Email Address</span>
-            <Mail className="w-4 h-4 text-[#6B7280] pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              ref={emailInputRef}
-              type="email"
-              autoFocus
-              autoComplete="email"
-              enterKeyHint="next"
-              disabled={submitting || isLimitReached}
-              value={accountEmail}
-              onChange={(e) => onChangeEmail(e.target.value)}
-              onKeyDown={(e) =>
-                handleSequentialFieldKeyDown(e, {
-                  nextTarget: playerIdInputRef.current,
-                })
-              }
-              placeholder="Email Address"
-              className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
-            />
-          </label>
+        <div className="w-full mt-4 space-y-3">
+          {resolvedConfig.fields.map((field, index) => {
+            const isEmail = field.key === 'customer_email';
+            const labelText = getCheckoutFieldLabel(field);
+            const placeholderText = getCheckoutFieldPlaceholder(field);
+            const nextField = resolvedConfig.fields[index + 1];
+            const nextRef = nextField
+              ? nextField.key === 'customer_email'
+                ? emailInputRef
+                : playerIdInputRef
+              : null;
 
-          <label className="relative block">
-            <span className="sr-only">Player ID</span>
-            <Gamepad2 className="w-4 h-4 text-[#6B7280] pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              ref={playerIdInputRef}
-              type="text"
-              enterKeyHint="done"
-              disabled={submitting || isLimitReached}
-              value={accountPlayerId}
-              onChange={(e) => onChangePlayerId(e.target.value)}
-              placeholder="Player ID"
-              className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
-            />
-          </label>
+            return (
+              <div key={field.key} className="space-y-1">
+                <label className="flex items-center gap-1 text-xs font-semibold text-[#374151]">
+                  <span>{labelText}</span>
+                  <span aria-hidden="true" className="text-[#D90429]">
+                    *
+                  </span>
+                </label>
+
+                <div className="relative">
+                  {isEmail ? (
+                    <Mail className="w-4 h-4 text-[#6B7280] pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  ) : (
+                    <Gamepad2 className="w-4 h-4 text-[#6B7280] pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  )}
+                  <input
+                    ref={isEmail ? emailInputRef : playerIdInputRef}
+                    type={isEmail ? 'email' : 'text'}
+                    autoFocus={index === 0}
+                    autoComplete={isEmail ? 'email' : undefined}
+                    enterKeyHint={nextRef ? 'next' : 'done'}
+                    required
+                    disabled={submitting || isLimitReached}
+                    value={isEmail ? accountEmail : accountPlayerId}
+                    onChange={(e) =>
+                      isEmail
+                        ? onChangeEmail(e.target.value)
+                        : onChangePlayerId(e.target.value)
+                    }
+                    onKeyDown={(e) =>
+                      nextRef
+                        ? handleSequentialFieldKeyDown(e, {
+                            nextTarget: nextRef.current,
+                          })
+                        : undefined
+                    }
+                    placeholder={placeholderText}
+                    className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         {(error || isLimitReached) && (

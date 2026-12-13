@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  SlidersHorizontal,
   Truck,
   UserCheck,
   Users,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel';
 import { AdminAuditLogsPanel } from '../components/dashboard/AdminAuditLogsPanel';
+import { AdminCheckoutFormSettingsPanel } from '../components/dashboard/AdminCheckoutFormSettingsPanel';
 import { AdminEmployeesPanel } from '../components/dashboard/AdminEmployeesPanel';
 import { AdminWebsiteEditorPanel } from '../components/dashboard/AdminWebsiteEditorPanel';
 import { DashboardCharts } from '../components/dashboard/DashboardCharts';
@@ -122,6 +124,7 @@ const SIDEBAR_ITEMS: Array<{
   { id: 'audit_logs', label: 'Audit Logs', icon: History },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'website_editor', label: 'Website Editor', icon: Globe },
+  { id: 'checkout_form', label: 'Checkout Form Settings', icon: SlidersHorizontal },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -396,7 +399,9 @@ export function AdminDashboardPage({
         targetSection === 'add_product' ||
         targetSection === 'shipping_orders';
       const needsSettings =
-        targetSection === 'website_editor' || targetSection === 'settings';
+        targetSection === 'website_editor' ||
+        targetSection === 'checkout_form' ||
+        targetSection === 'settings';
 
       const fetchVisits =
         needsVisits && (forceReload || !loadedRef.current.visits);
@@ -613,7 +618,9 @@ export function AdminDashboardPage({
     const needsVisitsPoll = section === 'overview' || section === 'analytics';
     const needsEmployeesPoll = section === 'employees';
     const needsSettingsPoll =
-      section === 'website_editor' || section === 'settings';
+      section === 'website_editor' ||
+      section === 'checkout_form' ||
+      section === 'settings';
 
     if (!needsVisitsPoll && !needsEmployeesPoll && !needsSettingsPoll) {
       return;
@@ -1495,6 +1502,20 @@ export function AdminDashboardPage({
         {section === 'website_editor' && (
           <AdminWebsiteEditorPanel
             mode="website_editor"
+            userId={user.id}
+            isAdmin={isAdmin}
+            settings={settings}
+            settingsLoaded={settingsLoaded}
+            onSaved={(next) => {
+              setSettings(next);
+              setSettingsLoaded(true);
+            }}
+          />
+        )}
+
+        {/* 8B. CHECKOUT FORM SETTINGS */}
+        {section === 'checkout_form' && (
+          <AdminCheckoutFormSettingsPanel
             userId={user.id}
             isAdmin={isAdmin}
             settings={settings}

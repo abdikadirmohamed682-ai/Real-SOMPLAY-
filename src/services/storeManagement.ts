@@ -6,6 +6,10 @@ import {
   supabase,
 } from '../lib/supabase';
 import { createManagedRealtimeSubscription } from './dashboardRealtime';
+import {
+  DEFAULT_CHECKOUT_FORM_CONFIG,
+  normalizeCheckoutFormConfig,
+} from '../lib/checkoutForm';
 import type {
   EmployeeAccount,
   PaymentConfigSettings,
@@ -125,6 +129,7 @@ export const DEFAULT_WEBSITE_CONTENT: WebsiteContentSettings = {
   code_field_label: 'Enter verification code',
   verify_button_label: 'Verify',
   refund_button_label: 'Refund',
+  checkout_form: DEFAULT_CHECKOUT_FORM_CONFIG,
 };
 
 export const DEFAULT_SETTINGS_BUNDLE: StoreSettingsBundle = {
@@ -255,10 +260,16 @@ function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
       qr_image_path: String(paymentRaw?.qr_image_path ?? '').trim(),
       qr_enabled: Boolean(paymentRaw?.qr_enabled ?? false),
     },
-    website_content: {
-      ...DEFAULT_WEBSITE_CONTENT,
-      ...((raw.website_content as Partial<WebsiteContentSettings>) ?? {}),
-    },
+    website_content: (() => {
+      const mergedWebsite: WebsiteContentSettings = {
+        ...DEFAULT_WEBSITE_CONTENT,
+        ...((raw.website_content as Partial<WebsiteContentSettings>) ?? {}),
+      };
+      return {
+        ...mergedWebsite,
+        checkout_form: normalizeCheckoutFormConfig(mergedWebsite),
+      };
+    })(),
     updated_at: String(raw.updated_at ?? ''),
   };
 }
@@ -448,10 +459,16 @@ export async function saveStoreSettings(
     qr_image_path: cleanQrImageUrl ? cleanQrImagePath : '',
   };
 
+  const normalizedWebsite: WebsiteContentSettings = {
+    ...DEFAULT_WEBSITE_CONTENT,
+    ...bundle.website_content,
+    checkout_form: normalizeCheckoutFormConfig(bundle.website_content),
+  };
+
   const { data, error } = await client.rpc('admin_save_store_settings', {
     p_store_settings: normalizedStore,
     p_payment_settings: normalizedPayment,
-    p_website_content: bundle.website_content,
+    p_website_content: normalizedWebsite,
   });
 
   if (error) throw error;

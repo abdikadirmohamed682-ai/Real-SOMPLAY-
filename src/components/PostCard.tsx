@@ -23,6 +23,7 @@ import { LazyImage } from './LazyImage';
 interface PostCardProps {
   post: PostWithRelations;
   currentUserId: string | null;
+  isAdmin?: boolean;
   priority?: boolean;
   onOpenProfile: (userId: string) => void;
   onToggleLike: (post: PostWithRelations) => Promise<void>;
@@ -37,6 +38,7 @@ interface PostCardProps {
 export const PostCard = memo(function PostCard({
   post,
   currentUserId,
+  isAdmin = false,
   priority = false,
   onOpenProfile,
   onToggleLike,
@@ -52,7 +54,9 @@ export const PostCard = memo(function PostCard({
   const [imageError, setImageError] = useState(false);
   const [viewerImageUrl, setViewerImageUrl] = useState<string | null>(null);
   const [votingOptionId, setVotingOptionId] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleCloseViewer = useCallback(() => {
     setViewerImageUrl(null);
@@ -64,6 +68,7 @@ export const PostCard = memo(function PostCard({
   );
 
   const isOwner = Boolean(currentUserId && post.author_id === currentUserId);
+  const canDelete = Boolean((isOwner || isAdmin) && onDeletePost);
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}/?post=${post.id}`;
@@ -98,16 +103,42 @@ export const PostCard = memo(function PostCard({
     }
   };
 
-  const handleDelete = async () => {
+  const handleRequestDelete = () => {
+    if (!canDelete || deleting) return;
+    setMenuOpen(false);
+    setDeleteError(null);
+    setConfirmDeleteOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
     if (!onDeletePost || deleting) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       await onDeletePost(post.id);
+      setConfirmDeleteOpen(false);
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to delete this post right now.'
+      );
     } finally {
       setDeleting(false);
-      setMenuOpen(false);
     }
   };
+
+  useEffect(() => {
+    if (!confirmDeleteOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleting) {
+        e.stopPropagation();
+        setConfirmDeleteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [confirmDeleteOpen, deleting]);
 
   const highestVotes = useMemo(
     () =>
@@ -195,15 +226,15 @@ export const PostCard = memo(function PostCard({
                     <Link2 className="w-4 h-4 text-[#6B7280]" />
                     <span>Copy link</span>
                   </button>
-                  {isOwner && onDeletePost && (
+                  {canDelete && (
                     <button
                       type="button"
                       disabled={deleting}
-                      onClick={() => void handleDelete()}
+                      onClick={handleRequestDelete}
                       className="w-full px-3.5 py-2.5 text-left text-sm text-[#D90429] hover:bg-red-50 flex items-center gap-2.5 disabled:opacity-50"
                     >
                       <Trash2 className="w-4 h-4" />
-                      <span>{deleting ? 'Deleting...' : 'Delete post'}</span>
+                      <span>Delete post</span>
                     </button>
                   )}
                 </div>
@@ -495,6 +526,88 @@ export const PostCard = memo(function PostCard({
         authorUsername={post.author.username}
         onClose={handleCloseViewer}
       />
+
+      {confirmDeleteOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed vv-overlay z-[100] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`delete-post-title-${post.id}`}
+            onClick={() => {
+              if (!deleting) setConfirmDeleteOpen(false);
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[360px] bg-white rounded-2xl border border-black/[0.08] shadow-[0_24px_60px_rgba(0,0,0,0.2)] p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-full bg-red-50 border border-red-200 flex items-center justify-center text-[#D90429] shrink-0">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3
+                      id={`delete-post-title-${post.id}`}
+                      className="font-display text-base font-bold text-[#111827]"
+                    >
+                      Delete post?
+                    </h3>
+                    <p className="text-xs text-[#6B7280]">
+                      @{post.author.username}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmDeleteOpen(false)}
+                  aria-label="Close"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] disabled:opacity-50"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs text-[#4B5563] leading-relaxed">
+                {isAdmin && !isOwner
+                  ? 'As an administrator, you are about to permanently delete this post along with its comments, likes, and poll data. This action cannot be undone.'
+                  : 'Are you sure you want to permanently delete this post? This action cannot be undone.'}
+              </p>
+
+              {deleteError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs text-[#B91C1C]"
+                >
+                  {deleteError}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmDeleteOpen(false)}
+                  className="flex-1 min-h-[42px] rounded-full border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] disabled:opacity-50 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="flex-1 min-h-[42px] rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white font-display font-bold text-xs shadow-[0_2px_8px_rgba(217,4,41,0.22)] transition-colors"
+                >
+                  {deleting ? 'Deleting...' : 'Delete post'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 });
