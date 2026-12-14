@@ -13,6 +13,11 @@ import {
 import { SomplayLogo } from './components/SomplayLogo';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import {
+  LanguageProvider,
+  useCustomerI18n,
+  useLanguage,
+} from './context/LanguageContext';
+import {
   StaffNotificationsProvider,
   useStaffNotifications,
 } from './context/StaffNotificationsContext';
@@ -161,6 +166,7 @@ const DesktopRightPanel = memo(function DesktopRightPanel({
   onNavigateFriends: () => void;
 }) {
   const { user } = useAuth();
+  const { tc } = useCustomerI18n();
   const [friends, setFriends] = useState<EligibleFriend[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
   const [isDesktopXl, setIsDesktopXl] = useState(() =>
@@ -214,7 +220,13 @@ const DesktopRightPanel = memo(function DesktopRightPanel({
               Friend Requests
             </p>
             <p className="text-xs text-[#6B7280] tabular-nums">
-              {pendingCount} pending {pendingCount === 1 ? 'request' : 'requests'}
+              {tc('desktopPendingRequests', {
+                count: pendingCount,
+                noun:
+                  pendingCount === 1
+                    ? tc('desktopPendingRequestSingular')
+                    : tc('desktopPendingRequestPlural'),
+              })}
             </p>
           </div>
           <span className="min-w-[24px] h-6 px-2 rounded-full bg-[#D90429] text-white text-xs font-bold tabular-nums flex items-center justify-center">
@@ -336,6 +348,8 @@ function MainShell({
   onCancelPendingPurchase,
 }: MainShellProps) {
   const { user, isTrainingStaff, isAdmin, isEmployee, isStaffActive } = useAuth();
+  const { setActiveScope } = useLanguage();
+  const { lang: customerLang, tc } = useCustomerI18n();
   const { hasStaffAccess, unreadNotificationsCount: staffUnreadCount } =
     useStaffNotifications();
   const [initialPlayerId] = useState<string | null>(() => getPlayerIdFromUrl());
@@ -522,19 +536,22 @@ function MainShell({
       });
       onSetPendingPurchase(intent);
       setAuthPrompt({
-        reason: buildPurchaseAuthReason(input.product),
+        reason: buildPurchaseAuthReason(input.product, customerLang),
         initialStep: 'choose',
       });
     },
-    [onSetPendingPurchase]
+    [onSetPendingPurchase, customerLang]
   );
 
-  const openDirectAuth = useCallback((step: 'login' | 'signup') => {
-    setAuthPrompt({
-      reason: 'access your personal SOMPLAY account',
-      initialStep: step,
-    });
-  }, []);
+  const openDirectAuth = useCallback(
+    (step: 'login' | 'signup') => {
+      setAuthPrompt({
+        reason: tc('authReasonAccessAccount'),
+        initialStep: step,
+      });
+    },
+    [tc]
+  );
 
   useEffect(() => {
     const handlePopState = () => {
@@ -636,7 +653,7 @@ function MainShell({
   const handleNavigate = useCallback(
     (nextRoute: AppRoute) => {
       if (nextRoute === 'create' && !user) {
-        requireAuth('create and publish posts', () => {
+        requireAuth(tc('authReasonCreatePost'), () => {
           setCreateFocusImage(false);
           setRoute('create');
         });
@@ -687,6 +704,7 @@ function MainShell({
       isAdmin,
       isStaffActive,
       requireAuth,
+      tc,
       handleOpenAdminCenter,
       handleOpenEmployeeCenter,
     ]
@@ -710,7 +728,7 @@ function MainShell({
   const handleOpenCreate = useCallback(
     (focusImage = false) => {
       if (!user) {
-        requireAuth('create and publish posts', () => {
+        requireAuth(tc('authReasonCreatePost'), () => {
           setCreateFocusImage(focusImage);
           setRoute('create');
         });
@@ -719,13 +737,13 @@ function MainShell({
       setCreateFocusImage(focusImage);
       setRoute('create');
     },
-    [user, requireAuth]
+    [user, requireAuth, tc]
   );
 
   const handleStartMessage = useCallback(
     async (targetUser: Profile) => {
       if (!user) {
-        requireAuth('send private messages', async () => {
+        requireAuth(tc('authReasonMessages'), async () => {
           const convId = await getOrCreateDirectConversation(targetUser.id);
           setSelectedConversationId(convId);
           setRoute('messages');
@@ -736,28 +754,22 @@ function MainShell({
       setSelectedConversationId(convId);
       setRoute('messages');
     },
-    [user, requireAuth]
+    [user, requireAuth, tc]
   );
 
   const handleOpenNotifications = useCallback(() => {
     if (!user) {
-      requireAuth('view your notifications', () => {
+      requireAuth(tc('authReasonNotifications'), () => {
         setNotificationsOpen(true);
       });
       return;
     }
     setNotificationsOpen(true);
-  }, [user, requireAuth]);
+  }, [user, requireAuth, tc]);
 
   const handleOpenSettings = useCallback(() => {
-    if (!user) {
-      requireAuth('access account settings', () => {
-        setSettingsOpen(true);
-      });
-      return;
-    }
     setSettingsOpen(true);
-  }, [user, requireAuth]);
+  }, []);
 
   const handleOpenSearch = useCallback(() => setSearchOpen(true), []);
   const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
@@ -825,6 +837,21 @@ function MainShell({
     route === 'admin_dashboard' ||
     route === 'employee_dashboard' ||
     route === 'coins_packs_admin';
+
+  useEffect(() => {
+    if (route === 'admin_dashboard') {
+      setActiveScope('admin');
+    } else if (route === 'employee_dashboard') {
+      setActiveScope('employee');
+    } else if (
+      route === 'coins_packs_admin' ||
+      route === 'player_training_admin'
+    ) {
+      setActiveScope(isAdmin ? 'admin' : 'employee');
+    } else {
+      setActiveScope('customer');
+    }
+  }, [route, isAdmin, setActiveScope]);
 
   const navActiveRoute: AppRoute =
     route === 'player_detail' ||
@@ -1054,7 +1081,7 @@ function MainShell({
 
       {(searchOpen ||
         (notificationsOpen && Boolean(user)) ||
-        (settingsOpen && Boolean(user)) ||
+        settingsOpen ||
         hasOpenedOrdersModal ||
         Boolean(activeCommentPost) ||
         Boolean(authPrompt)) && (
@@ -1077,7 +1104,7 @@ function MainShell({
             />
           )}
 
-          {settingsOpen && user && (
+          {settingsOpen && (
             <SettingsModal onClose={() => setSettingsOpen(false)} />
           )}
 
@@ -1179,6 +1206,21 @@ function AppGate({
     refreshProfile,
     logout,
   } = useAuth();
+  const { setActiveScope } = useLanguage();
+  const { tc } = useCustomerI18n();
+
+  const isInGateScreen =
+    loading ||
+    (Boolean(user) && profileLoading) ||
+    isPasswordRecovery ||
+    (Boolean(user) && !profile) ||
+    (Boolean(user) && requiresProfileSetup);
+
+  useEffect(() => {
+    if (isInGateScreen) {
+      setActiveScope('customer');
+    }
+  }, [isInGateScreen, setActiveScope]);
 
   const hadUserRef = useRef(Boolean(user));
   useEffect(() => {
@@ -1192,7 +1234,7 @@ function AppGate({
     return (
       <div className="min-h-[100dvh] w-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-3">
         <SomplayLogo />
-        <p className="text-xs text-[#6B7280]">Loading SOMPLAY...</p>
+        <p className="text-xs text-[#6B7280]">{tc('loadingApp')}</p>
       </div>
     );
   }
@@ -1203,7 +1245,7 @@ function AppGate({
         fallback={
           <div className="min-h-[100dvh] w-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-3">
             <SomplayLogo />
-            <p className="text-xs text-[#6B7280]">Loading SOMPLAY...</p>
+            <p className="text-xs text-[#6B7280]">{tc('loadingApp')}</p>
           </div>
         }
       >
@@ -1221,11 +1263,10 @@ function AppGate({
           </div>
           <div className="space-y-1">
             <h1 className="font-display text-lg font-bold text-[#111827]">
-              Unable to load your profile
+              {tc('desktopLoadProfileErrorTitle')}
             </h1>
             <p className="text-xs text-[#6B7280] leading-relaxed">
-              {profileError ||
-                'Check your connection and retry to continue into SOMPLAY.'}
+              {profileError || tc('desktopLoadProfileErrorBody')}
             </p>
           </div>
           <div className="flex items-center gap-2.5">
@@ -1255,7 +1296,7 @@ function AppGate({
         fallback={
           <div className="min-h-[100dvh] w-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-3">
             <SomplayLogo />
-            <p className="text-xs text-[#6B7280]">Loading profile setup...</p>
+            <p className="text-xs text-[#6B7280]">{tc('loadingProfileSetup')}</p>
           </div>
         }
       >
@@ -1296,14 +1337,16 @@ export default function App() {
 
   return (
     <AuthProvider>
-      <StaffNotificationsProvider>
-        <AppGate
-          pendingPurchase={pendingPurchase}
-          onSetPendingPurchase={setPendingPurchase}
-          onConsumePendingPurchase={handleConsumePendingPurchase}
-          onClearPendingPurchase={handleClearPendingPurchase}
-        />
-      </StaffNotificationsProvider>
+      <LanguageProvider>
+        <StaffNotificationsProvider>
+          <AppGate
+            pendingPurchase={pendingPurchase}
+            onSetPendingPurchase={setPendingPurchase}
+            onConsumePendingPurchase={handleConsumePendingPurchase}
+            onClearPendingPurchase={handleClearPendingPurchase}
+          />
+        </StaffNotificationsProvider>
+      </LanguageProvider>
     </AuthProvider>
   );
 }

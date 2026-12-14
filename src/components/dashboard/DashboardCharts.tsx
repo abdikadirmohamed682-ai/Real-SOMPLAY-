@@ -1,3 +1,4 @@
+import { useDashboardI18n } from '../../context/LanguageContext';
 import { formatUsdPrice } from '../../services/storeProducts';
 import type { UnifiedOrderMetricRow } from '../../services/unifiedOrderMetrics';
 import type { SiteVisitRecord } from '../../types/database';
@@ -8,7 +9,10 @@ interface DailyBucket {
   value: number;
 }
 
-function getRecentDays(days = 7): Array<{ date: string; label: string }> {
+function getRecentDays(
+  days = 7,
+  locale = 'en-US'
+): Array<{ date: string; label: string }> {
   const result: Array<{ date: string; label: string }> = [];
   const now = new Date();
   for (let i = days - 1; i >= 0; i--) {
@@ -16,7 +20,7 @@ function getRecentDays(days = 7): Array<{ date: string; label: string }> {
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i)
     );
     const iso = d.toISOString().slice(0, 10);
-    const label = d.toLocaleDateString('en-US', {
+    const label = d.toLocaleDateString([locale], {
       month: 'short',
       day: 'numeric',
       timeZone: 'UTC',
@@ -102,7 +106,8 @@ export function DashboardCharts({
   orders: UnifiedOrderMetricRow[];
   visits: SiteVisitRecord[];
 }) {
-  const days = getRecentDays(7);
+  const { td, locale } = useDashboardI18n();
+  const days = getRecentDays(7, locale);
 
   const visitorBuckets: DailyBucket[] = days.map((d) => ({
     ...d,
@@ -139,40 +144,65 @@ export function DashboardCharts({
 
   const totalOrders = orders.length;
   const distribution = [
-    { label: 'Completed', count: completedCount, color: '#16A34A' },
-    { label: 'Pending / Active', count: pendingCount, color: '#F59E0B' },
-    { label: 'Refund Requested', count: refundRequestedCount, color: '#EA580C' },
-    { label: 'Confirmed Refunded', count: refundCompletedCount, color: '#D90429' },
-    { label: 'Failed / Cancelled', count: failedCount, color: '#6B7280' },
+    {
+      key: 'completed',
+      label: td('chartStatusCompleted'),
+      count: completedCount,
+      color: '#16A34A',
+    },
+    {
+      key: 'pending',
+      label: td('chartStatusPendingActive'),
+      count: pendingCount,
+      color: '#F59E0B',
+    },
+    {
+      key: 'refund_requested',
+      label: td('chartStatusRefundRequested'),
+      count: refundRequestedCount,
+      color: '#EA580C',
+    },
+    {
+      key: 'refund_completed',
+      label: td('chartStatusConfirmedRefunded'),
+      count: refundCompletedCount,
+      color: '#D90429',
+    },
+    {
+      key: 'failed',
+      label: td('chartStatusFailedCancelled'),
+      count: failedCount,
+      color: '#6B7280',
+    },
   ];
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
       <MiniBarChart
-        title="Visitor Activity"
-        subtitle="Unique daily store visitors (last 7 days)"
+        title={td('chartVisitorActivityTitle')}
+        subtitle={td('chartVisitorActivitySubtitle')}
         buckets={visitorBuckets}
         formatValue={(v) => String(Math.round(v))}
         barColor="#111827"
-        emptyText="No visitor activity recorded yet."
+        emptyText={td('chartVisitorActivityEmpty')}
       />
 
       <MiniBarChart
-        title="Daily Orders"
-        subtitle="Customer orders created (last 7 days)"
+        title={td('chartDailyOrdersTitle')}
+        subtitle={td('chartDailyOrdersSubtitle')}
         buckets={orderBuckets}
         formatValue={(v) => String(Math.round(v))}
         barColor="#D90429"
-        emptyText="No daily orders recorded yet."
+        emptyText={td('chartDailyOrdersEmpty')}
       />
 
       <MiniBarChart
-        title="Revenue Over Time"
-        subtitle="Completed order revenue (last 7 days)"
+        title={td('chartRevenueOverTimeTitle')}
+        subtitle={td('chartRevenueOverTimeSubtitle')}
         buckets={revenueBuckets}
         formatValue={(v) => formatUsdPrice(v)}
         barColor="#16A34A"
-        emptyText="No completed order revenue recorded yet."
+        emptyText={td('chartRevenueOverTimeEmpty')}
       />
 
       {/* Order Status Distribution */}
@@ -180,27 +210,27 @@ export function DashboardCharts({
         <div className="flex items-baseline justify-between gap-2">
           <div>
             <h3 className="font-display text-sm font-bold text-[#111827]">
-              Order Status Distribution
+              {td('chartStatusDistTitle')}
             </h3>
             <p className="text-[11px] text-[#6B7280]">
-              Breakdown across all persisted orders
+              {td('chartStatusDistSubtitle')}
             </p>
           </div>
           <span className="font-display text-sm font-extrabold text-[#111827] tabular-nums">
-            {totalOrders} total
+            {td('chartTotalLabel', { total: totalOrders })}
           </span>
         </div>
 
         {totalOrders === 0 ? (
           <div className="h-32 rounded-xl bg-[#F9FAFB] border border-dashed border-black/[0.08] flex items-center justify-center text-xs text-[#6B7280] px-4 text-center">
-            No orders placed yet.
+            {td('chartStatusDistEmpty')}
           </div>
         ) : (
           <div className="space-y-2.5 pt-1">
             {distribution.map((row) => {
               const pct = totalOrders > 0 ? (row.count / totalOrders) * 100 : 0;
               return (
-                <div key={row.label} className="space-y-1">
+                <div key={row.key} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-[#374151]">
                       {row.label}

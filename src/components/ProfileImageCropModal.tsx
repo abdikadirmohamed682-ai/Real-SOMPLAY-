@@ -10,6 +10,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { canvasToOptimizedBlob } from '../lib/imageUtils';
+import { useCustomerI18n } from '../context/LanguageContext';
 
 export interface ProfileCropConfirmResult {
   croppedFile: File;
@@ -64,6 +65,7 @@ export function ProfileImageCropModal({
   onCancel,
   onConfirm,
 }: ProfileImageCropModalProps) {
+  const { t } = useCustomerI18n();
   const frameRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(
@@ -392,7 +394,7 @@ export function ProfileImageCropModal({
       canvas.height = outH;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        throw new Error('Unable to initialize image cropper.');
+        throw new Error(t('cropUnableToInit'));
       }
 
       ctx.fillStyle = '#FFFFFF';
@@ -413,9 +415,7 @@ export function ProfileImageCropModal({
 
       const { blob, mimeType, ext } = await canvasToOptimizedBlob(canvas, 0.85);
       if (blob.size > 5 * 1024 * 1024) {
-        throw new Error(
-          'Cropped image exceeds 5 MB limit. Try zooming or another image.'
-        );
+        throw new Error(t('cropSizeError'));
       }
 
       const baseName =
@@ -427,9 +427,7 @@ export function ProfileImageCropModal({
 
       onConfirm({ croppedFile, previewUrl });
     } catch (err) {
-      setCropError(
-        err instanceof Error ? err.message : 'Unable to crop image. Try again.'
-      );
+      setCropError(err instanceof Error ? err.message : t('cropGenericFailed'));
     } finally {
       setExporting(false);
     }
@@ -470,7 +468,7 @@ export function ProfileImageCropModal({
               Crop Profile Picture
             </h2>
             <p className="text-[11px] text-[#6B7280] truncate">
-              Fixed circular frame · Drag and zoom to fit
+              {t('profileCropSubtitle')}
             </p>
           </div>
           <button
@@ -501,11 +499,7 @@ export function ProfileImageCropModal({
                 src={sourceUrl}
                 alt="Avatar crop preview"
                 onLoad={handleImageLoad}
-                onError={() =>
-                  setCropError(
-                    'Unable to read this image. Please choose a JPEG, PNG, WebP, or GIF file.'
-                  )
-                }
+                onError={() => setCropError(t('cropUnableToRead'))}
                 draggable={false}
                 style={
                   naturalSize
@@ -538,7 +532,7 @@ export function ProfileImageCropModal({
 
         <div className="p-4 space-y-3.5 bg-white overflow-y-auto">
           <div className="flex items-center justify-between gap-2 text-xs text-[#6B7280]">
-            <span>Drag to move · Pinch or slide to zoom</span>
+            <span>{t('cropDragPinchHint')}</span>
             <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"

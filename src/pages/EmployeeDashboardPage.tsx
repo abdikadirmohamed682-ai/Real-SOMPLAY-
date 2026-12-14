@@ -10,6 +10,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Square,
@@ -17,6 +18,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel';
+import { DashboardLanguageSelectorCard } from '../components/dashboard/DashboardLanguageSelectorCard';
 import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
 import { RefundRequestsPanel } from '../components/dashboard/RefundRequestsPanel';
 import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel';
@@ -24,6 +26,7 @@ import { StaffNotificationCenterView } from '../components/dashboard/StaffNotifi
 import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
+import { useDashboardI18n } from '../context/LanguageContext';
 import { useStaffNotifications } from '../context/StaffNotificationsContext';
 import {
   createCoalescedAsyncRunner,
@@ -69,6 +72,7 @@ export function EmployeeDashboardPage({
   notificationCenterLaunchNonce = 0,
 }: EmployeeDashboardPageProps) {
   const { user, profile, isAdmin, isEmployee, isStaffActive } = useAuth();
+  const { dir, locale, td } = useDashboardI18n('employee');
   const {
     permissions,
     domainAccess,
@@ -352,13 +356,13 @@ export function EmployeeDashboardPage({
         }
       } catch (err) {
         setError(
-          toReadableOrderError(err, 'Unable to load employee dashboard data.')
+          toReadableOrderError(err, td('empErrLoadData'))
         );
       } finally {
         setLoading(false);
       }
     },
-    [user, hasAccess, canAccessProducts, refreshAllAuthorizedQueues]
+    [user, hasAccess, canAccessProducts, refreshAllAuthorizedQueues, td]
   );
 
   useEffect(() => {
@@ -537,25 +541,25 @@ export function EmployeeDashboardPage({
 
   if (!hasAccess) {
     return (
-      <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-8">
+      <div dir={dir} className="w-full flex-1 flex flex-col px-3 md:px-0 py-8">
         <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-3 max-w-md mx-auto">
           <ShieldAlert className="w-10 h-10 text-[#D90429] mx-auto" />
           <h1 className="font-display text-lg font-bold text-[#111827]">
-            Employee Access Denied
+            {td('empAccessDeniedTitle')}
           </h1>
           <p className="text-xs text-[#6B7280] leading-relaxed">
             {!user
-              ? 'Please sign in with an active staff account to access the Employee Dashboard.'
+              ? td('empAccessDeniedSignIn')
               : !isStaffActive
-                ? 'Your staff account is currently deactivated by the administrator.'
-                : 'Your account does not have Employee permissions.'}
+                ? td('empAccessDeniedDeactivated')
+                : td('empAccessDeniedNoPerms')}
           </p>
           <button
             type="button"
             onClick={onBack}
             className="min-h-[40px] px-5 rounded-full bg-[#D90429] text-white text-xs font-bold"
           >
-            Back to SOMPLAY
+            {td('adminBackSomplayBtn')}
           </button>
         </div>
       </div>
@@ -569,7 +573,7 @@ export function EmployeeDashboardPage({
       await clockInStaff();
       await refreshWorkSessions();
     } catch (err) {
-      setError(toReadableOrderError(err, 'Unable to clock in.'));
+      setError(toReadableOrderError(err, td('empErrClockIn')));
     } finally {
       setClockBusy(false);
     }
@@ -582,7 +586,7 @@ export function EmployeeDashboardPage({
       await clockOutStaff();
       await refreshWorkSessions();
     } catch (err) {
-      setError(toReadableOrderError(err, 'Unable to clock out.'));
+      setError(toReadableOrderError(err, td('empErrClockOut')));
     } finally {
       setClockBusy(false);
     }
@@ -620,12 +624,12 @@ export function EmployeeDashboardPage({
     label: string;
     icon: typeof ShieldCheck;
   }> = [
-    { id: 'notifications', label: 'Notifications', icon: Inbox },
+    { id: 'notifications', label: td('employeeTabNotifications'), icon: Inbox },
     ...(canAccessPayment
       ? [
           {
             id: 'payment_queue' as const,
-            label: 'Payment Queue',
+            label: td('adminSidebarPaymentQueue'),
             icon: ShieldCheck,
           },
         ]
@@ -634,7 +638,7 @@ export function EmployeeDashboardPage({
       ? [
           {
             id: 'shipping_queue' as const,
-            label: 'Shipping Queue',
+            label: td('adminSidebarShippingQueue'),
             icon: Truck,
           },
         ]
@@ -643,7 +647,7 @@ export function EmployeeDashboardPage({
       ? [
           {
             id: 'refunds' as const,
-            label: 'Refund Requests',
+            label: td('employeeTabRefunds'),
             icon: RotateCcw,
           },
         ]
@@ -652,7 +656,7 @@ export function EmployeeDashboardPage({
       ? [
           {
             id: 'support' as const,
-            label: 'Support Tickets',
+            label: td('adminSectionSupport'),
             icon: MessageSquare,
           },
         ]
@@ -661,21 +665,22 @@ export function EmployeeDashboardPage({
       ? [
           {
             id: 'products' as const,
-            label: 'Products',
+            label: td('employeeTabProducts'),
             icon: Package,
           },
         ]
       : []),
-    { id: 'performance', label: 'My Performance', icon: Award },
+    { id: 'performance', label: td('employeeTabPerformance'), icon: Award },
     ...(canAccessLegacy
       ? [
           {
             id: 'legacy_orders' as const,
-            label: 'Legacy Archive',
+            label: td('coinsTabLegacy'),
             icon: Archive,
           },
         ]
       : []),
+    { id: 'settings', label: td('employeeTabSettings'), icon: Settings },
   ];
 
   const badgeCountByTab: Partial<Record<EmployeeTab, number>> = {
@@ -688,25 +693,30 @@ export function EmployeeDashboardPage({
   };
 
   return (
-    <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4">
+    <div
+      dir={dir}
+      className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4"
+    >
       {/* Header */}
       <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            aria-label="Back to store"
+            aria-label={td('backToStore')}
             className="min-h-[38px] min-w-[38px] rounded-xl hover:bg-[#F3F4F6] text-[#111827] flex items-center justify-center shrink-0"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5 rtl:rotate-180" />
           </button>
           <div className="min-w-0">
             <h1 className="font-display text-base sm:text-lg font-bold text-[#111827] truncate">
-              Employee Dashboard
+              {td('empDeskTitle')}
             </h1>
             <p className="text-[11px] text-[#6B7280] truncate">
               {profile?.full_name || profile?.username} ·{' '}
-              {activeSession ? 'On Shift (Clocked In)' : 'Off Shift'}
+              {activeSession
+                ? td('empOnShiftClockedIn')
+                : td('employeeOffShift')}
             </p>
           </div>
         </div>
@@ -725,11 +735,11 @@ export function EmployeeDashboardPage({
                 <Square className="w-3.5 h-3.5 fill-current" />
               )}
               <span>
-                Clock Out (
-                {formatDurationMs(
-                  nowMs - new Date(activeSession.clock_in).getTime()
-                )}
-                )
+                {td('empClockOutDuration', {
+                  duration: formatDurationMs(
+                    nowMs - new Date(activeSession.clock_in).getTime()
+                  ),
+                })}
               </span>
             </button>
           ) : (
@@ -744,14 +754,14 @@ export function EmployeeDashboardPage({
               ) : (
                 <Play className="w-3.5 h-3.5 fill-current" />
               )}
-              <span>Clock In</span>
+              <span>{td('employeeClockIn')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => void loadTabDependencies(activeTab, true)}
-            aria-label="Refresh"
+            aria-label={td('refresh')}
             className="min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center"
           >
             <RefreshCw
@@ -775,8 +785,8 @@ export function EmployeeDashboardPage({
           )}
           <span>
             {realtimeState === 'offline'
-              ? 'Connection offline — live updates will resume automatically when back online.'
-              : 'Reconnecting live updates...'}
+              ? td('coinsOfflineBanner')
+              : td('coinsReconnectingBanner')}
           </span>
         </div>
       )}
@@ -829,7 +839,7 @@ export function EmployeeDashboardPage({
         <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-2">
           <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
           <p className="text-xs text-[#6B7280]">
-            Verifying staff permissions...
+            {td('empVerifyingPerms')}
           </p>
         </div>
       )}
@@ -839,20 +849,19 @@ export function EmployeeDashboardPage({
           <ShieldAlert className="w-9 h-9 text-[#D90429] mx-auto" />
           <div className="space-y-1">
             <h2 className="font-display text-base font-bold text-[#111827]">
-              Access Not Authorized
+              {td('empAccessNotAuthTitle')}
             </h2>
             <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
-              Your staff account does not have permission to open{' '}
               {selectedRecordId ? (
                 <>
-                  request{' '}
-                  <span className="font-mono font-semibold text-[#111827]">
+                  {td('empAccessDeniedSectionPrefix')}
+                  <span dir="ltr" className="font-mono font-semibold text-[#111827]">
                     {selectedRecordId}
-                  </span>{' '}
-                  in this section.
+                  </span>
+                  {td('empAccessDeniedSectionSuffix')}
                 </>
               ) : (
-                'this section.'
+                td('empAccessDeniedSectionOnly')
               )}
             </p>
           </div>
@@ -862,8 +871,8 @@ export function EmployeeDashboardPage({
               onClick={() => selectTab('notifications')}
               className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Notification Center</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('empBackToNotifCenter')}</span>
             </button>
           </div>
         </div>
@@ -996,27 +1005,33 @@ export function EmployeeDashboardPage({
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
-              <p className="text-[11px] text-[#6B7280] truncate">Completed Today</p>
+              <p className="text-[11px] text-[#6B7280] truncate">
+                {td('empKpiCompletedToday')}
+              </p>
               <p className="font-display text-xl font-extrabold text-[#16A34A] mt-1 tabular-nums">
                 {completedToday}
               </p>
             </div>
             <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
-              <p className="text-[11px] text-[#6B7280] truncate">Pending Assigned</p>
+              <p className="text-[11px] text-[#6B7280] truncate">
+                {td('empKpiPendingAssigned')}
+              </p>
               <p className="font-display text-xl font-extrabold text-[#111827] mt-1 tabular-nums">
                 {myPendingCount}
               </p>
             </div>
             <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
               <p className="text-[11px] text-[#6B7280] truncate">
-                Failed / Refunded
+                {td('empKpiFailedRefunded')}
               </p>
               <p className="font-display text-xl font-extrabold text-[#D90429] mt-1 tabular-nums">
                 {myUnsuccessfulCount}
               </p>
             </div>
             <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
-              <p className="text-[11px] text-[#6B7280] truncate">Recorded Hours</p>
+              <p className="text-[11px] text-[#6B7280] truncate">
+                {td('empKpiRecordedHours')}
+              </p>
               <p className="font-display text-xl font-extrabold text-[#111827] mt-1 tabular-nums">
                 {formatDurationMs(totalWorkedMs)}
               </p>
@@ -1026,12 +1041,11 @@ export function EmployeeDashboardPage({
           {/* Shift History */}
           <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
             <h2 className="font-display text-sm font-bold text-[#111827]">
-              Recorded Work Shifts
+              {td('empRecordedShiftsTitle')}
             </h2>
             {sessions.length === 0 ? (
               <p className="text-xs text-[#6B7280]">
-                No shifts recorded yet. Press Clock In when you begin your
-                shift.
+                {td('empNoShiftsRecordedHint')}
               </p>
             ) : (
               <div className="space-y-2">
@@ -1047,18 +1061,18 @@ export function EmployeeDashboardPage({
                     >
                       <div>
                         <p className="font-semibold text-[#111827]">
-                          {new Date(s.clock_in).toLocaleDateString()} ·{' '}
-                          {new Date(s.clock_in).toLocaleTimeString([], {
+                          {new Date(s.clock_in).toLocaleDateString(locale)} ·{' '}
+                          {new Date(s.clock_in).toLocaleTimeString(locale, {
                             hour: '2-digit',
                             minute: '2-digit',
                           })}{' '}
                           –{' '}
                           {s.clock_out
-                            ? new Date(s.clock_out).toLocaleTimeString([], {
+                            ? new Date(s.clock_out).toLocaleTimeString(locale, {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               })
-                            : 'Active'}
+                            : td('empShiftActiveBadge')}
                         </p>
                       </div>
                       <span className="font-mono font-bold text-[#111827]">
@@ -1074,10 +1088,12 @@ export function EmployeeDashboardPage({
           {/* Activity Log */}
           <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
             <h2 className="font-display text-sm font-bold text-[#111827]">
-              My Activity History
+              {td('empMyActivityTitle')}
             </h2>
             {myEvents.length === 0 ? (
-              <p className="text-xs text-[#6B7280]">No order actions yet.</p>
+              <p className="text-xs text-[#6B7280]">
+                {td('empNoOrderActionsYet')}
+              </p>
             ) : (
               <div className="space-y-1.5 max-h-64 overflow-y-auto">
                 {myEvents.slice(0, 30).map((ev) => (
@@ -1086,14 +1102,17 @@ export function EmployeeDashboardPage({
                     className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5 border-b border-black/[0.05] last:border-0"
                   >
                     <span>
-                      <span className="font-mono font-bold text-[#111827]">
+                      <span
+                        dir="ltr"
+                        className="font-mono font-bold text-[#111827]"
+                      >
                         {ev.order_id}
                       </span>{' '}
                       · {ev.action.replace(/_/g, ' ')}
                       {ev.to_status ? ` (${ev.to_status})` : ''}
                     </span>
                     <span className="text-[11px] text-[#6B7280] shrink-0">
-                      {new Date(ev.created_at).toLocaleString()}
+                      {new Date(ev.created_at).toLocaleString(locale)}
                     </span>
                   </div>
                 ))}
@@ -1101,6 +1120,10 @@ export function EmployeeDashboardPage({
             )}
           </div>
         </div>
+      )}
+
+      {permissionsLoaded && isCurrentTabAuthorized && activeTab === 'settings' && (
+        <DashboardLanguageSelectorCard scope="employee" />
       )}
     </div>
   );

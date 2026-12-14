@@ -7,6 +7,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { UsernameCheckStatus } from '../hooks/useUsernameAvailability';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH } from '../lib/username';
 
 interface UsernameFieldProps {
@@ -40,6 +41,7 @@ export function UsernameField({
   enterKeyHint = 'next',
   onKeyDown,
 }: UsernameFieldProps) {
+  const { t } = useCustomerI18n();
   const isNegative = status === 'invalid' || status === 'taken';
   const isPositive = status === 'available' || status === 'unchanged';
 
@@ -124,7 +126,7 @@ export function UsernameField({
       <div id={`${id}-feedback`} aria-live="polite" className="min-h-[18px]">
         {status === 'idle' && (
           <p className="text-[11px] text-[#6B7280]">
-            3–30 characters: lowercase letters, numbers, and underscores (_).
+            {t('usernameRuleHint')}
           </p>
         )}
 
@@ -175,7 +177,7 @@ export function UsernameField({
       {status === 'taken' && (loadingSuggestions || suggestions.length > 0) && (
         <div className="pt-1 space-y-2">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#374151]">
-            <span>Available suggestions</span>
+            <span>{t('usernameSuggestionsHeading')}</span>
             {loadingSuggestions && (
               <Loader2 className="w-3 h-3 animate-spin text-[#6B7280]" />
             )}

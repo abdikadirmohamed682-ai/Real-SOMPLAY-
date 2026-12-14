@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { formatPresenceLabel } from '../lib/formatters';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -34,6 +35,7 @@ export function FriendsPage({
   onRequireAuth,
 }: FriendsPageProps) {
   const { user } = useAuth();
+  const { t } = useCustomerI18n();
   const [overview, setOverview] = useState<FriendsOverview | null>(null);
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [error, setError] = useState<string | null>(null);
@@ -62,12 +64,12 @@ export function FriendsPage({
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to load friends.'
+        err instanceof Error ? err.message : t('friendsLoadFailed')
       );
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, t]);
 
   useEffect(() => {
     void loadOverview();
@@ -84,7 +86,7 @@ export function FriendsPage({
       await loadOverview();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to respond to request.'
+        err instanceof Error ? err.message : t('friendsRespondFailed')
       );
     } finally {
       setBusyId(null);
@@ -99,7 +101,7 @@ export function FriendsPage({
       await loadOverview();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to cancel request.'
+        err instanceof Error ? err.message : t('friendsCancelFailed')
       );
     } finally {
       setBusyId(null);
@@ -135,12 +137,12 @@ export function FriendsPage({
               Your Friends
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Log in to see players you follow back or chat with privately.
+              {t('friendsGuestDesc')}
             </p>
           </div>
           <button
             type="button"
-            onClick={() => onRequireAuth('view your friends')}
+            onClick={() => onRequireAuth(t('authReasonViewFriends'))}
             className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-semibold shrink-0 transition-colors"
           >
             Log In
@@ -164,10 +166,13 @@ export function FriendsPage({
                       Friend Requests
                     </p>
                     <p className="text-xs text-[#6B7280] tabular-nums">
-                      {incomingCount}{' '}
-                      {incomingCount === 1
-                        ? 'pending request'
-                        : 'pending requests'}
+                      {t('friendsPendingCount', {
+                        count: incomingCount,
+                        noun:
+                          incomingCount === 1
+                            ? t('desktopPendingRequestSingular')
+                            : t('desktopPendingRequestPlural'),
+                      })}
                     </p>
                   </div>
                 </div>
@@ -210,7 +215,7 @@ export function FriendsPage({
                               {sender.username}
                             </p>
                             <p className="text-xs text-[#6B7280] truncate">
-                              Sent a friend request
+                              {t('friendsSentYouRequest')}
                             </p>
                           </div>
                         </button>
@@ -316,11 +321,10 @@ export function FriendsPage({
                   <Users className="w-5 h-5" />
                 </div>
                 <p className="text-sm font-semibold text-[#111827]">
-                  No friends yet
+                  {t('friendsListEmpty')}
                 </p>
                 <p className="text-xs text-[#6B7280]">
-                  Players appear here when you follow each other or exchange
-                  private messages.
+                  {t('friendsEmptyDesc')}
                 </p>
               </div>
             ) : (

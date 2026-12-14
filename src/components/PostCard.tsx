@@ -14,6 +14,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { formatCompactCount, formatRelativeTime } from '../lib/formatters';
 import { getFeedPostThumbnailUrl } from '../lib/imageUtils';
 import type { PostWithRelations } from '../types/database';
@@ -49,6 +50,7 @@ export const PostCard = memo(function PostCard({
   onToggleRepost,
   repostFeedback = null,
 }: PostCardProps) {
+  const { t } = useCustomerI18n();
   const [menuOpen, setMenuOpen] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [imageError, setImageError] = useState(false);
@@ -121,7 +123,7 @@ export const PostCard = memo(function PostCard({
       setDeleteError(
         err instanceof Error && err.message.trim()
           ? err.message
-          : 'Unable to delete this post right now.'
+          : t('postDeleteFailed')
       );
     } finally {
       setDeleting(false);
@@ -270,7 +272,7 @@ export const PostCard = memo(function PostCard({
               {imageError ? (
                 <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-[#6B7280]">
                   <ImageOff className="w-6 h-6" />
-                  <span className="text-xs">Image unavailable</span>
+                  <span className="text-xs">{t('postImageUnavailable')}</span>
                 </div>
               ) : (
                 <button
@@ -401,9 +403,9 @@ export const PostCard = memo(function PostCard({
               {post.poll.total_votes}{' '}
               {post.poll.total_votes === 1 ? 'vote' : 'votes'}
               {!currentUserId
-                ? ' · Log in to vote'
+                ? ` · ${t('postPollLoginHint')}`
                 : !post.poll.user_voted_option_id
-                  ? ' · Tap an option to vote'
+                  ? ` · ${t('postPollTapHint')}`
                   : ''}
             </p>
           </div>
@@ -573,8 +575,8 @@ export const PostCard = memo(function PostCard({
 
               <p className="text-xs text-[#4B5563] leading-relaxed">
                 {isAdmin && !isOwner
-                  ? 'As an administrator, you are about to permanently delete this post along with its comments, likes, and poll data. This action cannot be undone.'
-                  : 'Are you sure you want to permanently delete this post? This action cannot be undone.'}
+                  ? t('postDeleteAdminConfirm')
+                  : t('postDeleteConfirm')}
               </p>
 
               {deleteError && (
@@ -625,6 +627,7 @@ function PostImageLightbox({
   authorUsername,
   onClose,
 }: PostImageLightboxProps) {
+  const { t } = useCustomerI18n();
   const [renderedUrl, setRenderedUrl] = useState<string | null>(imageUrl);
   const [visible, setVisible] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
@@ -802,7 +805,7 @@ function PostImageLightbox({
         >
           <ImageOff className="w-7 h-7 text-white/70" />
           <p className="text-sm font-medium">
-            Unable to load full-resolution image
+            {t('postLightboxError')}
           </p>
         </div>
       ) : (

@@ -9,6 +9,8 @@ import {
   ShoppingBag,
   Truck,
 } from 'lucide-react';
+import { useDashboardI18n } from '../../context/LanguageContext';
+import type { DashboardMessageKey } from '../../i18n/dashboard';
 import {
   formatBadgeCount,
   formatShortTimestamp,
@@ -38,34 +40,34 @@ interface StaffNotificationCenterViewProps {
 const DOMAIN_META: Record<
   StaffOperationalDomain,
   {
-    adminLabel: string;
-    employeeLabel: string;
+    adminLabelKey: DashboardMessageKey;
+    employeeLabelKey: DashboardMessageKey;
     icon: typeof ShieldCheck;
   }
 > = {
   payment: {
-    adminLabel: 'Payment Queue',
-    employeeLabel: 'Payment Queue',
+    adminLabelKey: 'notifSectionPayment',
+    employeeLabelKey: 'notifSectionPayment',
     icon: ShieldCheck,
   },
   shipping: {
-    adminLabel: 'Shipping Queue',
-    employeeLabel: 'Shipping Queue',
+    adminLabelKey: 'notifSectionShipping',
+    employeeLabelKey: 'notifSectionShipping',
     icon: Truck,
   },
   refund: {
-    adminLabel: 'Refund Requests',
-    employeeLabel: 'Refund Requests',
+    adminLabelKey: 'notifSectionRefund',
+    employeeLabelKey: 'notifSectionRefund',
     icon: RotateCcw,
   },
   support: {
-    adminLabel: 'Support Tickets',
-    employeeLabel: 'Support Tickets',
+    adminLabelKey: 'notifSectionSupport',
+    employeeLabelKey: 'notifSectionSupport',
     icon: MessageSquare,
   },
   legacy: {
-    adminLabel: 'Orders (Legacy)',
-    employeeLabel: 'Legacy Archive',
+    adminLabelKey: 'adminSectionOrdersLegacy',
+    employeeLabelKey: 'notifSectionLegacy',
     icon: ShoppingBag,
   },
 };
@@ -81,6 +83,8 @@ export function StaffNotificationCenterView({
   onMarkAllRead,
   onOpenSecondaryOverview,
 }: StaffNotificationCenterViewProps) {
+  const { td, locale } = useDashboardI18n(mode);
+
   const unreadCount = notifications.reduce(
     (acc, item) => acc + (readIds.has(item.id) ? 0 : 1),
     0
@@ -94,6 +98,30 @@ export function StaffNotificationCenterView({
     ...(access.canLegacy ? (['legacy'] as const) : []),
   ];
 
+  const headerSubtitle =
+    unreadCount > 0
+      ? td('notifHeaderSubtitleUnread', {
+          unreadCount,
+          unreadWord:
+            unreadCount === 1
+              ? td('notifUnreadWordSingular')
+              : td('notifUnreadWordPlural'),
+          totalCount: notifications.length,
+          alertWord:
+            notifications.length === 1
+              ? td('notifAlertWordSingular')
+              : td('notifAlertWordPlural'),
+        })
+      : notifications.length > 0
+        ? td('notifHeaderSubtitleReviewed', {
+            totalCount: notifications.length,
+            itemWord:
+              notifications.length === 1
+                ? td('notifItemWordSingular')
+                : td('notifItemWordPlural'),
+          })
+        : td('notifHeaderSubtitleCaughtUp');
+
   return (
     <div className="space-y-4">
       {/* Header Bar */}
@@ -104,23 +132,9 @@ export function StaffNotificationCenterView({
           </div>
           <div className="min-w-0">
             <h2 className="font-display text-base font-extrabold text-[#111827] truncate">
-              {mode === 'admin'
-                ? 'Administrator Notification Center'
-                : 'Employee Notification Center'}
+              {mode === 'admin' ? td('notifHeaderAdmin') : td('notifHeaderStaff')}
             </h2>
-            <p className="text-xs text-[#6B7280]">
-              {unreadCount > 0
-                ? `${unreadCount} unread notification${
-                    unreadCount === 1 ? '' : 's'
-                  } · ${notifications.length} active operational alert${
-                    notifications.length === 1 ? '' : 's'
-                  }`
-                : notifications.length > 0
-                  ? `All unread alerts reviewed · ${notifications.length} active operational item${
-                      notifications.length === 1 ? '' : 's'
-                    }`
-                  : 'All caught up — no outstanding operational alerts right now.'}
-            </p>
+            <p className="text-xs text-[#6B7280]">{headerSubtitle}</p>
           </div>
         </div>
 
@@ -132,7 +146,7 @@ export function StaffNotificationCenterView({
               className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 transition-colors"
             >
               <CheckCheck className="w-3.5 h-3.5 text-[#D90429]" />
-              <span>Mark all read</span>
+              <span>{td('notifMarkAllReadLower')}</span>
             </button>
           )}
           <button
@@ -141,7 +155,11 @@ export function StaffNotificationCenterView({
             className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 transition-colors"
           >
             <LayoutDashboard className="w-3.5 h-3.5" />
-            <span>{mode === 'admin' ? 'Overview' : 'My Performance'}</span>
+            <span>
+              {mode === 'admin'
+                ? td('notifOverviewBtn')
+                : td('notifMyPerformanceBtn')}
+            </span>
           </button>
         </div>
       </div>
@@ -159,13 +177,15 @@ export function StaffNotificationCenterView({
                 key={domain}
                 type="button"
                 onClick={() => onOpenDomain(domain)}
-                className="bg-white rounded-2xl border border-black/[0.06] hover:border-[#D90429]/40 hover:bg-[#FAFAFB] p-3 text-left transition-colors flex items-center justify-between gap-2 min-w-0"
+                className="bg-white rounded-2xl border border-black/[0.06] hover:border-[#D90429]/40 hover:bg-[#FAFAFB] p-3 text-start transition-colors flex items-center justify-between gap-2 min-w-0"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[#6B7280]">
                     <Icon className="w-3.5 h-3.5 text-[#D90429] shrink-0" />
                     <span className="text-[11px] font-semibold truncate">
-                      {mode === 'admin' ? meta.adminLabel : meta.employeeLabel}
+                      {mode === 'admin'
+                        ? td(meta.adminLabelKey)
+                        : td(meta.employeeLabelKey)}
                     </span>
                   </div>
                   <p className="font-display text-lg font-extrabold text-[#111827] mt-1 tabular-nums">
@@ -177,7 +197,7 @@ export function StaffNotificationCenterView({
                     {badgeText}
                   </span>
                 ) : (
-                  <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                  <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0 rtl:rotate-180" />
                 )}
               </button>
             );
@@ -189,21 +209,21 @@ export function StaffNotificationCenterView({
       <div className="bg-white rounded-2xl border border-black/[0.06] overflow-hidden">
         <div className="px-4 py-3 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-bold text-[#111827]">
-            Operational Notifications ({notifications.length})
+            {td('notifOperationalListTitle', { count: notifications.length })}
           </p>
           <span className="text-[11px] text-[#6B7280]">
-            Click any notification to open full request details
+            {td('notifClickOpenHint')}
           </span>
         </div>
 
         {notifications.length === 0 ? (
           <div className="p-8 text-center space-y-2">
             <Inbox className="w-9 h-9 text-[#9CA3AF] mx-auto" />
-            <p className="text-sm font-bold text-[#111827]">All caught up</p>
+            <p className="text-sm font-bold text-[#111827]">
+              {td('notifAllCaughtUpTitle')}
+            </p>
             <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-              New payment verification requests, shipping updates, code
-              submissions, support tickets, and authorized alerts will appear here
-              automatically in real time.
+              {td('notifAllCaughtUpBody')}
             </p>
           </div>
         ) : (
@@ -216,7 +236,7 @@ export function StaffNotificationCenterView({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectNotification(item)}
-                  className={`w-full text-left px-4 py-3.5 transition-colors flex items-start gap-3 ${
+                  className={`w-full text-start px-4 py-3.5 transition-colors flex items-start gap-3 ${
                     isUnread
                       ? 'bg-[#D90429]/[0.03] hover:bg-[#D90429]/[0.06]'
                       : 'bg-white hover:bg-[#FAFAFB] opacity-80'
@@ -227,7 +247,7 @@ export function StaffNotificationCenterView({
                     {isUnread && (
                       <span
                         aria-hidden="true"
-                        className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-[#D90429] ring-2 ring-white"
+                        className="absolute -top-1 -end-1 w-2.5 h-2.5 rounded-full bg-[#D90429] ring-2 ring-white"
                       />
                     )}
                   </div>
@@ -242,37 +262,42 @@ export function StaffNotificationCenterView({
                               : 'font-semibold text-[#374151]'
                           }`}
                         >
-                          {item.title}
+                          {item.titleKey ? td(item.titleKey) : item.title}
                         </span>
                         <span className="px-1.5 py-0.5 rounded bg-[#F3F4F6] text-[10px] font-semibold text-[#374151]">
-                          {item.sectionLabel}
+                          {item.sectionKey
+                            ? td(item.sectionKey)
+                            : item.sectionLabel}
                         </span>
                         {item.priority === 'urgent' && (
                           <span className="px-1.5 py-0.5 rounded bg-red-100 text-[#B91C1C] text-[10px] font-extrabold uppercase">
-                            Urgent
+                            {td('notifUrgentBadge')}
                           </span>
                         )}
                         {item.priority === 'high' && (
                           <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase">
-                            Priority
+                            {td('notifPriorityBadge')}
                           </span>
                         )}
                         {isUnread && (
                           <span className="px-1.5 py-0.5 rounded bg-[#D90429] text-white text-[9.5px] font-bold uppercase">
-                            New
+                            {td('notifNewBadge')}
                           </span>
                         )}
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[11px] text-[#6B7280] tabular-nums">
-                          {formatShortTimestamp(item.timestamp)}
+                          {formatShortTimestamp(item.timestamp, locale)}
                         </span>
-                        <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                        <ChevronRight className="w-4 h-4 text-[#9CA3AF] rtl:rotate-180" />
                       </div>
                     </div>
 
-                    <p className="text-xs text-[#4B5563] mt-0.5 truncate">
+                    <p
+                      dir="ltr"
+                      className="text-xs text-[#4B5563] mt-0.5 truncate rtl:text-right"
+                    >
                       {item.description}
                     </p>
                   </div>

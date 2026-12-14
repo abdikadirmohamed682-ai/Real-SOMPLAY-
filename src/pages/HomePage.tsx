@@ -5,6 +5,7 @@ import { TabSectionLoadingFallback } from '../components/LoadingFallback';
 import { PostCard } from '../components/PostCard';
 import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 
 const CoinsPacksSection = lazy(() =>
   import('../components/coins/CoinsPacksSection').then((m) => ({
@@ -115,6 +116,7 @@ export function HomePage({
   commentCountDelta = null,
 }: HomePageProps) {
   const { user, profile, isAdmin } = useAuth();
+  const { t } = useCustomerI18n();
   const [internalTab, setInternalTab] = useState<HomeFeedTab>('community');
   const activeTab = controlledTab ?? internalTab;
   const [visitedTabs, setVisitedTabs] = useState<Set<HomeFeedTab>>(
@@ -323,14 +325,14 @@ export function HomePage({
         };
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Unable to load community feed.'
+          err instanceof Error ? err.message : t('homeFeedLoadFailed')
         );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [user?.id]
+    [user?.id, t]
   );
 
   const handleLoadMorePosts = useCallback(async () => {
@@ -360,13 +362,13 @@ export function HomePage({
       setHasMorePosts(page.hasMore);
     } catch (err) {
       setLoadMoreError(
-        err instanceof Error ? err.message : 'Unable to load more posts.'
+        err instanceof Error ? err.message : t('homeFeedLoadMoreFailed')
       );
     } finally {
       loadingMoreRef.current = false;
       setLoadingMorePosts(false);
     }
-  }, [hasMorePosts, loadingMorePosts, user?.id]);
+  }, [hasMorePosts, loadingMorePosts, user?.id, t]);
 
   const applyPendingNewPosts = useCallback(
     async (idsToFetch: string[], scrollToTop = false) => {
@@ -656,7 +658,7 @@ export function HomePage({
   const handleToggleLike = useCallback(
     async (post: PostWithRelations) => {
       if (!user) {
-        onRequireAuth('like posts', async (authedUserId) => {
+        onRequireAuth(t('authReasonLikePost'), async (authedUserId) => {
           await togglePostLike(post.id, authedUserId, false);
           void refreshSinglePost(post.id, authedUserId);
         });
@@ -683,13 +685,13 @@ export function HomePage({
         );
       }
     },
-    [user, onRequireAuth, refreshSinglePost]
+    [user, onRequireAuth, refreshSinglePost, t]
   );
 
   const handleToggleSave = useCallback(
     async (post: PostWithRelations) => {
       if (!user) {
-        onRequireAuth('save posts', async (authedUserId) => {
+        onRequireAuth(t('authReasonSavePost'), async (authedUserId) => {
           await toggleSavePost(post.id, authedUserId, false);
           void refreshSinglePost(post.id, authedUserId);
         });
@@ -710,13 +712,13 @@ export function HomePage({
         );
       }
     },
-    [user, onRequireAuth, refreshSinglePost]
+    [user, onRequireAuth, refreshSinglePost, t]
   );
 
   const handleVotePoll = useCallback(
     async (postId: string, pollId: string, optionId: string) => {
       if (!user) {
-        onRequireAuth('vote in polls', async (authedUserId) => {
+        onRequireAuth(t('authReasonVotePoll'), async (authedUserId) => {
           recentLocalPollVotesRef.current.set(pollId, Date.now());
           await voteOnPoll(pollId, optionId, authedUserId);
           void refreshSinglePost(postId, authedUserId);
@@ -749,7 +751,7 @@ export function HomePage({
         })
       );
     },
-    [user, onRequireAuth, refreshSinglePost]
+    [user, onRequireAuth, refreshSinglePost, t]
   );
 
   const handleDeletePost = useCallback(async (postId: string) => {
@@ -841,7 +843,7 @@ export function HomePage({
               onClick={() =>
                 profile
                   ? onOpenProfile(profile.id)
-                  : onRequireAuth('access your profile')
+                  : onRequireAuth(t('authReasonAccessProfile'))
               }
               className="shrink-0"
               aria-label={profile ? 'Open your profile' : 'Log in'}
@@ -858,7 +860,7 @@ export function HomePage({
               onClick={() => onOpenCreate(false)}
               className="flex-1 min-h-[42px] px-4 rounded-full bg-[#F3F4F6] hover:bg-[#ECEEF1] text-left text-sm text-[#6B7280] transition-colors truncate"
             >
-              What&rsquo;s on your mind?
+              {t('homeComposerPlaceholder')}
             </button>
 
             <button
@@ -909,8 +911,7 @@ export function HomePage({
                 Community Feed is Empty
               </h2>
               <p className="text-sm text-[#6B7280] max-w-sm mx-auto">
-                Be the first player to share a squad, match update, or tactical
-                poll with the SOMPLAY community.
+                {t('homeFeedEmptyBody')}
               </p>
               <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
                 <button
@@ -982,7 +983,7 @@ export function HomePage({
                   </button>
                 ) : (
                   <p className="py-2 text-xs text-[#6B7280]">
-                    You&rsquo;re all caught up
+                    {t('homeFeedCaughtUp')}
                   </p>
                 )}
               </div>

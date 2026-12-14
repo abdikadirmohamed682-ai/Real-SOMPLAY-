@@ -1,7 +1,9 @@
 import { AlertTriangle, Database } from 'lucide-react';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { missingSupabaseVars } from '../lib/supabase';
 
 export function SupabaseSetupBanner() {
+  const { t } = useCustomerI18n();
   if (missingSupabaseVars.length === 0) return null;
 
   return (
@@ -18,9 +20,7 @@ export function SupabaseSetupBanner() {
             Supabase Configuration Required
           </h3>
           <p className="text-xs leading-relaxed text-[#4B5563]">
-            Authentication, posts, media uploads, friendships, and real-time
-            messaging require a connected Supabase project. Set these
-            environment variables before signing in:
+            {t('supabaseBannerDesc')}
           </p>
           <ul className="space-y-1 text-xs font-mono text-[#111827]">
             {missingSupabaseVars.map((envVar) => (
@@ -34,13 +34,7 @@ export function SupabaseSetupBanner() {
           </ul>
           <div className="flex items-start gap-2 pt-1 text-xs text-[#4B5563]">
             <Database className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-800" />
-            <span>
-              Apply SQL migrations in{' '}
-              <code className="font-mono text-[#111827]">
-                supabase/migrations/001–003
-              </code>{' '}
-              to provision tables, storage buckets, RLS policies, and Realtime.
-            </span>
+            <span>{t('supabaseBannerMigrationHint')}</span>
           </div>
         </div>
       </div>

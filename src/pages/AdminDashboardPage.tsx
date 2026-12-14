@@ -29,6 +29,7 @@ import { AdminCheckoutFormSettingsPanel } from '../components/dashboard/AdminChe
 import { AdminEmployeesPanel } from '../components/dashboard/AdminEmployeesPanel';
 import { AdminWebsiteEditorPanel } from '../components/dashboard/AdminWebsiteEditorPanel';
 import { DashboardCharts } from '../components/dashboard/DashboardCharts';
+import { DashboardLanguageSelectorCard } from '../components/dashboard/DashboardLanguageSelectorCard';
 import { PaymentVerificationQueuePanel } from '../components/dashboard/PaymentVerificationQueuePanel';
 import { RefundRequestsPanel } from '../components/dashboard/RefundRequestsPanel';
 import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel';
@@ -36,6 +37,7 @@ import { StaffNotificationCenterView } from '../components/dashboard/StaffNotifi
 import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
+import { useDashboardI18n } from '../context/LanguageContext';
 import { useStaffNotifications } from '../context/StaffNotificationsContext';
 import {
   createCoalescedAsyncRunner,
@@ -105,29 +107,6 @@ interface AdminDashboardPageProps {
   notificationCenterLaunchNonce?: number;
 }
 
-const SIDEBAR_ITEMS: Array<{
-  id: AdminSection;
-  label: string;
-  icon: typeof LayoutDashboard;
-}> = [
-  { id: 'notifications', label: 'Notifications', icon: Inbox },
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'payment_verification', label: 'Payment Queue', icon: ShieldCheck },
-  { id: 'shipping_orders', label: 'Shipping Queue', icon: Truck },
-  { id: 'refund_requests', label: 'Refund Requests', icon: RotateCcw },
-  { id: 'support_tickets', label: 'Support Tickets', icon: MessageSquare },
-  { id: 'orders', label: 'Orders (Legacy)', icon: ShoppingBag },
-  { id: 'products', label: 'Products', icon: Package },
-  { id: 'add_product', label: 'Add Product', icon: Plus },
-  { id: 'customers', label: 'Customers', icon: Users },
-  { id: 'employees', label: 'Employees', icon: UserCheck },
-  { id: 'audit_logs', label: 'Audit Logs', icon: History },
-  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-  { id: 'website_editor', label: 'Website Editor', icon: Globe },
-  { id: 'checkout_form', label: 'Checkout Form Settings', icon: SlidersHorizontal },
-  { id: 'settings', label: 'Settings', icon: Settings },
-];
-
 export function AdminDashboardPage({
   onBack,
   onOpenAuth,
@@ -135,6 +114,38 @@ export function AdminDashboardPage({
   notificationCenterLaunchNonce = 0,
 }: AdminDashboardPageProps) {
   const { user, isAdmin, profile } = useAuth();
+  const { dir, locale, td } = useDashboardI18n('admin');
+
+  const sidebarItems: Array<{
+    id: AdminSection;
+    label: string;
+    icon: typeof LayoutDashboard;
+  }> = [
+    { id: 'notifications', label: td('adminSectionNotifications'), icon: Inbox },
+    { id: 'overview', label: td('adminSectionOverview'), icon: LayoutDashboard },
+    {
+      id: 'payment_verification',
+      label: td('adminSidebarPaymentQueue'),
+      icon: ShieldCheck,
+    },
+    { id: 'shipping_orders', label: td('adminSidebarShippingQueue'), icon: Truck },
+    { id: 'refund_requests', label: td('adminSectionRefunds'), icon: RotateCcw },
+    { id: 'support_tickets', label: td('adminSectionSupport'), icon: MessageSquare },
+    { id: 'orders', label: td('adminSectionOrdersLegacy'), icon: ShoppingBag },
+    { id: 'products', label: td('adminSidebarProducts'), icon: Package },
+    { id: 'add_product', label: td('adminSidebarAddProduct'), icon: Plus },
+    { id: 'customers', label: td('adminSectionCustomers'), icon: Users },
+    { id: 'employees', label: td('adminSectionEmployees'), icon: UserCheck },
+    { id: 'audit_logs', label: td('adminSidebarAuditLogs'), icon: History },
+    { id: 'analytics', label: td('adminSectionAnalytics'), icon: BarChart3 },
+    { id: 'website_editor', label: td('adminSectionWebsite'), icon: Globe },
+    {
+      id: 'checkout_form',
+      label: td('adminSidebarCheckoutForm'),
+      icon: SlidersHorizontal,
+    },
+    { id: 'settings', label: td('adminSectionSettings'), icon: Settings },
+  ];
   const {
     realtimeState,
     paymentRequests,
@@ -474,7 +485,7 @@ export function AdminDashboardPage({
                 throw new Error(
                   toReadableStoreSettingsError(
                     err,
-                    'Unable to load admin store settings.'
+                    td('adminErrLoadSettings')
                   )
                 );
               })
@@ -504,13 +515,13 @@ export function AdminDashboardPage({
         }
       } catch (err) {
         setError(
-          toReadableStoreError(err, 'Unable to load admin dashboard.')
+          toReadableStoreError(err, td('adminErrLoadDashboard'))
         );
       } finally {
         setLoading(false);
       }
     },
-    [user, isAdmin, markLoaded, refreshAllAuthorizedQueues]
+    [user, isAdmin, markLoaded, refreshAllAuthorizedQueues, td]
   );
 
   useEffect(() => {
@@ -943,16 +954,18 @@ export function AdminDashboardPage({
   // Strict Role Gate — Deny Unauthorized Access Even on Direct URL Entry
   if (!user || !isAdmin) {
     return (
-      <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-8">
+      <div dir={dir} className="w-full flex-1 flex flex-col px-3 md:px-0 py-8">
         <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-3 max-w-md mx-auto">
           <ShieldAlert className="w-10 h-10 text-[#D90429] mx-auto" />
           <h1 className="font-display text-lg font-bold text-[#111827]">
-            {!user ? 'Administrator Sign In Required' : 'Administrator Access Denied'}
+            {!user
+              ? td('adminSignInRequiredTitle')
+              : td('adminAccessDeniedTitle')}
           </h1>
           <p className="text-xs text-[#6B7280] leading-relaxed">
             {!user
-              ? 'Sign in with your authorized SOMPLAY Administrator email and password to continue.'
-              : 'This dashboard is restricted to the authorized SOMPLAY Administrator account.'}
+              ? td('adminSignInRequiredBody')
+              : td('adminAccessDeniedBody')}
           </p>
           <div className="flex items-center justify-center gap-2 pt-1">
             {!user && onOpenAuth && (
@@ -961,7 +974,7 @@ export function AdminDashboardPage({
                 onClick={onOpenAuth}
                 className="min-h-[40px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold transition-colors"
               >
-                Log In
+                {td('adminLogInBtn')}
               </button>
             )}
             <button
@@ -973,7 +986,7 @@ export function AdminDashboardPage({
                   : 'bg-[#D90429] text-white'
               }`}
             >
-              Back to SOMPLAY
+              {td('adminBackSomplayBtn')}
             </button>
           </div>
         </div>
@@ -992,19 +1005,22 @@ export function AdminDashboardPage({
   };
 
   return (
-    <div className="w-full flex-1 flex flex-col lg:flex-row gap-4 px-3 md:px-0 py-3.5 md:py-5">
+    <div
+      dir={dir}
+      className="w-full flex-1 flex flex-col lg:flex-row gap-4 px-3 md:px-0 py-3.5 md:py-5"
+    >
       {/* Desktop / Tablet Sidebar */}
       <aside className="hidden lg:flex lg:flex-col w-56 shrink-0 bg-white rounded-2xl border border-black/[0.06] p-3 h-fit sticky top-4 space-y-1">
         <div className="px-2.5 py-2 mb-1 border-b border-black/[0.06]">
           <p className="font-display text-sm font-extrabold text-[#111827]">
-            SOMPLAY Admin
+            {td('adminBrandTitle')}
           </p>
           <p className="text-[11px] text-[#6B7280] truncate">
             {profile?.full_name || profile?.username}
           </p>
         </div>
 
-        {SIDEBAR_ITEMS.map((item) => {
+        {sidebarItems.map((item) => {
           const Icon = item.icon;
           const active = section === item.id;
           const badgeText = formatBadgeCount(badgeCountBySection[item.id] ?? 0);
@@ -1044,8 +1060,8 @@ export function AdminDashboardPage({
             onClick={onBack}
             className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Back to Store</span>
+            <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+            <span>{td('backToStore')}</span>
           </button>
         </div>
       </aside>
@@ -1058,7 +1074,7 @@ export function AdminDashboardPage({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open Admin Menu"
+              aria-label={td('adminOpenMenu')}
               className="lg:hidden min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] flex items-center justify-center text-[#111827] shrink-0"
             >
               <Menu className="w-4 h-4" />
@@ -1066,14 +1082,14 @@ export function AdminDashboardPage({
             <button
               type="button"
               onClick={onBack}
-              aria-label="Back to Store"
+              aria-label={td('backToStore')}
               className="hidden sm:flex lg:hidden min-h-[38px] min-w-[38px] rounded-xl hover:bg-[#F3F4F6] items-center justify-center text-[#111827] shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
             </button>
             <h1 className="font-display text-base font-bold text-[#111827] truncate">
-              {SIDEBAR_ITEMS.find((i) => i.id === section)?.label ??
-                'Admin Dashboard'}
+              {sidebarItems.find((i) => i.id === section)?.label ??
+                td('adminTitle')}
             </h1>
           </div>
 
@@ -1088,14 +1104,14 @@ export function AdminDashboardPage({
                   loading || loadingQueues ? 'animate-spin' : ''
                 }`}
               />
-              <span>Refresh</span>
+              <span>{td('refresh')}</span>
             </button>
           </div>
         </div>
 
         {/* Mobile Quick Sidebar Strip */}
         <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {SIDEBAR_ITEMS.map((item) => {
+          {sidebarItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
             const badgeText = formatBadgeCount(badgeCountBySection[item.id] ?? 0);
@@ -1140,8 +1156,8 @@ export function AdminDashboardPage({
             )}
             <span>
               {realtimeState === 'offline'
-                ? 'Connection offline — live updates will resume automatically when back online.'
-                : 'Reconnecting live updates...'}
+                ? td('coinsOfflineBanner')
+                : td('coinsReconnectingBanner')}
             </span>
           </div>
         )}
@@ -1181,18 +1197,18 @@ export function AdminDashboardPage({
           <div className="space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
               {[
-                ['Visitors Today', String(metrics.visitorsToday)],
-                ['Total Visitors', String(metrics.totalVisitors)],
-                ['Total Customers', String(metrics.totalCustomers)],
-                ["Today's Orders", String(metrics.todaysOrders)],
-                ['Total Orders', String(metrics.totalOrders)],
-                ['Completed Orders', String(metrics.completedOrders)],
-                ['Pending Orders', String(metrics.pendingOrders)],
-                ['Refund Requests', String(metrics.refundRequestedOrders)],
-                ['Confirmed Refunds', String(metrics.refundedOrders)],
-                ['Verification Failed', String(metrics.failedOrders)],
-                ["Today's Revenue", formatUsdPrice(metrics.todaysRevenue)],
-                ['Total Revenue', formatUsdPrice(metrics.totalRevenue)],
+                [td('adminVisitorsToday'), String(metrics.visitorsToday)],
+                [td('adminTotalVisitors'), String(metrics.totalVisitors)],
+                [td('adminTotalCustomers'), String(metrics.totalCustomers)],
+                [td('adminTodaysOrders'), String(metrics.todaysOrders)],
+                [td('adminTotalOrders'), String(metrics.totalOrders)],
+                [td('adminCompletedOrders'), String(metrics.completedOrders)],
+                [td('adminPendingOrders'), String(metrics.pendingOrders)],
+                [td('adminRefundRequests'), String(metrics.refundRequestedOrders)],
+                [td('adminConfirmedRefunds'), String(metrics.refundedOrders)],
+                [td('adminVerificationFailed'), String(metrics.failedOrders)],
+                [td('adminTodaysRevenue'), formatUsdPrice(metrics.todaysRevenue)],
+                [td('adminTotalRevenue'), formatUsdPrice(metrics.totalRevenue)],
               ].map(([label, val]) => (
                 <div
                   key={label}
@@ -1330,30 +1346,46 @@ export function AdminDashboardPage({
             <div className="p-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="font-display text-sm font-bold text-[#111827]">
-                  Verified Customers ({completedCustomers.length})
+                  {td('adminVerifiedCustomersTitle', {
+                    count: completedCustomers.length,
+                  })}
                 </h2>
                 <p className="text-[11px] text-[#6B7280]">
-                  Only includes customers with at least one completed order.
+                  {td('adminVerifiedCustomersDescLive')}
                 </p>
               </div>
             </div>
 
             {completedCustomers.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#6B7280]">
-                No completed customer purchases yet.
+                {td('adminNoCompletedPurchasesYet')}
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-start text-xs">
                   <thead className="bg-[#F9FAFB] text-[#6B7280] border-b border-black/[0.06]">
                     <tr>
-                      <th className="px-4 py-2.5 font-semibold">Sender Phone</th>
-                      <th className="px-4 py-2.5 font-semibold">Email</th>
-                      <th className="px-4 py-2.5 font-semibold">Player ID</th>
-                      <th className="px-4 py-2.5 font-semibold">Orders</th>
-                      <th className="px-4 py-2.5 font-semibold">Total Spent</th>
-                      <th className="px-4 py-2.5 font-semibold">Last Purchase</th>
-                      <th className="px-4 py-2.5 font-semibold">Details</th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {td('adminColSenderPhone')}
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {td('adminColEmail')}
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {td('adminColPlayerId')}
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {td('adminColOrders')}
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {td('adminColTotalSpent')}
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {td('adminColLastPurchase')}
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {td('adminColDetails')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-black/[0.05]">
@@ -1364,11 +1396,22 @@ export function AdminDashboardPage({
                         (c.email === '—' || c.playerId === '—');
                       return (
                         <tr key={c.key}>
-                          <td className="px-4 py-2.5 font-mono font-bold text-[#111827]">
+                          <td
+                            dir="ltr"
+                            className="px-4 py-2.5 font-mono font-bold text-[#111827] rtl:text-right"
+                          >
                             {c.phone}
                           </td>
-                          <td className="px-4 py-2.5 text-[#374151]">{c.email}</td>
-                          <td className="px-4 py-2.5 font-mono text-[#374151]">
+                          <td
+                            dir="ltr"
+                            className="px-4 py-2.5 text-[#374151] rtl:text-right"
+                          >
+                            {c.email}
+                          </td>
+                          <td
+                            dir="ltr"
+                            className="px-4 py-2.5 font-mono text-[#374151] rtl:text-right"
+                          >
                             {c.playerId}
                           </td>
                           <td className="px-4 py-2.5 font-bold tabular-nums">
@@ -1378,7 +1421,7 @@ export function AdminDashboardPage({
                             {formatUsdPrice(c.totalSpent)}
                           </td>
                           <td className="px-4 py-2.5 text-[#6B7280]">
-                            {new Date(c.lastOrderAt).toLocaleDateString()}
+                            {new Date(c.lastOrderAt).toLocaleDateString(locale)}
                           </td>
                           <td className="px-4 py-2.5">
                             {canLoadDetail ? (
@@ -1393,7 +1436,9 @@ export function AdminDashboardPage({
                                 }
                                 className="min-h-[28px] px-2.5 rounded-lg border border-black/[0.1] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#111827] disabled:opacity-50"
                               >
-                                {isEnriching ? 'Loading...' : 'Load details'}
+                                {isEnriching
+                                  ? td('loading')
+                                  : td('adminLoadDetailsBtn')}
                               </button>
                             ) : (
                               <span className="text-[#9CA3AF]">—</span>
@@ -1429,7 +1474,7 @@ export function AdminDashboardPage({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
                 <h3 className="font-display text-sm font-bold text-[#111827]">
-                  Completed Revenue by Wallet
+                  {td('adminRevenueByWalletTitle')}
                 </h3>
                 {(() => {
                   const completedUnified = unifiedOrders.filter(
@@ -1438,7 +1483,7 @@ export function AdminDashboardPage({
                   if (completedUnified.length === 0) {
                     return (
                       <p className="text-xs text-[#6B7280]">
-                        No completed wallet transactions yet.
+                        {td('adminNoCompletedWalletTxYet')}
                       </p>
                     );
                   }
@@ -1447,7 +1492,7 @@ export function AdminDashboardPage({
                     { count: number; total: number }
                   >();
                   for (const o of completedUnified) {
-                    const wName = o.wallet_name || 'Other Wallet';
+                    const wName = o.wallet_name || td('adminOtherWallet');
                     const curr = walletMap.get(wName) ?? { count: 0, total: 0 };
                     curr.count += 1;
                     curr.total += o.expected_price;
@@ -1473,14 +1518,14 @@ export function AdminDashboardPage({
 
               <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
                 <h3 className="font-display text-sm font-bold text-[#111827]">
-                  Visitor-to-Customer Conversion
+                  {td('adminConversionTitle')}
                 </h3>
                 <p className="text-xs text-[#6B7280]">
-                  Unique Visitors:{' '}
+                  {td('adminUniqueVisitors')}:{' '}
                   <span className="font-bold text-[#111827]">
                     {metrics.totalVisitors}
                   </span>{' '}
-                  · Completed Customers:{' '}
+                  · {td('adminCompletedCustomers')}:{' '}
                   <span className="font-bold text-[#16A34A]">
                     {metrics.totalCustomers}
                   </span>
@@ -1529,23 +1574,27 @@ export function AdminDashboardPage({
 
         {/* 9. SETTINGS */}
         {section === 'settings' && (
-          <AdminWebsiteEditorPanel
-            mode="settings"
-            userId={user.id}
-            isAdmin={isAdmin}
-            settings={settings}
-            settingsLoaded={settingsLoaded}
-            onSaved={(next) => {
-              setSettings(next);
-              setSettingsLoaded(true);
-            }}
-          />
+          <div className="space-y-4">
+            <DashboardLanguageSelectorCard scope="admin" />
+            <AdminWebsiteEditorPanel
+              mode="settings"
+              userId={user.id}
+              isAdmin={isAdmin}
+              settings={settings}
+              settingsLoaded={settingsLoaded}
+              onSaved={(next) => {
+                setSettings(next);
+                setSettingsLoaded(true);
+              }}
+            />
+          </div>
         )}
       </div>
 
       {/* Mobile Full Drawer Navigation */}
       {mobileMenuOpen && (
         <div
+          dir={dir}
           className="fixed vv-overlay z-50 lg:hidden bg-black/45 flex"
           onClick={() => setMobileMenuOpen(false)}
         >
@@ -1555,17 +1604,18 @@ export function AdminDashboardPage({
           >
             <div className="flex items-center justify-between pb-3 mb-2 border-b border-black/[0.06]">
               <p className="font-display text-sm font-extrabold text-[#111827]">
-                SOMPLAY Admin
+                {td('adminBrandTitle')}
               </p>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
+                aria-label={td('close')}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280]"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {SIDEBAR_ITEMS.map((item) => {
+            {sidebarItems.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
               const badgeText = formatBadgeCount(
@@ -1609,8 +1659,8 @@ export function AdminDashboardPage({
                 }}
                 className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[#6B7280] hover:bg-[#F3F4F6]"
               >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back to Store</span>
+                <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+                <span>{td('backToStore')}</span>
               </button>
             </div>
           </div>

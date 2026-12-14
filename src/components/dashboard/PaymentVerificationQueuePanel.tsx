@@ -12,6 +12,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CopyValueButton } from './CopyValueButton';
+import { useDashboardI18n } from '../../context/LanguageContext';
+import type { DashboardMessageKey } from '../../i18n/dashboard';
 import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   createCoalescedAsyncRunner,
@@ -62,45 +64,48 @@ interface PaymentVerificationQueuePanelProps {
 
 const STATUS_META: Record<
   PaymentRequestStatus,
-  { label: string; badgeClass: string }
+  { labelKey: DashboardMessageKey; badgeClass: string }
 > = {
   pending_verification: {
-    label: 'Pending Review',
+    labelKey: 'payStatusPendingReview',
     badgeClass: 'bg-amber-50 border-amber-200 text-amber-800',
   },
   resubmitted: {
-    label: 'Resubmitted',
+    labelKey: 'payStatusResubmitted',
     badgeClass: 'bg-blue-50 border-blue-200 text-blue-800',
   },
   approved: {
-    label: 'Approved',
+    labelKey: 'payFilterApproved',
     badgeClass: 'bg-emerald-50 border-emerald-200 text-emerald-800',
   },
   rejected: {
-    label: 'Rejected',
+    labelKey: 'payStatusRejected',
     badgeClass: 'bg-red-50 border-red-200 text-[#B91C1C]',
   },
   cancelled_by_customer: {
-    label: 'Cancelled',
+    labelKey: 'payStatusCancelled',
     badgeClass: 'bg-gray-100 border-gray-200 text-[#4B5563]',
   },
 };
 
-const VERIFIED_SOURCE_LABELS: Record<VerifiedSenderSource, string> = {
-  unverified: 'Unverified',
-  employee_verified: 'Employee Verified',
-  admin_corrected: 'Admin Corrected',
-  legacy_unverified: 'Legacy Unverified (Needs Receipt Check)',
+const VERIFIED_SOURCE_LABEL_KEYS: Record<
+  VerifiedSenderSource,
+  DashboardMessageKey
+> = {
+  unverified: 'paySrcUnverified',
+  employee_verified: 'paySrcEmployeeVerified',
+  admin_corrected: 'paySrcAdminCorrected',
+  legacy_unverified: 'paySrcLegacyUnverified',
 };
 
-const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
-  { id: 'needs_review', label: 'Needs Review' },
-  { id: 'pending_verification', label: 'Pending' },
-  { id: 'resubmitted', label: 'Resubmitted' },
-  { id: 'approved', label: 'Approved' },
-  { id: 'rejected', label: 'Rejected' },
-  { id: 'cancelled_by_customer', label: 'Cancelled' },
-  { id: 'all', label: 'All' },
+const FILTER_TABS: Array<{ id: FilterTab; labelKey: DashboardMessageKey }> = [
+  { id: 'needs_review', labelKey: 'payFilterNeedsReview' },
+  { id: 'pending_verification', labelKey: 'payFilterPending' },
+  { id: 'resubmitted', labelKey: 'payStatusResubmitted' },
+  { id: 'approved', labelKey: 'payFilterApproved' },
+  { id: 'rejected', labelKey: 'payFilterRejected' },
+  { id: 'cancelled_by_customer', labelKey: 'payStatusCancelled' },
+  { id: 'all', labelKey: 'payFilterAll' },
 ];
 
 export function PaymentVerificationQueuePanel({
@@ -115,6 +120,7 @@ export function PaymentVerificationQueuePanel({
   onQueueMutated,
   onRequestsLoaded,
 }: PaymentVerificationQueuePanelProps) {
+  const { dir, locale, td } = useDashboardI18n();
   const canVerifyPayment = Boolean(
     isAdmin || permissions?.can_verify_payment === true
   );
@@ -183,17 +189,14 @@ export function PaymentVerificationQueuePanel({
         onRequestsLoadedRef.current?.(rows);
       } catch (err) {
         setError(
-          toReadablePaymentError(
-            err,
-            'Unable to load Payment Verification Queue.'
-          )
+          toReadablePaymentError(err, td('payErrUnableLoadQueue'))
         );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [canVerifyPayment]
+    [canVerifyPayment, td]
   );
 
   const loadQueueRawRef = useRef(loadQueueRaw);
@@ -333,10 +336,15 @@ export function PaymentVerificationQueuePanel({
       setPhoneInput('');
       setNoteInput('');
       setNotice(
-        `${row.id} changed status to "${STATUS_META[row.status]?.label ?? row.status}" in real time.`
+        td('payNoticeRealtimeStatus', {
+          id: row.id,
+          status: STATUS_META[row.status]
+            ? td(STATUS_META[row.status].labelKey)
+            : row.status,
+        })
       );
     }
-  }, [requests, activeAction, submittingId]);
+  }, [requests, activeAction, submittingId, td]);
 
   const counts = useMemo(() => {
     const c: Record<FilterTab, number> = {
@@ -433,11 +441,19 @@ export function PaymentVerificationQueuePanel({
         });
         if (res.idempotent_replay) {
           setNotice(
-            `${row.id} was already approved by another staff member and linked to ${res.shipping_order_id} (#${res.daily_order_number}).`
+            td('payNoticeAlreadyApproved', {
+              id: row.id,
+              shipId: res.shipping_order_id,
+              dailyNumber: res.daily_order_number,
+            })
           );
         } else {
           setNotice(
-            `Approved ${row.id}. Created Shipping Order ${res.shipping_order_id} (Daily #${res.daily_order_number}).`
+            td('payNoticeApprovedCreated', {
+              id: row.id,
+              shipId: res.shipping_order_id,
+              dailyNumber: res.daily_order_number,
+            })
           );
         }
       } else if (activeAction.type === 'reject') {
@@ -445,7 +461,7 @@ export function PaymentVerificationQueuePanel({
           paymentRequestId: row.id,
           reason: noteInput,
         });
-        setNotice(`Rejected ${row.id}.`);
+        setNotice(td('payNoticeRejectedId', { id: row.id }));
       } else if (activeAction.type === 'verify_legacy') {
         const res = await verifyLegacyPaymentSenderPhone({
           paymentRequestId: row.id,
@@ -453,7 +469,10 @@ export function PaymentVerificationQueuePanel({
           note: noteInput,
         });
         setNotice(
-          `Verified original sender (${res.verified_sender_phone_raw}) for legacy order ${row.id}.`
+          td('payNoticeVerifiedLegacySender', {
+            phone: res.verified_sender_phone_raw,
+            id: row.id,
+          })
         );
       } else if (activeAction.type === 'correct_sender') {
         const res = await correctVerifiedSenderPhone({
@@ -462,7 +481,10 @@ export function PaymentVerificationQueuePanel({
           reason: noteInput,
         });
         setNotice(
-          `Updated verified sender for ${row.id} to ${res.verified_sender_phone_raw}.`
+          td('payNoticeUpdatedSender', {
+            id: row.id,
+            phone: res.verified_sender_phone_raw,
+          })
         );
       }
 
@@ -471,7 +493,7 @@ export function PaymentVerificationQueuePanel({
       await onQueueMutated?.();
     } catch (err) {
       setError(
-        toReadablePaymentError(err, 'Unable to complete payment action.')
+        toReadablePaymentError(err, td('payErrUnableCompleteAction'))
       );
     } finally {
       setSubmittingId(null);
@@ -480,18 +502,20 @@ export function PaymentVerificationQueuePanel({
 
   if (!canVerifyPayment) {
     return (
-      <div className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center space-y-2">
+      <div
+        dir={dir}
+        className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center space-y-2"
+      >
         <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
         <h2 className="font-display text-sm font-bold text-[#111827]">
-          Payment Verification Permission Required
+          {td('payPermRequiredTitle')}
         </h2>
         <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
-          Your staff account does not currently have the{' '}
-          <span className="font-mono font-semibold text-[#111827]">
+          {td('payPermRequiredDescPrefix')}
+          <span dir="ltr" className="font-mono font-semibold text-[#111827]">
             can_verify_payment
-          </span>{' '}
-          permission enabled. Contact an administrator to review payment
-          requests.
+          </span>
+          {td('payPermRequiredDescSuffix')}
         </p>
       </div>
     );
@@ -500,15 +524,15 @@ export function PaymentVerificationQueuePanel({
   if (effectiveSelectedRequestId !== null) {
     if (!selectedRow) {
       return (
-        <div className="space-y-4">
+        <div dir={dir} className="space-y-4">
           <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={closeRequestDetail}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Payment Queue</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('payBackToQueueBtn')}</span>
             </button>
 
             <button
@@ -522,7 +546,7 @@ export function PaymentVerificationQueuePanel({
                   loading || refreshing ? 'animate-spin' : ''
                 }`}
               />
-              <span>Refresh</span>
+              <span>{td('refresh')}</span>
             </button>
           </div>
 
@@ -539,7 +563,7 @@ export function PaymentVerificationQueuePanel({
             <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center space-y-2">
               <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
               <p className="text-xs text-[#6B7280]">
-                Loading payment request {effectiveSelectedRequestId}...
+                {td('payLoadingId', { id: effectiveSelectedRequestId })}
               </p>
             </div>
           ) : (
@@ -547,14 +571,17 @@ export function PaymentVerificationQueuePanel({
               <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
               <div className="space-y-1">
                 <h2 className="font-display text-sm font-bold text-[#111827]">
-                  Payment Request Not Available
+                  {td('payNotAvailableTitle')}
                 </h2>
                 <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-                  Payment request{' '}
-                  <span className="font-mono font-semibold text-[#111827]">
+                  {td('payNotAvailablePrefix')}
+                  <span
+                    dir="ltr"
+                    className="font-mono font-semibold text-[#111827]"
+                  >
                     {effectiveSelectedRequestId}
-                  </span>{' '}
-                  was not found or is no longer accessible.
+                  </span>
+                  {td('payNotAvailableSuffix')}
                 </p>
               </div>
               <button
@@ -562,8 +589,8 @@ export function PaymentVerificationQueuePanel({
                 onClick={closeRequestDetail}
                 className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Payment Queue</span>
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                <span>{td('payBackToQueueBtn')}</span>
               </button>
             </div>
           )}
@@ -591,13 +618,13 @@ export function PaymentVerificationQueuePanel({
       : row.verified_by
         ? employeeNameById.get(row.verified_by) ?? row.verified_by
         : canReviewThis
-          ? 'Unassigned (locked safely on decision)'
+          ? td('payReviewerUnassignedSafe')
           : row.verified_at
-            ? 'Recorded in System Audit Log'
-            : 'None';
+            ? td('payReviewerRecordedAudit')
+            : td('none');
 
     return (
-      <div className="space-y-4">
+      <div dir={dir} className="space-y-4">
         {/* Dedicated Full-Page Request Top Bar */}
         <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -606,24 +633,30 @@ export function PaymentVerificationQueuePanel({
               onClick={closeRequestDetail}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Payment Queue</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('payBackToQueueBtn')}</span>
             </button>
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs font-bold text-[#D90429] tabular-nums">
+                <span
+                  dir="ltr"
+                  className="font-mono text-xs font-bold text-[#D90429] tabular-nums"
+                >
                   {row.id}
                 </span>
                 {fifoPos !== undefined && (
-                  <span className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums">
-                    FIFO #{fifoPos}
+                  <span
+                    dir="ltr"
+                    className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums"
+                  >
+                    {td('payFifoBadge', { pos: fifoPos })}
                   </span>
                 )}
                 <span
                   className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusMeta.badgeClass}`}
                 >
-                  {statusMeta.label}
+                  {td(statusMeta.labelKey)}
                 </span>
               </div>
               <h2 className="font-display text-base font-bold text-[#111827] truncate mt-0.5">
@@ -643,7 +676,7 @@ export function PaymentVerificationQueuePanel({
                 loading || refreshing ? 'animate-spin' : ''
               }`}
             />
-            <span>Refresh</span>
+            <span>{td('refresh')}</span>
           </button>
         </div>
 
@@ -679,14 +712,16 @@ export function PaymentVerificationQueuePanel({
               {row.legacy_store_order_id && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono text-[#374151]">
-                    Legacy {row.legacy_store_order_id}
+                  <span dir="ltr" className="font-mono text-[#374151]">
+                    {td('payLegacyPrefix', { id: row.legacy_store_order_id })}
                   </span>
                 </>
               )}
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">
-                Created {new Date(row.created_at).toLocaleString()}
+                {td('payCreatedAt', {
+                  dt: new Date(row.created_at).toLocaleString(locale),
+                })}
               </span>
             </div>
             <span className="font-display text-base font-extrabold text-[#111827] tabular-nums">
@@ -698,33 +733,38 @@ export function PaymentVerificationQueuePanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <div className="rounded-xl border border-black/[0.06] bg-[#FAFAFB] p-3">
               <p className="text-[11px] text-[#6B7280]">
-                Payment Wallet &amp; Merchant Receiver
+                {td('payWalletMerchantLabel')}
               </p>
               <p className="font-semibold text-[#111827] mt-0.5">
                 {row.wallet_name}
               </p>
               <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                To Merchant: {row.receiving_number}
+                {td('payToMerchantPrefix')}
+                <span dir="ltr">{row.receiving_number}</span>
               </p>
             </div>
 
             <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-3 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-bold text-violet-900">
-                  Customer Claimed Sender
+                  {td('paySenderClaimedLabel')}
                 </p>
                 <CopyValueButton
                   value={row.sender_phone_raw}
-                  label="Customer Claimed Sender"
+                  label={td('paySenderClaimedLabel')}
                   className="!min-h-[26px] !px-2 !text-[10px]"
                 />
               </div>
-              <p className="font-mono text-sm sm:text-base font-bold text-[#7C3AED] tabular-nums select-all">
+              <p
+                dir="ltr"
+                className="font-mono text-sm sm:text-base font-bold text-[#7C3AED] tabular-nums select-all rtl:text-right"
+              >
                 {row.sender_phone_raw || '—'}
               </p>
               {row.transfer_reference && (
                 <p className="font-mono text-[11px] text-[#6B7280] truncate">
-                  Ref: {row.transfer_reference}
+                  {td('payRefPrefix')}
+                  <span dir="ltr">{row.transfer_reference}</span>
                 </p>
               )}
             </div>
@@ -732,38 +772,39 @@ export function PaymentVerificationQueuePanel({
             <div className="rounded-xl border border-violet-200/70 bg-white p-3 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-bold text-[#374151]">
-                  Verified Original Sender
+                  {td('payVerifiedOriginalSenderLabel')}
                 </p>
                 <CopyValueButton
                   value={row.verified_sender_phone_raw}
-                  label="Verified Original Sender"
+                  label={td('payVerifiedOriginalSenderLabel')}
                   className="!min-h-[26px] !px-2 !text-[10px]"
                 />
               </div>
               <p
+                dir={row.verified_sender_phone_raw ? 'ltr' : undefined}
                 className={`font-mono text-sm sm:text-base font-bold tabular-nums select-all ${
                   row.verified_sender_phone_raw
-                    ? 'text-[#7C3AED]'
+                    ? 'text-[#7C3AED] rtl:text-right'
                     : 'text-[#6B7280]'
                 }`}
               >
-                {row.verified_sender_phone_raw ?? 'Not verified yet'}
+                {row.verified_sender_phone_raw ?? td('payNotVerifiedYet')}
               </p>
               <p className="text-[11px] text-[#6B7280]">
-                {VERIFIED_SOURCE_LABELS[row.verified_sender_source]}
+                {td(VERIFIED_SOURCE_LABEL_KEYS[row.verified_sender_source])}
               </p>
             </div>
 
             <div className="rounded-xl border border-black/[0.06] bg-[#FAFAFB] p-3">
               <p className="text-[11px] text-[#6B7280]">
-                Reviewer / Verification Time
+                {td('payReviewerTimeLabel')}
               </p>
               <p className="font-semibold text-[#111827] mt-0.5">
                 {reviewerText}
               </p>
               {row.verified_at && (
                 <p className="text-[11px] text-[#6B7280] tabular-nums">
-                  {new Date(row.verified_at).toLocaleString()}
+                  {new Date(row.verified_at).toLocaleString(locale)}
                 </p>
               )}
             </div>
@@ -772,7 +813,7 @@ export function PaymentVerificationQueuePanel({
           {row.customer_note && (
             <div className="rounded-xl border border-black/[0.06] bg-[#FAFAFB] px-3.5 py-2.5 text-xs text-[#374151]">
               <span className="font-semibold text-[#6B7280]">
-                Customer Note:{' '}
+                {td('payCustomerNoteLabel')}
               </span>
               {row.customer_note}
             </div>
@@ -780,7 +821,9 @@ export function PaymentVerificationQueuePanel({
 
           {row.rejection_reason && (
             <div className="rounded-xl border border-red-200 bg-red-50/70 px-3.5 py-2.5 text-xs text-[#B91C1C]">
-              <span className="font-semibold">Rejection Reason: </span>
+              <span className="font-semibold">
+                {td('payRejectionReasonColon')}
+              </span>
               {row.rejection_reason}
             </div>
           )}
@@ -797,7 +840,7 @@ export function PaymentVerificationQueuePanel({
                       className="min-h-[44px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Approve Payment</span>
+                      <span>{td('payApproveBtn')}</span>
                     </button>
                     <button
                       type="button"
@@ -805,7 +848,7 @@ export function PaymentVerificationQueuePanel({
                       className="min-h-[44px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-[#B91C1C] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
                       <XCircle className="w-4 h-4" />
-                      <span>Reject Payment</span>
+                      <span>{td('payRejectAction')}</span>
                     </button>
                   </>
                 )}
@@ -817,7 +860,7 @@ export function PaymentVerificationQueuePanel({
                     className="min-h-[44px] px-4 rounded-xl bg-[#111827] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <ShieldCheck className="w-4 h-4" />
-                    <span>Verify Legacy Sender</span>
+                    <span>{td('payLegacyVerifyAction')}</span>
                   </button>
                 )}
 
@@ -828,7 +871,7 @@ export function PaymentVerificationQueuePanel({
                     className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    <span>Correct Verified Sender</span>
+                    <span>{td('payCorrectSenderAction')}</span>
                   </button>
                 )}
               </div>
@@ -845,23 +888,20 @@ export function PaymentVerificationQueuePanel({
             >
               <div className="space-y-1">
                 <p className="text-xs font-bold text-[#111827]">
-                  {activeAction.type === 'approve' &&
-                    'Approve Payment & Create Shipping Order'}
-                  {activeAction.type === 'reject' && 'Reject Payment Claim'}
+                  {activeAction.type === 'approve' && td('payFormApproveTitle')}
+                  {activeAction.type === 'reject' && td('payFormRejectTitle')}
                   {activeAction.type === 'verify_legacy' &&
-                    'Independently Verify Legacy Original Sender'}
+                    td('payFormLegacyTitle')}
                   {activeAction.type === 'correct_sender' &&
-                    'Correct Locked Verified Sender Phone'}
+                    td('payFormCorrectTitle')}
                 </p>
                 <p className="text-[11px] text-[#6B7280]">
-                  {activeAction.type === 'approve' &&
-                    'Review the order and customer payment details below, then confirm approval to create the Shipping Order.'}
-                  {activeAction.type === 'reject' &&
-                    'Enter a clear reason so the customer can correct and resubmit their payment claim.'}
+                  {activeAction.type === 'approve' && td('payFormApproveDesc')}
+                  {activeAction.type === 'reject' && td('payFormRejectDesc')}
                   {activeAction.type === 'verify_legacy' &&
-                    'Confirm the original sender number from your wallet history before allowing refunds on this legacy order.'}
+                    td('payFormLegacyDesc')}
                   {activeAction.type === 'correct_sender' &&
-                    'Corrections are permanently recorded in the System Audit Log.'}
+                    td('payFormCorrectDesc')}
                 </p>
               </div>
 
@@ -869,29 +909,36 @@ export function PaymentVerificationQueuePanel({
                 <div className="rounded-xl border border-black/[0.08] bg-[#FAFAFB] p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
                   <div>
                     <p className="text-[11px] text-[#6B7280]">
-                      Order &amp; Product
+                      {td('payFieldOrderProduct')}
                     </p>
                     <p className="font-semibold text-[#111827] mt-0.5 truncate">
-                      {row.id} · {row.product_name}
+                      <span dir="ltr">{row.id}</span> · {row.product_name}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-[#6B7280]">Expected Amount</p>
+                    <p className="text-[11px] text-[#6B7280]">
+                      {td('payFieldExpectedAmount')}
+                    </p>
                     <p className="font-bold text-[#111827] mt-0.5 tabular-nums">
                       {formatUsdPrice(row.expected_price)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-[#6B7280]">Payment Wallet</p>
+                    <p className="text-[11px] text-[#6B7280]">
+                      {td('payFieldPaymentWallet')}
+                    </p>
                     <p className="font-semibold text-[#111827] mt-0.5">
                       {row.wallet_name}
                     </p>
                   </div>
                   <div>
                     <p className="text-[11px] text-[#6B7280]">
-                      Customer Sender Phone
+                      {td('payFieldCustomerSenderPhone')}
                     </p>
-                    <p className="font-mono font-bold text-[#7C3AED] mt-0.5 tabular-nums">
+                    <p
+                      dir="ltr"
+                      className="font-mono font-bold text-[#7C3AED] mt-0.5 tabular-nums rtl:text-right"
+                    >
                       {row.sender_phone_raw || '—'}
                     </p>
                   </div>
@@ -901,10 +948,11 @@ export function PaymentVerificationQueuePanel({
                   {activeAction.type !== 'reject' && (
                     <div className="space-y-1">
                       <label className="block text-[11px] font-semibold text-[#374151]">
-                        Verified Sender Phone (from receipt)
+                        {td('payInputVerifiedSenderLabel')}
                       </label>
                       <input
                         type="tel"
+                        dir="ltr"
                         inputMode="tel"
                         enterKeyHint="next"
                         required
@@ -915,7 +963,7 @@ export function PaymentVerificationQueuePanel({
                             scopeEl: e.currentTarget.form,
                           })
                         }
-                        placeholder="e.g. 0615XXXXXX"
+                        placeholder={td('payInputPhonePlaceholder')}
                         className="w-full min-h-[44px] px-3 rounded-xl border border-black/[0.15] bg-white text-base sm:text-xs font-mono text-[#111827] outline-none focus:border-[#D90429]"
                       />
                     </div>
@@ -928,10 +976,10 @@ export function PaymentVerificationQueuePanel({
                   >
                     <label className="block text-[11px] font-semibold text-[#374151]">
                       {activeAction.type === 'reject'
-                        ? 'Rejection Reason (Required)'
+                        ? td('payInputRejectReasonReq')
                         : activeAction.type === 'correct_sender'
-                          ? 'Audit Reason (Required, min 5 chars)'
-                          : 'Review Note (Optional)'}
+                          ? td('payInputAuditReasonReq')
+                          : td('payInputReviewNoteOpt')}
                     </label>
                     <input
                       type="text"
@@ -950,10 +998,10 @@ export function PaymentVerificationQueuePanel({
                       }
                       placeholder={
                         activeAction.type === 'reject'
-                          ? 'e.g. Transfer not found or wrong amount'
+                          ? td('payPlaceholderRejectReasonEx')
                           : activeAction.type === 'correct_sender'
-                            ? 'e.g. Receipt digit typo corrected after audit'
-                            : 'Optional receipt reference or staff note'
+                            ? td('payPlaceholderCorrectReasonEx')
+                            : td('payPlaceholderLegacyNoteEx')
                       }
                       className="w-full min-h-[44px] px-3 rounded-xl border border-black/[0.15] bg-white text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
                     />
@@ -973,12 +1021,14 @@ export function PaymentVerificationQueuePanel({
                 >
                   {isBusy && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>
-                    {activeAction.type === 'approve' && 'Confirm Approval'}
-                    {activeAction.type === 'reject' && 'Confirm Rejection'}
+                    {activeAction.type === 'approve' &&
+                      td('payBtnConfirmApproval')}
+                    {activeAction.type === 'reject' &&
+                      td('payBtnConfirmRejection')}
                     {activeAction.type === 'verify_legacy' &&
-                      'Save Verified Sender'}
+                      td('payBtnSaveVerifiedSender')}
                     {activeAction.type === 'correct_sender' &&
-                      'Save Correction'}
+                      td('paySaveCorrectionBtn')}
                   </span>
                 </button>
                 <button
@@ -987,7 +1037,7 @@ export function PaymentVerificationQueuePanel({
                   onClick={closeAction}
                   className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] whitespace-nowrap shrink-0"
                 >
-                  Cancel
+                  {td('cancel')}
                 </button>
               </div>
             </form>
@@ -998,17 +1048,19 @@ export function PaymentVerificationQueuePanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div dir={dir} className="space-y-4">
       {/* Header & Search Container */}
       <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-base font-bold text-[#111827]">
-              Payment Verification Inbox
+              {td('payInboxTitle')}
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-              Chronological FIFO (oldest #1 at top) · {counts.needs_review}{' '}
-              awaiting review · {requests.length} total loaded
+              {td('payInboxFifoSummary', {
+                pending: counts.needs_review,
+                total: requests.length,
+              })}
             </p>
           </div>
 
@@ -1023,7 +1075,7 @@ export function PaymentVerificationQueuePanel({
                 loading || refreshing ? 'animate-spin' : ''
               }`}
             />
-            <span>Refresh Queue</span>
+            <span>{td('shipRefreshQueue')}</span>
           </button>
         </div>
 
@@ -1042,7 +1094,7 @@ export function PaymentVerificationQueuePanel({
                     : 'bg-[#F9FAFB] text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                <span>{tab.label}</span>
+                <span>{td(tab.labelKey)}</span>
                 <span
                   className={`tabular-nums ${
                     active ? 'text-white/90' : 'text-[#6B7280]'
@@ -1057,7 +1109,7 @@ export function PaymentVerificationQueuePanel({
 
         {/* Search Input */}
         <div className="relative">
-          <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#6B7280] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             enterKeyHint="search"
@@ -1068,8 +1120,8 @@ export function PaymentVerificationQueuePanel({
                 e.currentTarget.blur();
               }
             }}
-            placeholder="Search by PRQ ID, product, wallet, phone number, or transfer reference..."
-            className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
+            placeholder={td('paySearchBoxPlaceholder')}
+            className="w-full min-h-[42px] ps-10 pe-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
           />
         </div>
       </div>
@@ -1107,12 +1159,12 @@ export function PaymentVerificationQueuePanel({
           <div className="p-8 text-center space-y-2">
             <ShieldCheck className="w-8 h-8 text-[#9CA3AF] mx-auto" />
             <p className="font-display text-sm font-bold text-[#111827]">
-              No payment requests in this view
+              {td('payEmptyTitle')}
             </p>
             <p className="text-xs text-[#6B7280]">
               {searchQuery.trim()
-                ? 'Try clearing your search filter or switching status tabs.'
-                : 'New customer payment verification requests will appear here in FIFO order.'}
+                ? td('payEmptySearchHint')
+                : td('payEmptyFifoHint')}
             </p>
           </div>
         ) : (
@@ -1129,7 +1181,7 @@ export function PaymentVerificationQueuePanel({
                   key={row.id}
                   type="button"
                   onClick={() => openRequestDetail(row.id)}
-                  className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-left flex items-center gap-2.5 sm:gap-3 transition-colors ${
+                  className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-start flex items-center gap-2.5 sm:gap-3 transition-colors ${
                     isHighlighted
                       ? 'bg-red-50/40 ring-1 ring-inset ring-[#D90429]/30'
                       : 'bg-white hover:bg-[#FAFAFB]'
@@ -1145,11 +1197,12 @@ export function PaymentVerificationQueuePanel({
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       {canReviewThis && (
                         <span
-                          aria-label="Needs review"
+                          aria-label={td('payNeedsReviewAria')}
                           className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
                         />
                       )}
                       <span
+                        dir="ltr"
                         className={`font-mono tabular-nums ${
                           canReviewThis
                             ? 'font-bold text-[#111827]'
@@ -1174,29 +1227,36 @@ export function PaymentVerificationQueuePanel({
                         {row.wallet_name}
                       </span>
                       {fifoPos !== undefined && (
-                        <span className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums">
-                          FIFO #{fifoPos}
+                        <span
+                          dir="ltr"
+                          className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums"
+                        >
+                          {td('payFifoBadge', { pos: fifoPos })}
                         </span>
                       )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#6B7280] truncate">
                       <span className="font-mono font-semibold text-[#374151] tabular-nums">
-                        Claimed: {row.sender_phone_raw || '—'}
+                        {td('payClaimedPrefix')}
+                        <span dir="ltr">{row.sender_phone_raw || '—'}</span>
                       </span>
                       {row.transfer_reference && (
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono truncate">
-                            Ref: {row.transfer_reference}
+                            {td('payRefPrefix')}
+                            <span dir="ltr">{row.transfer_reference}</span>
                           </span>
                         </>
                       )}
                       {row.legacy_store_order_id && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono">
-                            Legacy {row.legacy_store_order_id}
+                          <span dir="ltr" className="font-mono">
+                            {td('payLegacyPrefix', {
+                              id: row.legacy_store_order_id,
+                            })}
                           </span>
                         </>
                       )}
@@ -1211,7 +1271,7 @@ export function PaymentVerificationQueuePanel({
 
                   {/* Right Amount, Status & Timestamp */}
                   <div className="flex items-center gap-2.5 shrink-0">
-                    <div className="text-right space-y-0.5">
+                    <div className="text-end space-y-0.5">
                       <div className="flex items-center justify-end gap-2">
                         <span className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums">
                           {formatUsdPrice(row.expected_price)}
@@ -1219,14 +1279,14 @@ export function PaymentVerificationQueuePanel({
                         <span
                           className={`hidden sm:inline-block px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${statusMeta.badgeClass}`}
                         >
-                          {statusMeta.label}
+                          {td(statusMeta.labelKey)}
                         </span>
                       </div>
                       <p className="text-[11px] text-[#6B7280] tabular-nums">
-                        {formatShortTimestamp(row.created_at)}
+                        {formatShortTimestamp(row.created_at, locale)}
                       </p>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0 rtl:rotate-180" />
                   </div>
                 </button>
               );

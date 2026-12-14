@@ -1,3 +1,5 @@
+import type { CustomerLanguage } from '../i18n/types';
+
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 30;
 export const USERNAME_ALLOWED_REGEX = /^[a-z0-9_]+$/;
@@ -22,12 +24,18 @@ export function normalizeUsername(raw: string): string {
  * Explicitly checks empty input, leading/trailing spaces, min/max length,
  * and allowed characters (`a-z`, `0-9`, `_`).
  */
-export function validateUsernameFormat(raw: string): UsernameValidationResult {
+export function validateUsernameFormat(
+  raw: string,
+  lang: CustomerLanguage = 'en'
+): UsernameValidationResult {
   if (raw.trim().length === 0) {
     return {
       valid: false,
       normalized: '',
-      error: 'Username is required.',
+      error:
+        lang === 'so'
+          ? 'Fadlan geli username.'
+          : 'Username is required.',
     };
   }
 
@@ -35,7 +43,10 @@ export function validateUsernameFormat(raw: string): UsernameValidationResult {
     return {
       valid: false,
       normalized: normalizeUsername(raw),
-      error: 'Username cannot start or end with spaces.',
+      error:
+        lang === 'so'
+          ? 'Username-ku ma bilaaban karo mana ku dhammaan karo meel bannaan.'
+          : 'Username cannot start or end with spaces.',
     };
   }
 
@@ -45,7 +56,10 @@ export function validateUsernameFormat(raw: string): UsernameValidationResult {
     return {
       valid: false,
       normalized,
-      error: `Username must be at least ${USERNAME_MIN_LENGTH} characters.`,
+      error:
+        lang === 'so'
+          ? `Username-ku waa inuu noqdaa ugu yaraan ${USERNAME_MIN_LENGTH} xaraf.`
+          : `Username must be at least ${USERNAME_MIN_LENGTH} characters.`,
     };
   }
 
@@ -53,7 +67,10 @@ export function validateUsernameFormat(raw: string): UsernameValidationResult {
     return {
       valid: false,
       normalized,
-      error: `Username must be ${USERNAME_MAX_LENGTH} characters or fewer.`,
+      error:
+        lang === 'so'
+          ? `Username-ku waa inuu noqdaa ${USERNAME_MAX_LENGTH} xaraf ama ka yar.`
+          : `Username must be ${USERNAME_MAX_LENGTH} characters or fewer.`,
     };
   }
 
@@ -61,7 +78,10 @@ export function validateUsernameFormat(raw: string): UsernameValidationResult {
     return {
       valid: false,
       normalized,
-      error: 'Use only lowercase letters, numbers, and underscores (_).',
+      error:
+        lang === 'so'
+          ? 'Isticmaal oo keliya xarfaha yaryar, tirooyinka, iyo calaamadda hoose (_).'
+          : 'Use only lowercase letters, numbers, and underscores (_).',
     };
   }
 

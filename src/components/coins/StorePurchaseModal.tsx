@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useCustomerI18n } from '../../context/LanguageContext';
 import {
   createCustomerPaymentRequest,
   getSavedCustomerOrder,
@@ -111,6 +112,7 @@ export function StorePurchaseModal({
   onOrderCreated,
 }: StorePurchaseModalProps) {
   const { user } = useAuth();
+  const { t } = useCustomerI18n();
   const lastProductRef = useRef<StoreProduct | null>(product);
   const restoredDraftRef = useRef<PurchaseModalDraft | null>(restoredDraft);
   restoredDraftRef.current = restoredDraft;
@@ -231,7 +233,7 @@ export function StorePurchaseModal({
         setPaymentLoadError(
           err instanceof Error && err.message.trim()
             ? err.message
-            : 'Unable to load payment configuration from Supabase.'
+            : t('storePaymentConfigLoadFailed')
         );
       })
       .finally(() => {
@@ -360,20 +362,20 @@ export function StorePurchaseModal({
           senderPhone,
         });
       } else {
-        setFormError('An account is required to make purchases. Please log in or create an account.');
+        setFormError(t('storeAuthRequiredAction'));
       }
       return;
     }
     if (isIosBlocked) {
-      setFormError('iOS orders are not available right now.');
+      setFormError(t('storeIosOrdersUnavailable'));
       return;
     }
     if (!isSelectedWalletActive) {
-      setFormError('Selected payment wallet is unavailable.');
+      setFormError(t('storeSelectedWalletUnavailable'));
       return;
     }
     if (!isValidPhone(senderPhone)) {
-      setFormError('Please enter a valid sender phone number (7–15 digits).');
+      setFormError(t('storeSenderPhoneInvalid'));
       setLocalStep('sender_phone');
       return;
     }
@@ -402,7 +404,9 @@ export function StorePurchaseModal({
 
       if (!user && !created.access_token && !isValidUuidToken(savedGuestToken)) {
         setFormError(
-          `Order ${created.payment_request_id} was already submitted, and the guest tracking token is not available in this browser. Contact support with your order ID and sender phone number.`
+          t('storeGuestTokenMissingBrowser', {
+            orderId: created.payment_request_id,
+          })
         );
         return;
       }
@@ -418,10 +422,7 @@ export function StorePurchaseModal({
       }
     } catch (err) {
       setFormError(
-        toReadableCustomerOrderError(
-          err,
-          'Unable to submit your payment verification request.'
-        )
+        toReadableCustomerOrderError(err, t('storeSubmitPaymentFailed'))
       );
     } finally {
       submittingRef.current = false;
@@ -518,7 +519,7 @@ export function StorePurchaseModal({
                 Verifying Payment…
               </h4>
               <p className="text-sm text-[#4B5563]">
-                Please wait a moment.
+                {t('storePleaseWaitMoment')}
               </p>
             </div>
           ) : localStep === 'payment' ? (
@@ -542,8 +543,7 @@ export function StorePurchaseModal({
               {isGuestBlocked ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-2.5">
                   <p className="leading-relaxed">
-                    An account is required to make purchases on SOMPLAY. Log in
-                    or create an account to continue buying {displayTitle}.
+                    {t('storeAuthRequiredBuyItem', { item: displayTitle })}
                   </p>
                   {onRequireAuth && (
                     <button
@@ -564,13 +564,13 @@ export function StorePurchaseModal({
                 </div>
               ) : isIosBlocked ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-                  iOS product orders are currently unavailable.
+                  {t('storeIosProductOrdersUnavailable')}
                 </div>
               ) : paymentLoading ? (
                 <div className="py-6 text-center space-y-2">
                   <Loader2 className="w-7 h-7 text-[#D90429] animate-spin mx-auto" />
                   <p className="text-xs text-[#6B7280]">
-                    Loading live payment wallets...
+                    {t('storeLoadingWallets')}
                   </p>
                 </div>
               ) : paymentLoadError ? (
@@ -582,9 +582,7 @@ export function StorePurchaseModal({
                 </div>
               ) : availableWallets.length === 0 ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-                  Online wallet payments are temporarily paused in store
-                  settings. Please check back once an administrator enables a
-                  receiving wallet.
+                  {t('storeWalletsPausedNotice')}
                 </div>
               ) : (
                 <>
@@ -665,14 +663,14 @@ export function StorePurchaseModal({
 
                     {copied && (
                       <p className="text-[11px] font-medium text-[#16A34A]">
-                        Payment code copied to clipboard.
+                        {t('storePaymentCodeCopied')}
                       </p>
                     )}
 
                     {hasValidQr && (
                       <div className="pt-2 border-t border-black/[0.06] flex items-center justify-between">
                         <span className="text-[11px] text-[#6B7280]">
-                          Paying via WAAFI Merchant Account?
+                          {t('storeWaafiMerchantHint')}
                         </span>
                         <button
                           type="button"
@@ -711,9 +709,7 @@ export function StorePurchaseModal({
                               senderPhone,
                             });
                           } else {
-                            setFormError(
-                              'An account is required to make purchases. Please log in or create an account.'
-                            );
+                            setFormError(t('storeAuthRequiredAction'));
                           }
                           return;
                         }
@@ -742,15 +738,10 @@ export function StorePurchaseModal({
                   {webCopy.sender_phone_label}
                 </label>
                 <p className="text-xs text-[#6B7280] leading-relaxed">
-                  Enter the phone number you used to send{' '}
-                  <span className="font-semibold text-[#111827]">
-                    {formatUsdPrice(activeProduct.current_price)}
-                  </span>{' '}
-                  via{' '}
-                  <span className="font-semibold text-[#111827]">
-                    {walletDisplayName}
-                  </span>
-                  .
+                  {t('storeEnterSenderPhoneHint', {
+                    amount: formatUsdPrice(activeProduct.current_price),
+                    wallet: walletDisplayName,
+                  })}
                 </p>
               </div>
 
@@ -767,7 +758,7 @@ export function StorePurchaseModal({
                   setSenderPhone(e.target.value);
                   setFormError(null);
                 }}
-                placeholder="Sender phone number (e.g. 061xxxxxxx)"
+                placeholder={t('storeSenderPhonePlaceholder')}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
                 required
               />
@@ -848,22 +839,17 @@ export function StorePurchaseModal({
           !checkoutPaymentCfg.qr_account_name.trim() &&
           !checkoutPaymentCfg.qr_account_number.trim() && (
             <p className="text-xs text-[#6B7280] py-2">
-              QR code image is temporarily unavailable.
+              {t('storeQrUnavailable')}
             </p>
           )
         )}
 
         <div className="rounded-xl bg-[#F8F9FA] border border-black/[0.06] p-3 text-xs text-[#4B5563] space-y-2">
           <p>
-            Send exact amount{' '}
-            <span className="font-bold text-[#111827]">
-              {formatUsdPrice(activeProduct.current_price)}
-            </span>{' '}
-            to the merchant account above, then return and press{' '}
-            <span className="font-semibold text-[#16A34A]">
-              {webCopy.paid_button_label}
-            </span>
-            .
+            {t('storeQrSendInstruction', {
+              amount: formatUsdPrice(activeProduct.current_price),
+              button: webCopy.paid_button_label,
+            })}
           </p>
           {checkoutPaymentCfg.qr_account_number.trim() && (
             <button

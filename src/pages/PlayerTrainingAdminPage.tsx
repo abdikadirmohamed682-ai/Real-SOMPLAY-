@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { TrainingAttributeIcon } from '../components/TrainingAttributeIcon';
 import { useAuth } from '../context/AuthContext';
+import { useDashboardI18n } from '../context/LanguageContext';
+import type { DashboardMessageKey } from '../i18n/dashboard';
 import {
   focusFieldAndScroll,
   handleSequentialFieldKeyDown,
@@ -41,6 +43,19 @@ interface PlayerTrainingAdminPageProps {
 }
 
 type DevelopmentValueRecord = Record<TrainingIconKey, string>;
+
+const TRAINING_ATTR_LABEL_KEYS: Record<TrainingIconKey, DashboardMessageKey> = {
+  shooting: 'trainAttrShooting',
+  passing: 'trainAttrPassing',
+  dribbling: 'trainAttrDribbling',
+  dexterity: 'trainAttrDexterity',
+  lower_body: 'trainAttrLowerBody',
+  aerial: 'trainAttrAerial',
+  defending: 'trainAttrDefending',
+  gk1: 'trainAttrGk1',
+  gk2: 'trainAttrGk2',
+  gk3: 'trainAttrGk3',
+};
 
 const DEFAULT_CREATE_VALUES: DevelopmentValueRecord = {
   shooting: '8',
@@ -83,7 +98,8 @@ export function PlayerTrainingAdminPage({
   onBack,
   onSelectPlayerDetail,
 }: PlayerTrainingAdminPageProps) {
-  const { user, isTrainingStaff } = useAuth();
+  const { user, isAdmin, isTrainingStaff } = useAuth();
+  const { dir, td } = useDashboardI18n(isAdmin ? 'admin' : 'employee');
 
   const [players, setPlayers] = useState<TrainingPlayerWithAttributes[]>([]);
   const [loading, setLoading] = useState(true);
@@ -136,12 +152,12 @@ export function PlayerTrainingAdminPage({
       setFailedThumbIds({});
     } catch (err) {
       setError(
-        toReadableTrainingError(err, 'Unable to load training players.')
+        toReadableTrainingError(err, td('trainingErrUnableLoad'))
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [td]);
 
   useEffect(() => {
     if (isTrainingStaff) {
@@ -190,23 +206,25 @@ export function PlayerTrainingAdminPage({
 
   if (!user || !isTrainingStaff) {
     return (
-      <div className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-4 p-6 items-center justify-center text-center space-y-4">
+      <div
+        dir={dir}
+        className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-4 p-6 items-center justify-center text-center space-y-4"
+      >
         <div className="w-12 h-12 rounded-2xl bg-red-50 text-[#D90429] flex items-center justify-center">
           <ShieldAlert className="w-6 h-6" />
         </div>
         <h1 className="font-display text-lg font-bold text-[#111827]">
-          Staff Access Required
+          {td('trainingStaffAccessRequired')}
         </h1>
         <p className="text-sm text-[#6B7280] max-w-sm">
-          Only authorized SOMPLAY administrators and employees can add or edit
-          Player Training profiles.
+          {td('trainingStaffAccessBody')}
         </p>
         <button
           type="button"
           onClick={onBack}
           className="min-h-[42px] px-5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-sm font-semibold transition-colors"
         >
-          Back to Player Training
+          {td('trainingBackToPage')}
         </button>
       </div>
     );
@@ -239,7 +257,9 @@ export function PlayerTrainingAdminPage({
       await removeTrainingPlayerImageByUrl(cleanUrl);
       return null;
     } catch (storageErr) {
-      return `Old player image could not be removed from Storage: ${toReadableTrainingError(storageErr, 'Storage deletion failed.')}`;
+      return td('trainingOldImageStorageErr', {
+        err: toReadableTrainingError(storageErr, td('trainingErrDeleteFailed')),
+      });
     }
   };
 
@@ -249,12 +269,12 @@ export function PlayerTrainingAdminPage({
     setNotice(null);
 
     if (!newName.trim()) {
-      setError('Please enter the player name.');
+      setError(td('trainingErrEnterName'));
       focusFieldAndScroll(newNameInputRef.current);
       return;
     }
     if (!newImageFile) {
-      setError('Please upload a player image.');
+      setError(td('trainingErrUploadImage'));
       return;
     }
 
@@ -276,9 +296,9 @@ export function PlayerTrainingAdminPage({
       syncedPlayerIdRef.current = null;
       setSelectedPlayerId(created.id);
       setMode('edit');
-      setNotice(`Added ${created.name} to Player Training.`);
+      setNotice(td('trainingNoticeAddedPlayer', { name: created.name }));
     } catch (err) {
-      setError(toReadableTrainingError(err, 'Unable to create player.'));
+      setError(toReadableTrainingError(err, td('trainingErrCreateFailed')));
     } finally {
       setCreating(false);
     }
@@ -291,7 +311,7 @@ export function PlayerTrainingAdminPage({
     setNotice(null);
 
     if (!editName.trim()) {
-      setError('Player name cannot be empty.');
+      setError(td('trainingErrEmptyName'));
       focusFieldAndScroll(editNameInputRef.current);
       return;
     }
@@ -322,12 +342,12 @@ export function PlayerTrainingAdminPage({
       handlePickEditImage(null);
       setEditName(updated.name);
       await loadPlayers(true);
-      setNotice(`Updated ${updated.name}.`);
+      setNotice(td('trainingNoticeUpdatedPlayer', { name: updated.name }));
       if (storageWarning) {
         setError(storageWarning);
       }
     } catch (err) {
-      setError(toReadableTrainingError(err, 'Unable to update player.'));
+      setError(toReadableTrainingError(err, td('trainingErrSaveFailed')));
     } finally {
       setSavingPlayer(false);
     }
@@ -350,10 +370,12 @@ export function PlayerTrainingAdminPage({
         values: numericValues,
       });
       await loadPlayers(true);
-      setNotice(`Saved all 10 development values for ${selectedPlayer.name}.`);
+      setNotice(
+        td('trainingNoticeSavedValuesFor', { name: selectedPlayer.name })
+      );
     } catch (err) {
       setError(
-        toReadableTrainingError(err, 'Unable to save development values.')
+        toReadableTrainingError(err, td('trainingErrSaveValuesFailed'))
       );
     } finally {
       setSavingValues(false);
@@ -379,12 +401,12 @@ export function PlayerTrainingAdminPage({
       setMode('create');
       setConfirmDeletePlayer(false);
       await loadPlayers(true);
-      setNotice(`Deleted ${deletedName}.`);
+      setNotice(td('trainingNoticeDeletedPlayer', { name: deletedName }));
       if (storageWarning) {
         setError(storageWarning);
       }
     } catch (err) {
-      setError(toReadableTrainingError(err, 'Unable to delete player.'));
+      setError(toReadableTrainingError(err, td('trainingErrDeleteFailed')));
     } finally {
       setDeletingPlayer(false);
     }
@@ -402,25 +424,28 @@ export function PlayerTrainingAdminPage({
       }
       setConfirmClearDemo(false);
       await loadPlayers(true);
-      setNotice('Removed all temporary demo players.');
+      setNotice(td('trainingNoticeRemovedAllDemos'));
     } catch (err) {
-      setError(toReadableTrainingError(err, 'Unable to remove demo players.'));
+      setError(toReadableTrainingError(err, td('trainingErrCleanupFailed')));
     } finally {
       setClearingDemo(false);
     }
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-4 overflow-hidden">
+    <div
+      dir={dir}
+      className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-4 overflow-hidden"
+    >
       {/* Header */}
       <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] md:top-0 z-10 bg-white/95 backdrop-blur-md border-b border-black/[0.06] px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[40px] px-2 -ml-1 rounded-xl text-sm font-semibold text-[#111827] hover:bg-[#F3F4F6] inline-flex items-center gap-1"
+          className="min-h-[40px] px-2 -ms-1 rounded-xl text-sm font-semibold text-[#111827] hover:bg-[#F3F4F6] inline-flex items-center gap-1"
         >
-          <ChevronLeft className="w-5 h-5" />
-          <span>Manage Training</span>
+          <ChevronLeft className="w-5 h-5 rtl:rotate-180" />
+          <span>{td('trainingHeaderTitle')}</span>
         </button>
 
         <button
@@ -434,7 +459,7 @@ export function PlayerTrainingAdminPage({
           className="min-h-[38px] px-3.5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
         >
           <Plus className="w-4 h-4" />
-          <span>New Player</span>
+          <span>{td('trainingNewPlayerBtn')}</span>
         </button>
       </div>
 
@@ -454,7 +479,7 @@ export function PlayerTrainingAdminPage({
         <section className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-xs font-bold uppercase tracking-wider text-[#6B7280]">
-              Existing Players ({players.length})
+              {td('trainingExistingPlayersTitle', { count: players.length })}
             </h2>
 
             {players.some((p) => p.is_demo) &&
@@ -464,7 +489,7 @@ export function PlayerTrainingAdminPage({
                   onClick={() => setConfirmClearDemo(true)}
                   className="text-xs font-semibold text-[#D90429] hover:underline"
                 >
-                  Remove All Demo Players
+                  {td('trainingRemoveAllDemoBtn')}
                 </button>
               ) : (
                 <div className="flex items-center gap-2">
@@ -474,7 +499,9 @@ export function PlayerTrainingAdminPage({
                     disabled={clearingDemo}
                     className="px-2.5 py-1 rounded-lg bg-[#D90429] text-white text-xs font-semibold disabled:opacity-60"
                   >
-                    {clearingDemo ? 'Removing...' : 'Confirm Remove Demos'}
+                    {clearingDemo
+                      ? td('trainingRemovingShort')
+                      : td('trainingConfirmRemoveDemosBtn')}
                   </button>
                   <button
                     type="button"
@@ -482,7 +509,7 @@ export function PlayerTrainingAdminPage({
                     disabled={clearingDemo}
                     className="px-2.5 py-1 rounded-lg border border-black/[0.1] text-xs font-medium text-[#374151]"
                   >
-                    Cancel
+                    {td('cancel')}
                   </button>
                 </div>
               ))}
@@ -499,7 +526,7 @@ export function PlayerTrainingAdminPage({
             </div>
           ) : players.length === 0 ? (
             <p className="text-sm text-[#6B7280]">
-              No players in the database yet. Use the form below to add one.
+              {td('trainingNoPlayersFormEmpty')}
             </p>
           ) : (
             <div className="flex gap-2.5 overflow-x-auto pb-1">
@@ -516,15 +543,15 @@ export function PlayerTrainingAdminPage({
                       setError(null);
                       setNotice(null);
                     }}
-                    className={`relative w-24 shrink-0 rounded-2xl p-1.5 border text-left transition-colors ${
+                    className={`relative w-24 shrink-0 rounded-2xl p-1.5 border text-start transition-colors ${
                       isSelected
                         ? 'border-[#D90429] bg-red-50/40'
                         : 'border-black/[0.08] bg-white hover:bg-[#F8F9FA]'
                     }`}
                   >
                     {p.is_demo && (
-                      <span className="absolute top-2.5 right-2.5 z-10 px-1.5 py-0.5 rounded bg-black/75 text-white text-[9px] font-bold uppercase tracking-wider">
-                        Demo
+                      <span className="absolute top-2.5 end-2.5 z-10 px-1.5 py-0.5 rounded bg-black/75 text-white text-[9px] font-bold uppercase tracking-wider">
+                        {td('trainingDemoBadge')}
                       </span>
                     )}
                     <div className="w-full aspect-[3/4] rounded-xl overflow-hidden bg-[#F3F4F6]">
@@ -564,7 +591,7 @@ export function PlayerTrainingAdminPage({
             className="rounded-2xl border border-black/[0.08] bg-white p-4 sm:p-5 space-y-5"
           >
             <h2 className="font-display text-base font-bold text-[#111827]">
-              Add New Player
+              {td('trainingAddPlayerTitle')}
             </h2>
 
             <div className="space-y-1.5">
@@ -572,7 +599,7 @@ export function PlayerTrainingAdminPage({
                 htmlFor="new-player-name"
                 className="block text-xs font-semibold text-[#374151]"
               >
-                Player Name
+                {td('trainingPlayerNameLabel')}
               </label>
               <input
                 ref={newNameInputRef}
@@ -586,7 +613,7 @@ export function PlayerTrainingAdminPage({
                     scopeEl: e.currentTarget.form,
                   })
                 }
-                placeholder="e.g. Lucas Bernard"
+                placeholder={td('trainingPlayerNamePlaceholder')}
                 required
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
               />
@@ -594,14 +621,14 @@ export function PlayerTrainingAdminPage({
 
             <div className="space-y-2">
               <span className="block text-xs font-semibold text-[#374151]">
-                Player Image
+                {td('trainingPlayerImageLabel')}
               </span>
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
                 <div className="w-24 aspect-[3/4] rounded-2xl overflow-hidden bg-[#F8F9FA] border border-black/[0.08] shrink-0 flex items-center justify-center">
                   {newImagePreview ? (
                     <img
                       src={newImagePreview}
-                      alt="Player preview"
+                      alt={td('trainingPlayerImageLabel')}
                       className="w-full h-full object-cover object-top"
                     />
                   ) : (
@@ -611,7 +638,11 @@ export function PlayerTrainingAdminPage({
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F8F9FA] text-sm font-semibold text-[#111827] inline-flex items-center gap-2 cursor-pointer">
                     <ImagePlus className="w-4 h-4 text-[#D90429]" />
-                    <span>{newImageFile ? 'Change Image' : 'Upload Image'}</span>
+                    <span>
+                      {newImageFile
+                        ? td('trainingChangeImage')
+                        : td('trainingUploadImage')}
+                    </span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp,image/gif"
@@ -628,7 +659,7 @@ export function PlayerTrainingAdminPage({
                       className="min-h-[44px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1"
                     >
                       <X className="w-3.5 h-3.5" />
-                      <span>Clear Selected</span>
+                      <span>{td('trainingClearSelected')}</span>
                     </button>
                   )}
                 </div>
@@ -638,50 +669,55 @@ export function PlayerTrainingAdminPage({
             {/* Fixed 10 Development Values */}
             <div className="space-y-2.5 pt-1">
               <span className="block text-xs font-semibold text-[#374151]">
-                Development Values (10 Fixed Icons)
+                {td('trainingDevValuesTitle')}
               </span>
 
               <div className="rounded-2xl border border-black/[0.08] divide-y divide-black/[0.06]">
-                {TRAINING_ICON_OPTIONS.map((opt, idx) => (
-                  <div
-                    key={opt.key}
-                    className="px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-[#111827]">
-                      <TrainingAttributeIcon
-                        iconKey={opt.key}
-                        className="w-6 h-6 shrink-0"
-                      />
-                      <span className="text-xs font-medium text-[#6B7280] truncate">
-                        {opt.adminLabel}
-                      </span>
-                    </div>
+                {TRAINING_ICON_OPTIONS.map((opt, idx) => {
+                  const attrLabel = td(TRAINING_ATTR_LABEL_KEYS[opt.key]);
+                  return (
+                    <div
+                      key={opt.key}
+                      className="px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-[#111827]">
+                        <TrainingAttributeIcon
+                          iconKey={opt.key}
+                          className="w-6 h-6 shrink-0"
+                        />
+                        <span className="text-xs font-medium text-[#6B7280] truncate">
+                          {attrLabel}
+                        </span>
+                      </div>
 
-                    <input
-                      type="number"
-                      min={0}
-                      max={99}
-                      inputMode="numeric"
-                      enterKeyHint={
-                        idx === TRAINING_ICON_OPTIONS.length - 1 ? 'done' : 'next'
-                      }
-                      value={newValues[opt.key]}
-                      onChange={(e) =>
-                        setNewValues((prev) => ({
-                          ...prev,
-                          [opt.key]: e.target.value,
-                        }))
-                      }
-                      onKeyDown={(e) =>
-                        handleSequentialFieldKeyDown(e, {
-                          scopeEl: e.currentTarget.form,
-                        })
-                      }
-                      aria-label={`${opt.adminLabel} value`}
-                      className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] shrink-0 focus:outline-none focus:border-[#D90429]"
-                    />
-                  </div>
-                ))}
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        inputMode="numeric"
+                        enterKeyHint={
+                          idx === TRAINING_ICON_OPTIONS.length - 1 ? 'done' : 'next'
+                        }
+                        value={newValues[opt.key]}
+                        onChange={(e) =>
+                          setNewValues((prev) => ({
+                            ...prev,
+                            [opt.key]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(e) =>
+                          handleSequentialFieldKeyDown(e, {
+                            scopeEl: e.currentTarget.form,
+                          })
+                        }
+                        aria-label={td('trainingAttrValueAria', {
+                          label: attrLabel,
+                        })}
+                        className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] shrink-0 focus:outline-none focus:border-[#D90429]"
+                      />
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -691,7 +727,11 @@ export function PlayerTrainingAdminPage({
               className="w-full min-h-[46px] rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
             >
               {creating && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{creating ? 'Creating Player...' : 'Create Player'}</span>
+              <span>
+                {creating
+                  ? td('trainingCreatingPlayer')
+                  : td('trainingCreatePlayer')}
+              </span>
             </button>
           </form>
         ) : (
@@ -704,11 +744,11 @@ export function PlayerTrainingAdminPage({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h2 className="font-display text-base font-bold text-[#111827]">
-                    Edit Player
+                    {td('trainingEditPlayerTitle')}
                   </h2>
                   {selectedPlayer.is_demo && (
                     <span className="px-2 py-0.5 rounded-md bg-red-50 text-[#D90429] text-[10px] font-bold uppercase tracking-wider">
-                      Temporary Demo
+                      {td('trainingTemporaryDemoBadge')}
                     </span>
                   )}
                 </div>
@@ -717,7 +757,7 @@ export function PlayerTrainingAdminPage({
                   onClick={() => onSelectPlayerDetail(selectedPlayer.id)}
                   className="text-xs font-semibold text-[#D90429] hover:underline"
                 >
-                  View Player Page
+                  {td('trainingViewPlayerPage')}
                 </button>
               </div>
 
@@ -726,7 +766,7 @@ export function PlayerTrainingAdminPage({
                   htmlFor="edit-player-name"
                   className="block text-xs font-semibold text-[#374151]"
                 >
-                  Player Name
+                  {td('trainingPlayerNameLabel')}
                 </label>
                 <input
                   ref={editNameInputRef}
@@ -741,7 +781,7 @@ export function PlayerTrainingAdminPage({
 
               <div className="space-y-2">
                 <span className="block text-xs font-semibold text-[#374151]">
-                  Player Image
+                  {td('trainingPlayerImageLabel')}
                 </span>
                 <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
                   <div className="w-24 aspect-[3/4] rounded-2xl overflow-hidden bg-[#F8F9FA] border border-black/[0.08] shrink-0 flex items-center justify-center">
@@ -762,7 +802,9 @@ export function PlayerTrainingAdminPage({
                     <label className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F8F9FA] text-sm font-semibold text-[#111827] inline-flex items-center gap-2 cursor-pointer">
                       <ImagePlus className="w-4 h-4 text-[#D90429]" />
                       <span>
-                        {editImageFile ? 'Selected New Image' : 'Replace Image'}
+                        {editImageFile
+                          ? td('trainingSelectedNewImage')
+                          : td('trainingReplaceImage')}
                       </span>
                       <input
                         type="file"
@@ -780,7 +822,7 @@ export function PlayerTrainingAdminPage({
                         className="min-h-[44px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1"
                       >
                         <X className="w-3.5 h-3.5" />
-                        <span>Cancel New Image</span>
+                        <span>{td('trainingCancelNewImage')}</span>
                       </button>
                     )}
                   </div>
@@ -794,7 +836,9 @@ export function PlayerTrainingAdminPage({
                   className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                 >
                   {savingPlayer && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{savingPlayer ? 'Saving...' : 'Save Player'}</span>
+                  <span>
+                    {savingPlayer ? td('trainingSaving') : td('trainingSavePlayer')}
+                  </span>
                 </button>
 
                 {!confirmDeletePlayer ? (
@@ -804,7 +848,7 @@ export function PlayerTrainingAdminPage({
                     className="min-h-[44px] px-4 rounded-xl border border-red-200 text-[#D90429] hover:bg-red-50 text-sm font-semibold inline-flex items-center gap-1.5"
                   >
                     <Trash2 className="w-4 h-4" />
-                    <span>Delete Player</span>
+                    <span>{td('trainingDeletePlayer')}</span>
                   </button>
                 ) : (
                   <div className="flex items-center gap-2">
@@ -817,7 +861,7 @@ export function PlayerTrainingAdminPage({
                       {deletingPlayer && (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       )}
-                      <span>Confirm Delete</span>
+                      <span>{td('trainingConfirmDelete')}</span>
                     </button>
                     <button
                       type="button"
@@ -825,7 +869,7 @@ export function PlayerTrainingAdminPage({
                       disabled={deletingPlayer}
                       className="min-h-[44px] px-3.5 rounded-xl border border-black/[0.1] text-sm font-medium text-[#374151] hover:bg-[#F3F4F6]"
                     >
-                      Cancel
+                      {td('cancel')}
                     </button>
                   </div>
                 )}
@@ -839,55 +883,59 @@ export function PlayerTrainingAdminPage({
             >
               <div>
                 <h2 className="font-display text-base font-bold text-[#111827]">
-                  Development Values
+                  {td('trainingDevValuesCardTitle')}
                 </h2>
                 <p className="text-xs text-[#6B7280] mt-0.5">
-                  The 10 icons and their order are fixed. Edit only the numeric
-                  values below.
+                  {td('trainingDevValuesFixedHint')}
                 </p>
               </div>
 
               <div className="rounded-2xl border border-black/[0.08] divide-y divide-black/[0.06]">
-                {TRAINING_ICON_OPTIONS.map((opt, idx) => (
-                  <div
-                    key={opt.key}
-                    className="px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-[#111827]">
-                      <TrainingAttributeIcon
-                        iconKey={opt.key}
-                        className="w-6 h-6 shrink-0"
-                      />
-                      <span className="text-xs font-medium text-[#6B7280] truncate">
-                        {opt.adminLabel}
-                      </span>
-                    </div>
+                {TRAINING_ICON_OPTIONS.map((opt, idx) => {
+                  const attrLabel = td(TRAINING_ATTR_LABEL_KEYS[opt.key]);
+                  return (
+                    <div
+                      key={opt.key}
+                      className="px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-[#111827]">
+                        <TrainingAttributeIcon
+                          iconKey={opt.key}
+                          className="w-6 h-6 shrink-0"
+                        />
+                        <span className="text-xs font-medium text-[#6B7280] truncate">
+                          {attrLabel}
+                        </span>
+                      </div>
 
-                    <input
-                      type="number"
-                      min={0}
-                      max={99}
-                      inputMode="numeric"
-                      enterKeyHint={
-                        idx === TRAINING_ICON_OPTIONS.length - 1 ? 'done' : 'next'
-                      }
-                      value={editValues[opt.key]}
-                      onChange={(e) =>
-                        setEditValues((prev) => ({
-                          ...prev,
-                          [opt.key]: e.target.value,
-                        }))
-                      }
-                      onKeyDown={(e) =>
-                        handleSequentialFieldKeyDown(e, {
-                          scopeEl: e.currentTarget.form,
-                        })
-                      }
-                      aria-label={`${opt.adminLabel} value`}
-                      className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] shrink-0 focus:outline-none focus:border-[#D90429]"
-                    />
-                  </div>
-                ))}
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        inputMode="numeric"
+                        enterKeyHint={
+                          idx === TRAINING_ICON_OPTIONS.length - 1 ? 'done' : 'next'
+                        }
+                        value={editValues[opt.key]}
+                        onChange={(e) =>
+                          setEditValues((prev) => ({
+                            ...prev,
+                            [opt.key]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(e) =>
+                          handleSequentialFieldKeyDown(e, {
+                            scopeEl: e.currentTarget.form,
+                          })
+                        }
+                        aria-label={td('trainingAttrValueAria', {
+                          label: attrLabel,
+                        })}
+                        className="w-20 min-h-[40px] px-2.5 rounded-xl border border-black/[0.12] bg-white text-center font-display font-bold text-base tabular-nums text-[#111827] shrink-0 focus:outline-none focus:border-[#D90429]"
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               <button
@@ -901,7 +949,9 @@ export function PlayerTrainingAdminPage({
                   <Save className="w-4 h-4" />
                 )}
                 <span>
-                  {savingValues ? 'Saving Values...' : 'Save Development Values'}
+                  {savingValues
+                    ? td('trainingSavingValues')
+                    : td('trainingSaveValuesBtn')}
                 </span>
               </button>
             </form>

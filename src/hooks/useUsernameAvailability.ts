@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCustomerI18n } from '../context/LanguageContext';
 import {
   normalizeUsername,
   validateUsernameFormat,
@@ -46,6 +47,7 @@ export function useUsernameAvailability({
   enabled = true,
   debounceMs = 350,
 }: UseUsernameAvailabilityOptions): UseUsernameAvailabilityResult {
+  const { lang, t } = useCustomerI18n();
   const [status, setStatus] = useState<UsernameCheckStatus>('idle');
   const [message, setMessage] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
@@ -59,7 +61,7 @@ export function useUsernameAvailability({
   const normalizedInitial = initialUsername
     ? normalizeUsername(initialUsername)
     : '';
-  const validation = validateUsernameFormat(value);
+  const validation = validateUsernameFormat(value, lang);
 
   const runLiveCheck = useCallback(
     async (
@@ -75,16 +77,14 @@ export function useUsernameAvailability({
 
         if (res.available) {
           setStatus('available');
-          setMessage(`@${res.normalized} is available.`);
+          setMessage(t('usernameAvailable', { username: res.normalized }));
           setSuggestions([]);
           setLoadingSuggestions(false);
           return { available: true };
         }
 
         setStatus('taken');
-        setMessage(
-          `@${res.normalized} is already taken. Try one of these available alternatives:`
-        );
+        setMessage(t('usernameTaken', { username: res.normalized }));
         setSuggestions([]);
         setLoadingSuggestions(true);
 
@@ -98,14 +98,14 @@ export function useUsernameAvailability({
           setSuggestions(alts);
           if (alts.length === 0) {
             setMessage(
-              `@${res.normalized} is already taken. Please try a different username.`
+              t('usernameTakenNoAlts', { username: res.normalized })
             );
           }
         } catch {
           if (seq !== checkSeqRef.current) return null;
           setSuggestions([]);
           setMessage(
-            `@${res.normalized} is already taken. Try another username.`
+            t('usernameTakenFallback', { username: res.normalized })
           );
         } finally {
           if (seq === checkSeqRef.current) {
@@ -119,16 +119,11 @@ export function useUsernameAvailability({
         setStatus('error');
         setSuggestions([]);
         setLoadingSuggestions(false);
-        setMessage(
-          formatProfileError(
-            err,
-            'Unable to check username availability right now. Please try again.'
-          )
-        );
+        setMessage(formatProfileError(err, t('usernameVerifyFailed')));
         return null;
       }
     },
-    [excludeUserId]
+    [excludeUserId, t]
   );
 
   useEffect(() => {
@@ -160,14 +155,16 @@ export function useUsernameAvailability({
 
     if (normalizedInitial && validation.normalized === normalizedInitial) {
       setStatus('unchanged');
-      setMessage(`Keeping your current username @${validation.normalized}.`);
+      setMessage(
+        t('usernameCurrentOwn', { username: validation.normalized })
+      );
       setSuggestions([]);
       setLoadingSuggestions(false);
       return;
     }
 
     setStatus('checking');
-    setMessage('Checking availability...');
+    setMessage(t('usernameChecking'));
     setSuggestions([]);
     setLoadingSuggestions(false);
 
@@ -188,6 +185,7 @@ export function useUsernameAvailability({
     debounceMs,
     retryNonce,
     runLiveCheck,
+    t,
   ]);
 
   const retry = useCallback(() => {
@@ -198,7 +196,7 @@ export function useUsernameAvailability({
     ok: boolean;
     normalized: string;
   }> => {
-    const currentValidation = validateUsernameFormat(value);
+    const currentValidation = validateUsernameFormat(value, lang);
     if (!currentValidation.valid) {
       ++checkSeqRef.current;
       setStatus('invalid');
@@ -215,7 +213,7 @@ export function useUsernameAvailability({
       ++checkSeqRef.current;
       setStatus('unchanged');
       setMessage(
-        `Keeping your current username @${currentValidation.normalized}.`
+        t('usernameCurrentOwn', { username: currentValidation.normalized })
       );
       setSuggestions([]);
       setLoadingSuggestions(false);
@@ -224,7 +222,7 @@ export function useUsernameAvailability({
 
     const seq = ++checkSeqRef.current;
     setStatus('checking');
-    setMessage('Verifying username availability...');
+    setMessage(t('usernameVerifying'));
     setSuggestions([]);
     setLoadingSuggestions(false);
 
@@ -233,16 +231,14 @@ export function useUsernameAvailability({
       ok: Boolean(result?.available),
       normalized: currentValidation.normalized,
     };
-  }, [value, normalizedInitial, runLiveCheck]);
+  }, [value, lang, normalizedInitial, runLiveCheck, t]);
 
   const markTakenFromServerRace = useCallback(
     async (takenNormalized: string) => {
       const seq = ++checkSeqRef.current;
       const clean = normalizeUsername(takenNormalized);
       setStatus('taken');
-      setMessage(
-        `@${clean} was just claimed by another player. Pick an available alternative below:`
-      );
+      setMessage(t('usernameTakenRace', { username: clean }));
       setSuggestions([]);
       setLoadingSuggestions(true);
       try {
@@ -254,9 +250,7 @@ export function useUsernameAvailability({
         if (seq !== checkSeqRef.current) return;
         setSuggestions(alts);
         if (alts.length === 0) {
-          setMessage(
-            `@${clean} was just claimed by another player. Please enter another username.`
-          );
+          setMessage(t('usernameTakenRaceNoAlts', { username: clean }));
         }
       } catch {
         if (seq !== checkSeqRef.current) return;
@@ -267,7 +261,7 @@ export function useUsernameAvailability({
         }
       }
     },
-    [excludeUserId]
+    [excludeUserId, t]
   );
 
   return {

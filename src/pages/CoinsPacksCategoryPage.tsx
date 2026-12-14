@@ -27,6 +27,7 @@ const StorePurchaseModal = lazy(() =>
   }))
 );
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { useActiveResumableOrder } from '../hooks/useActiveResumableOrder';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -100,6 +101,7 @@ export function CoinsPacksCategoryPage({
   onConsumePendingPurchase,
 }: CoinsPacksCategoryPageProps) {
   const { user, isTrainingStaff } = useAuth();
+  const { t } = useCustomerI18n();
   const expectedRoute = getCategoryRouteForType(category);
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [settings, setSettings] = useState<StoreSettingsBundle>(
@@ -170,6 +172,12 @@ export function CoinsPacksCategoryPage({
   }, [activeOrder, user?.id]);
 
   const meta = CATEGORY_META[category];
+  const localizedEmptyLabel =
+    category === 'discount'
+      ? t('storeCategoryDiscountEmpty')
+      : category === 'coins'
+        ? t('storeCategoryCoinsEmpty')
+        : t('storeCategoryPlayerEmpty');
   const activePlatform: StorePlatform = settings.store_settings.ios_enabled
     ? selectedPlatform
     : 'android';
@@ -241,7 +249,7 @@ export function CoinsPacksCategoryPage({
         setError(
           toReadableStoreError(
             err,
-            `Unable to load ${meta.title.toLowerCase()}.`
+            t('storeCategoryLoadFailed', { category: meta.title.toLowerCase() })
           )
         );
       } finally {
@@ -249,7 +257,7 @@ export function CoinsPacksCategoryPage({
         setRefreshing(false);
       }
     },
-    [category, meta.title, selectedPlatform]
+    [category, meta.title, selectedPlatform, t]
   );
 
   useEffect(() => {
@@ -374,7 +382,7 @@ export function CoinsPacksCategoryPage({
         </div>
       ) : products.length === 0 ? (
         <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-3">
-          <p className="text-sm text-[#6B7280]">{meta.emptyLabel}</p>
+          <p className="text-sm text-[#6B7280]">{localizedEmptyLabel}</p>
           <button
             type="button"
             onClick={onBack}

@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Avatar } from '../Avatar';
+import { useCustomerI18n } from '../../context/LanguageContext';
 import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   formatMatchDate,
@@ -62,6 +63,7 @@ export function TournamentOverviewPage({
   onTournamentCreated,
   onRefresh,
 }: TournamentOverviewPageProps) {
+  const { t } = useCustomerI18n();
   const activeCount = registrations.filter((r) => r.status === 'active').length;
   const remainingSpots = Math.max(0, tournament.max_players - activeCount);
   const completedMatchesCount = matches.filter(
@@ -101,14 +103,14 @@ export function TournamentOverviewPage({
       await onRefresh();
       setActionSuccess(
         !tournament.registration_open
-          ? 'Registration is now open.'
-          : 'Registration is now closed.'
+          ? t('tournamentRegOpenSuccess')
+          : t('tournamentRegCloseSuccess')
       );
     } catch (err) {
       setActionError(
         err instanceof Error
           ? err.message
-          : 'Unable to update registration status.'
+          : t('tournamentRegStatusFailed')
       );
     } finally {
       setBusyAction(null);
@@ -123,12 +125,10 @@ export function TournamentOverviewPage({
       await staffRunTournamentDraw(tournament.id);
       setConfirmDrawOpen(false);
       await onRefresh();
-      setActionSuccess(
-        'Random 32-player draw completed. All 31 knockout matchups are scheduled.'
-      );
+      setActionSuccess(t('tournamentDrawSuccess'));
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Unable to start tournament draw.'
+        err instanceof Error ? err.message : t('tournamentDrawFailed')
       );
     } finally {
       setBusyAction(null);
@@ -149,12 +149,12 @@ export function TournamentOverviewPage({
       });
       setEditingInfo(false);
       await onRefresh();
-      setActionSuccess('Tournament details updated.');
+      setActionSuccess(t('tournamentDetailsUpdated'));
     } catch (err) {
       setActionError(
         err instanceof Error
           ? err.message
-          : 'Unable to save tournament details.'
+          : t('tournamentDetailsSaveFailed')
       );
     } finally {
       setBusyAction(null);
@@ -179,7 +179,7 @@ export function TournamentOverviewPage({
       onTournamentCreated(createdId);
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Unable to create tournament.'
+        err instanceof Error ? err.message : t('tournamentCreateFailed')
       );
     } finally {
       setBusyAction(null);
@@ -339,8 +339,7 @@ export function TournamentOverviewPage({
               32-Player Knockout
             </dt>
             <dd className="mt-1 text-xs text-[#4B5563] leading-relaxed">
-              Round of 32 → Round of 16 → Quarter-Finals → Semi-Finals → Final.
-              Left and right bracket sides meet in one Final.
+              {t('tournamentRuleKnockoutDesc')}
             </dd>
           </div>
           <div className="rounded-xl bg-[#F8F9FA] p-3">
@@ -348,8 +347,7 @@ export function TournamentOverviewPage({
               Two-Leg Matchups
             </dt>
             <dd className="mt-1 text-xs text-[#4B5563] leading-relaxed">
-              Every round features First Leg and Second Leg on the same matchday
-              with a scheduled break between legs.
+              {t('tournamentRuleTwoLegDesc')}
             </dd>
           </div>
           <div className="rounded-xl bg-[#F8F9FA] p-3">
@@ -357,8 +355,7 @@ export function TournamentOverviewPage({
               Days 1–8 + Day 9 Final
             </dt>
             <dd className="mt-1 text-xs text-[#4B5563] leading-relaxed">
-              Maximum of 8 two-leg matchups scheduled per day across Days 1–8,
-              concluding with the Championship Final on Day 9.
+              {t('tournamentRuleScheduleDesc')}
             </dd>
           </div>
           <div className="rounded-xl bg-[#F8F9FA] p-3">
@@ -366,8 +363,7 @@ export function TournamentOverviewPage({
               Verified Progression
             </dt>
             <dd className="mt-1 text-xs text-[#4B5563] leading-relaxed">
-              Winners advance by aggregate score, or recorded staff tie-break /
-              walkover decision in cases of withdrawal or absence.
+              {t('tournamentRuleVerifiedDesc')}
             </dd>
           </div>
         </dl>
@@ -382,8 +378,7 @@ export function TournamentOverviewPage({
                 Staff Tournament Controls
               </h3>
               <p className="text-xs text-[#6B7280]">
-                Manage registration capacity, execute the 32-player draw, or
-                update edition details.
+                {t('tournamentStaffControlsDesc')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -478,9 +473,7 @@ export function TournamentOverviewPage({
                 Confirm Random 32-Player Draw
               </p>
               <p className="text-xs text-[#4B5563] leading-relaxed">
-                This randomly pairs all 32 active registered players into 16
-                Round-of-32 matchups and locks the knockout bracket for this
-                tournament. This action runs once and cannot be re-randomized.
+                {t('tournamentDrawConfirmDesc')}
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -598,7 +591,7 @@ export function TournamentOverviewPage({
                     minLength={2}
                     maxLength={100}
                     enterKeyHint="next"
-                    placeholder="e.g. SOMPLAY Autumn Cup"
+                    placeholder={t('tournamentTitlePlaceholder')}
                     value={newTitle}
                     onChange={(e) => setNewTitle(e.target.value)}
                     onKeyDown={(e) =>
@@ -615,7 +608,7 @@ export function TournamentOverviewPage({
                   </label>
                   <textarea
                     rows={2}
-                    placeholder="Tournament summary and rules..."
+                    placeholder={t('tournamentDescPlaceholder')}
                     value={newDescription}
                     onChange={(e) => setNewDescription(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#1B4332]"

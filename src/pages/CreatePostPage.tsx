@@ -11,6 +11,7 @@ import { Avatar } from '../components/Avatar';
 import { ModalLoadingFallback } from '../components/LoadingFallback';
 import type { CropConfirmResult, CropState } from '../components/PostImageCropModal';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import {
   focusFieldAndScroll,
   handleSequentialFieldKeyDown,
@@ -35,6 +36,7 @@ export function CreatePostPage({
   autoFocusImage = false,
 }: CreatePostPageProps) {
   const { user, profile } = useAuth();
+  const { t } = useCustomerI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [content, setContent] = useState('');
@@ -74,11 +76,11 @@ export function CreatePostPage({
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      setError('Only image files (JPEG, PNG, WebP, GIF) are allowed.');
+      setError(t('createPostImageInvalid'));
       return;
     }
     if (file.size > 20 * 1024 * 1024) {
-      setError('Selected image must be 20 MB or smaller.');
+      setError(t('createPostImageTooLarge'));
       return;
     }
 
@@ -148,12 +150,12 @@ export function CreatePostPage({
 
     if (pollEnabled) {
       if (!pollQuestion.trim()) {
-        setError('Enter a poll question.');
+        setError(t('createPostPollMissingQuestion'));
         focusFieldAndScroll(document.getElementById('create-post-poll-question'));
         return;
       }
       if (cleanedPollOptions.length < 2) {
-        setError('Provide at least 2 poll answer options.');
+        setError(t('createPostPollMinOptions'));
         const firstEmptyIdx = pollOptions.findIndex((o) => !o.trim());
         focusFieldAndScroll(
           document.getElementById(
@@ -163,7 +165,7 @@ export function CreatePostPage({
         return;
       }
     } else if (!trimmedContent && !imageFile) {
-      setError('Write something or upload an image before posting.');
+      setError(t('createPostMissingContent'));
       focusFieldAndScroll(document.getElementById('create-post-textarea'));
       return;
     }
@@ -184,7 +186,7 @@ export function CreatePostPage({
       onPublished();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to publish post. Try again.'
+        err instanceof Error ? err.message : t('createPostPublishFailed')
       );
     } finally {
       setPublishing(false);
@@ -240,7 +242,7 @@ export function CreatePostPage({
               rows={5}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="What’s on your mind?"
+              placeholder={t('createPostPlaceholder')}
               className="w-full rounded-xl border border-black/[0.1] bg-white px-3.5 py-3 text-base sm:text-[15px] text-[#111827] placeholder:text-[#6B7280] caret-[#D90429] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] resize-none"
             />
           </div>
@@ -287,7 +289,7 @@ export function CreatePostPage({
               className="w-full min-h-[150px] flex-1 md:flex-initial max-h-[260px] rounded-xl bg-[#F3F4F6] hover:bg-[#EAECEF] transition-colors flex flex-col items-center justify-center gap-2 text-[#4B5563]"
             >
               <ImageIcon className="w-10 h-10 text-[#6B7280]" strokeWidth={1.6} />
-              <span className="text-sm font-medium">Tap to upload image</span>
+              <span className="text-sm font-medium">{t('createPostUploadHint')}</span>
             </button>
           )}
 
@@ -314,7 +316,7 @@ export function CreatePostPage({
                 value={pollQuestion}
                 onChange={(e) => setPollQuestion(e.target.value)}
                 onKeyDown={(e) => handleSequentialFieldKeyDown(e)}
-                placeholder="Ask a poll question..."
+                placeholder={t('createPostPollQuestionPlaceholder')}
                 className="w-full min-h-[42px] px-3 rounded-lg bg-white border border-black/[0.1] text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#D90429]"
               />
 
@@ -332,7 +334,9 @@ export function CreatePostPage({
                         handlePollOptionChange(idx, e.target.value)
                       }
                       onKeyDown={(e) => handleSequentialFieldKeyDown(e)}
-                      placeholder={`Option ${idx + 1}`}
+                      placeholder={t('createPostPollOptionPlaceholder', {
+                        num: idx + 1,
+                      })}
                       className="flex-1 min-w-0 min-h-[40px] px-3 rounded-lg bg-white border border-black/[0.1] text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#D90429]"
                     />
                     {pollOptions.length > 2 && (

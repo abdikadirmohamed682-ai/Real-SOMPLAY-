@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Send, Trash2, X } from 'lucide-react';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { formatRelativeTime } from '../lib/formatters';
 import {
   addPostComment,
@@ -29,6 +30,7 @@ export function CommentsDrawer({
   onCommentCountChange,
   onRequireAuth,
 }: CommentsDrawerProps) {
+  const { t } = useCustomerI18n();
   const [comments, setComments] = useState<PostComment[]>([]);
   const [hasOlderComments, setHasOlderComments] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -66,7 +68,7 @@ export function CommentsDrawer({
       } catch (err) {
         if (active) {
           setError(
-            err instanceof Error ? err.message : 'Unable to load comments.'
+            err instanceof Error ? err.message : t('commentsLoadFailed')
           );
         }
       } finally {
@@ -77,7 +79,7 @@ export function CommentsDrawer({
     return () => {
       active = false;
     };
-  }, [post.id, scrollToBottom]);
+  }, [post.id, scrollToBottom, t]);
 
   const handleLoadOlderComments = useCallback(async () => {
     if (
@@ -113,18 +115,18 @@ export function CommentsDrawer({
       });
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to load older comments.'
+        err instanceof Error ? err.message : t('commentsLoadOlderFailed')
       );
     } finally {
       loadingOlderRef.current = false;
       setLoadingOlder(false);
     }
-  }, [hasOlderComments, post.id]);
+  }, [hasOlderComments, post.id, t]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentUserId) {
-      onRequireAuth('comment on posts');
+      onRequireAuth(t('authReasonCommentPost'));
       return;
     }
     if (!content.trim() || submitting) return;
@@ -141,7 +143,7 @@ export function CommentsDrawer({
       onCommentCountChange(post.id, 1);
       window.requestAnimationFrame(() => scrollToBottom('smooth'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to post comment.');
+      setError(err instanceof Error ? err.message : t('commentsSendFailed'));
     } finally {
       setSubmitting(false);
     }
@@ -154,7 +156,7 @@ export function CommentsDrawer({
       onCommentCountChange(post.id, -1);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to delete comment.'
+        err instanceof Error ? err.message : t('commentsDeleteFailed')
       );
     }
   };
@@ -203,13 +205,13 @@ export function CommentsDrawer({
         >
           {loading ? (
             <p className="text-sm text-[#6B7280] py-6 text-center">
-              Loading comments...
+              {t('commentsLoading')}
             </p>
           ) : error && comments.length === 0 ? (
             <p className="text-sm text-[#D90429] py-4 text-center">{error}</p>
           ) : comments.length === 0 ? (
             <p className="text-sm text-[#6B7280] py-8 text-center">
-              No comments yet. Start the discussion.
+              {t('commentsEmpty')}
             </p>
           ) : (
             <>
@@ -299,7 +301,7 @@ export function CommentsDrawer({
               enterKeyHint="send"
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="Write a comment..."
+              placeholder={t('commentsPlaceholder')}
               className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-[#F3F4F6] text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] focus:outline-none focus:ring-2 focus:ring-[#D90429]/30"
             />
             <button
@@ -314,11 +316,11 @@ export function CommentsDrawer({
         ) : (
           <div className="p-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] border-t border-black/[0.06] bg-white flex items-center justify-between gap-3">
             <p className="text-xs text-[#6B7280]">
-              Log in or create an account to join the discussion.
+              {t('commentsLoginPrompt')}
             </p>
             <button
               type="button"
-              onClick={() => onRequireAuth('comment on posts')}
+              onClick={() => onRequireAuth(t('authReasonCommentPost'))}
               className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-semibold shrink-0 transition-colors"
             >
               Comment

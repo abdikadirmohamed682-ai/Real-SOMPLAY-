@@ -7,6 +7,7 @@ import { ShippingOrdersPanel } from '../components/dashboard/ShippingOrdersPanel
 import { StoreProductsManagerPanel } from '../components/dashboard/StoreProductsManagerPanel';
 import { SupportTicketsPanel } from '../components/dashboard/SupportTicketsPanel';
 import { useAuth } from '../context/AuthContext';
+import { useDashboardI18n } from '../context/LanguageContext';
 import {
   createCoalescedAsyncRunner,
   subscribeToRealtimeCatchUp,
@@ -26,6 +27,7 @@ interface CoinsPacksAdminPageProps {
 
 export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
   const { user, profile, isAdmin, isEmployee, isStaffActive } = useAuth();
+  const { dir, td } = useDashboardI18n(isAdmin ? 'admin' : 'employee');
   const hasStaffAccess = Boolean(user) && (isAdmin || isEmployee) && isStaffActive;
   const perms = profile?.staff_permissions;
   const canPayment = Boolean(isAdmin || perms?.can_verify_payment === true);
@@ -76,12 +78,12 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
       setProducts(data);
     } catch (err) {
       setError(
-        toReadableStoreError(err, 'Unable to load store products.')
+        toReadableStoreError(err, td('coinsErrLoadProducts'))
       );
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [td]);
 
   const silentProductsRunnerRef = useRef<ReturnType<
     typeof createCoalescedAsyncRunner
@@ -135,21 +137,20 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
 
   if (!hasStaffAccess || !user) {
     return (
-      <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-6">
+      <div dir={dir} className="w-full flex-1 flex flex-col px-3 md:px-0 py-6">
         <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-3">
           <h1 className="font-display text-lg font-bold text-[#111827]">
-            Staff Access Required
+            {td('coinsUnauthorizedTitle')}
           </h1>
           <p className="text-sm text-[#6B7280]">
-            Only authorized SOMPLAY administrators and employees can manage
-            Coins &amp; Packs products.
+            {td('coinsUnauthorizedBody')}
           </p>
           <button
             type="button"
             onClick={onBack}
             className="min-h-[42px] px-5 rounded-xl bg-[#D90429] text-white text-sm font-semibold"
           >
-            Back to Coins &amp; Packs
+            {td('coinsBackStore')}
           </button>
         </div>
       </div>
@@ -157,20 +158,23 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
   }
 
   return (
-    <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4">
+    <div
+      dir={dir}
+      className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4"
+    >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-black/[0.06] px-3 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            aria-label="Back to Coins & Packs"
+            aria-label={td('coinsBackStore')}
             className="min-h-[38px] min-w-[38px] rounded-xl hover:bg-[#F3F4F6] text-[#111827] flex items-center justify-center transition-colors shrink-0"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5 rtl:rotate-180" />
           </button>
           <h1 className="font-display text-base sm:text-lg font-bold text-[#111827] truncate">
-            Manage Coins &amp; Packs
+            {td('coinsManageTitle')}
           </h1>
         </div>
 
@@ -180,7 +184,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
           className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] inline-flex items-center gap-1.5"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
+          <span>{td('refresh')}</span>
         </button>
       </div>
 
@@ -196,8 +200,8 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
           )}
           <span>
             {realtimeState === 'offline'
-              ? 'Connection offline — live updates will resume automatically when back online.'
-              : 'Reconnecting live updates...'}
+              ? td('coinsOfflineBanner')
+              : td('coinsReconnectingBanner')}
           </span>
         </div>
       )}
@@ -214,7 +218,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                 : 'text-[#4B5563] hover:text-[#111827]'
             }`}
           >
-            Customer Orders
+            {td('coinsTabOrders')}
           </button>
           <button
             type="button"
@@ -225,7 +229,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                 : 'text-[#4B5563] hover:text-[#111827]'
             }`}
           >
-            Manage Products
+            {td('coinsTabProducts')}
           </button>
         </div>
       ) : null}
@@ -243,7 +247,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                     : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                Payment Queue
+                {td('coinsTabPayment')}
               </button>
             )}
             {canShipping && (
@@ -256,7 +260,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                     : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                Shipping Queue
+                {td('coinsTabShipping')}
               </button>
             )}
             {canRefunds && (
@@ -269,7 +273,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                     : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                Refund Requests
+                {td('coinsTabRefund')}
               </button>
             )}
             {canSupport && (
@@ -282,7 +286,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                     : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                Support Tickets
+                {td('coinsTabSupport')}
               </button>
             )}
             <button
@@ -294,7 +298,7 @@ export function CoinsPacksAdminPage({ onBack }: CoinsPacksAdminPageProps) {
                   : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
               }`}
             >
-              Legacy Archive
+              {td('coinsTabLegacy')}
             </button>
           </div>
 

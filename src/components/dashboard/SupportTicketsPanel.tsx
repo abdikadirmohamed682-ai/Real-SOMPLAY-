@@ -12,6 +12,8 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
+import { useDashboardI18n } from '../../context/LanguageContext';
+import type { DashboardMessageKey } from '../../i18n/dashboard';
 import {
   createCoalescedAsyncRunner,
   subscribeToRealtimeCatchUp,
@@ -57,79 +59,85 @@ interface SupportTicketsPanelProps {
 
 const STATUS_META: Record<
   StaffSupportTicketStatus,
-  { label: string; badgeClass: string }
+  { labelKey: DashboardMessageKey; badgeClass: string }
 > = {
   queued: {
-    label: 'Queued',
+    labelKey: 'supStatusQueued',
     badgeClass: 'bg-amber-50 border-amber-200 text-amber-800',
   },
   assigned: {
-    label: 'Assigned',
+    labelKey: 'supStatusAssigned',
     badgeClass: 'bg-blue-50 border-blue-200 text-blue-800',
   },
   waiting_on_customer: {
-    label: 'Waiting on Customer',
+    labelKey: 'supStatusWaitCustomer',
     badgeClass: 'bg-amber-50 border-amber-200 text-amber-800',
   },
   waiting_on_internal_team: {
-    label: 'Waiting on Internal Team',
+    labelKey: 'supStatusWaitInternal',
     badgeClass: 'bg-purple-50 border-purple-200 text-purple-800',
   },
   resolved: {
-    label: 'Resolved',
+    labelKey: 'supportStatusResolved',
     badgeClass: 'bg-emerald-50 border-emerald-200 text-emerald-800',
   },
   closed: {
-    label: 'Closed',
+    labelKey: 'supportStatusClosed',
     badgeClass: 'bg-gray-100 border-gray-200 text-[#4B5563]',
   },
 };
 
 const PRIORITY_META: Record<
   StaffSupportTicketPriority,
-  { label: string; textClass: string }
+  { labelKey: DashboardMessageKey; textClass: string }
 > = {
-  urgent: { label: 'Urgent', textClass: 'text-[#B91C1C] font-extrabold' },
-  high: { label: 'High', textClass: 'text-amber-700 font-bold' },
-  normal: { label: 'Normal', textClass: 'text-[#4B5563] font-semibold' },
+  urgent: { labelKey: 'supportPriorityUrgent', textClass: 'text-[#B91C1C] font-extrabold' },
+  high: { labelKey: 'supportPriorityHigh', textClass: 'text-amber-700 font-bold' },
+  normal: { labelKey: 'supportPriorityNormal', textClass: 'text-[#4B5563] font-semibold' },
 };
 
-const SOURCE_CONTEXT_LABELS: Record<StaffSupportSourceContext, string> = {
-  checkout_payment: 'Checkout Payment',
-  shipping_queue_passed: 'Shipping Queue Pass',
-  email_verification: 'Email Verification',
-  code_verification: 'Code Verification',
-  refund_dispute: 'Refund Dispute',
-  general_store: 'General Store Support',
+const SOURCE_CONTEXT_LABEL_KEYS: Record<
+  StaffSupportSourceContext,
+  DashboardMessageKey
+> = {
+  checkout_payment: 'supCtxCheckout',
+  shipping_queue_passed: 'supCtxQueuePass',
+  email_verification: 'supCtxEmail',
+  code_verification: 'supCtxCode',
+  refund_dispute: 'supCtxRefund',
+  general_store: 'supCtxGeneral',
 };
 
-const SENDER_ROLE_LABELS: Record<StaffSupportSenderType, string> = {
-  customer: 'Customer',
-  support_staff: 'Support Staff',
-  admin: 'Admin',
-  system: 'System',
+const SENDER_ROLE_LABEL_KEYS: Record<
+  StaffSupportSenderType,
+  DashboardMessageKey
+> = {
+  customer: 'supportRoleCustomer',
+  support_staff: 'supRoleSupportStaff',
+  admin: 'supportRoleAdmin',
+  system: 'supportRoleSystem',
 };
 
 const SETTABLE_STATUS_OPTIONS: Array<{
   value: StaffSupportSettableStatus;
-  label: string;
+  labelKey: DashboardMessageKey;
 }> = [
-  { value: 'assigned', label: 'Assigned' },
-  { value: 'waiting_on_customer', label: 'Waiting on Customer' },
-  { value: 'waiting_on_internal_team', label: 'Waiting on Internal Team' },
-  { value: 'resolved', label: 'Resolved' },
-  { value: 'closed', label: 'Closed' },
+  { value: 'assigned', labelKey: 'supStatusAssigned' },
+  { value: 'waiting_on_customer', labelKey: 'supStatusWaitCustomer' },
+  { value: 'waiting_on_internal_team', labelKey: 'supStatusWaitInternal' },
+  { value: 'resolved', labelKey: 'supportStatusResolved' },
+  { value: 'closed', labelKey: 'supportStatusClosed' },
 ];
 
-const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
-  { id: 'open_queue', label: 'Open Queue' },
-  { id: 'queued', label: 'Queued' },
-  { id: 'assigned', label: 'Assigned' },
-  { id: 'waiting_on_customer', label: 'Waiting Customer' },
-  { id: 'waiting_on_internal_team', label: 'Internal Team' },
-  { id: 'resolved', label: 'Resolved' },
-  { id: 'closed', label: 'Closed' },
-  { id: 'all', label: 'All' },
+const FILTER_TABS: Array<{ id: FilterTab; labelKey: DashboardMessageKey }> = [
+  { id: 'open_queue', labelKey: 'supTabOpenQueue' },
+  { id: 'queued', labelKey: 'supStatusQueued' },
+  { id: 'assigned', labelKey: 'supStatusAssigned' },
+  { id: 'waiting_on_customer', labelKey: 'supportStatusWaitingCustomer' },
+  { id: 'waiting_on_internal_team', labelKey: 'supTabInternalTeam' },
+  { id: 'resolved', labelKey: 'supportStatusResolved' },
+  { id: 'closed', labelKey: 'supportStatusClosed' },
+  { id: 'all', labelKey: 'supportFilterAll' },
 ];
 
 export function SupportTicketsPanel({
@@ -145,6 +153,7 @@ export function SupportTicketsPanel({
   onTicketsLoaded,
   onQueueMutated,
 }: SupportTicketsPanelProps) {
+  const { dir, locale, td } = useDashboardI18n();
   const caps = useMemo(
     () => getSupportCapabilities(isAdmin, permissions),
     [isAdmin, permissions]
@@ -199,11 +208,16 @@ export function SupportTicketsPanel({
 
   const formatStaffRef = useCallback(
     (staffId: string | null) => {
-      if (!staffId) return 'Unassigned';
-      if (currentUserId && staffId === currentUserId) return 'You';
-      return employeeNameById.get(staffId) ?? `Staff (${staffId.slice(0, 8)})`;
+      if (!staffId) return td('unassigned');
+      if (currentUserId && staffId === currentUserId) {
+        return td('refundActorYou');
+      }
+      return (
+        employeeNameById.get(staffId) ??
+        td('supportStaffId', { id: staffId.slice(0, 8) })
+      );
     },
-    [currentUserId, employeeNameById]
+    [currentUserId, employeeNameById, td]
   );
 
   const selectedStatusDirtyRef = useRef(false);
@@ -229,14 +243,14 @@ export function SupportTicketsPanel({
         onTicketsLoadedRef.current?.(list);
       } catch (err) {
         setError(
-          toReadableSupportError(err, 'Unable to load Support Tickets.')
+          toReadableSupportError(err, td('supErrUnableLoad'))
         );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [caps.canHandleSupport]
+    [caps.canHandleSupport, td]
   );
 
   const loadTicketDetailRaw = useCallback(
@@ -267,7 +281,7 @@ export function SupportTicketsPanel({
           setDetailError(
             toReadableSupportError(
               err,
-              'Unable to load support ticket details.'
+              td('supErrUnableLoadDetail')
             )
           );
         }
@@ -277,7 +291,7 @@ export function SupportTicketsPanel({
         }
       }
     },
-    []
+    [td]
   );
 
   const loadTicketsRawRef = useRef(loadTicketsRaw);
@@ -523,32 +537,13 @@ export function SupportTicketsPanel({
       await onQueueMutated?.();
     } catch (err) {
       setError(
-        toReadableSupportError(err, 'Unable to update support ticket.')
+        toReadableSupportError(err, td('supErrUnableUpdate'))
       );
     } finally {
       inFlightRef.current.delete(ticketId);
       setBusyTicketId(null);
     }
   };
-
-  if (!caps.canHandleSupport) {
-    return (
-      <div className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center space-y-2">
-        <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
-        <h2 className="font-display text-sm font-bold text-[#111827]">
-          Support Permission Required
-        </h2>
-        <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
-          Your staff account needs{' '}
-          <span className="font-mono font-semibold text-[#111827]">
-            can_handle_support
-          </span>{' '}
-          enabled by an administrator to view and process customer support
-          tickets.
-        </p>
-      </div>
-    );
-  }
 
   const activeTicketMeta = useMemo(() => {
     if (!effectiveSelectedTicketId) return null;
@@ -557,6 +552,27 @@ export function SupportTicketsPanel({
       (detail?.ticket.id === effectiveSelectedTicketId ? detail.ticket : null)
     );
   }, [detail, effectiveSelectedTicketId, tickets]);
+
+  if (!caps.canHandleSupport) {
+    return (
+      <div
+        dir={dir}
+        className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center space-y-2"
+      >
+        <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
+        <h2 className="font-display text-sm font-bold text-[#111827]">
+          {td('supPermRequiredTitle')}
+        </h2>
+        <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
+          {td('supPermRequiredPrefix')}
+          <span dir="ltr" className="font-mono font-semibold text-[#111827]">
+            can_handle_support
+          </span>
+          {td('supPermRequiredSuffix')}
+        </p>
+      </div>
+    );
+  }
 
   if (effectiveSelectedTicketId !== null) {
     const ticketId = effectiveSelectedTicketId;
@@ -567,9 +583,16 @@ export function SupportTicketsPanel({
     const isAssignedToMe = Boolean(
       ticket && currentUserId && ticket.assigned_support_id === currentUserId
     );
+    const linkedOrderRefs = detail
+      ? [
+          detail.ticket.payment_request_id,
+          detail.ticket.shipping_order_id,
+          detail.ticket.refund_request_id,
+        ].filter(Boolean)
+      : [];
 
     return (
-      <div className="space-y-4">
+      <div dir={dir} className="space-y-4">
         {/* Dedicated Full-Page Ticket Header */}
         <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -578,30 +601,35 @@ export function SupportTicketsPanel({
               onClick={closeTicketDetail}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Support Tickets</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('supBackToTicketsBtn')}</span>
             </button>
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs font-bold text-[#D90429] tabular-nums">
+                <span
+                  dir="ltr"
+                  className="font-mono text-xs font-bold text-[#D90429] tabular-nums"
+                >
                   {ticketId}
                 </span>
                 {statusMeta && (
                   <span
                     className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-bold ${statusMeta.badgeClass}`}
                   >
-                    {statusMeta.label}
+                    {td(statusMeta.labelKey)}
                   </span>
                 )}
                 {ticket && priorityMeta && ticket.priority !== 'normal' && (
                   <span className={`text-[11px] ${priorityMeta.textClass}`}>
-                    · {priorityMeta.label}
+                    · {td(priorityMeta.labelKey)}
                   </span>
                 )}
               </div>
               <h2 className="font-display text-base font-bold text-[#111827] truncate mt-0.5">
-                {ticket ? ticket.subject : `Support Ticket ${ticketId}`}
+                {ticket
+                  ? ticket.subject
+                  : td('supTicketTitleFallback', { id: ticketId })}
               </h2>
             </div>
           </div>
@@ -620,13 +648,16 @@ export function SupportTicketsPanel({
                         ticketId: ticket.id,
                         action: 'claim',
                       });
-                      return `Claimed ticket ${res.ticket_id} (status: ${res.status}).`;
+                      return td('supNoticeClaimedStatus', {
+                        id: res.ticket_id,
+                        status: td(STATUS_META[res.status].labelKey),
+                      });
                     })
                   }
                   className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <UserCheck className="w-3.5 h-3.5" />
-                  <span>Claim Ticket</span>
+                  <span>{td('supportClaimAction')}</span>
                 </button>
               )}
 
@@ -644,7 +675,7 @@ export function SupportTicketsPanel({
                   loading || refreshing || detailLoading ? 'animate-spin' : ''
                 }`}
               />
-              <span>Refresh</span>
+              <span>{td('refresh')}</span>
             </button>
           </div>
         </div>
@@ -672,7 +703,7 @@ export function SupportTicketsPanel({
           {detailLoading ? (
             <div className="py-8 text-xs text-[#6B7280] flex items-center justify-center gap-2">
               <RefreshCw className="w-4 h-4 animate-spin text-[#D90429]" />
-              <span>Loading support ticket conversation...</span>
+              <span>{td('supLoadingConv')}</span>
             </div>
           ) : detailError ? (
             <div className="py-6 text-center space-y-3">
@@ -688,8 +719,8 @@ export function SupportTicketsPanel({
                 onClick={closeTicketDetail}
                 className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Support Tickets</span>
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                <span>{td('supBackToTicketsBtn')}</span>
               </button>
             </div>
           ) : detail ? (
@@ -698,40 +729,47 @@ export function SupportTicketsPanel({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs bg-[#F9FAFB] rounded-xl border border-black/[0.06] p-3">
                 <div>
                   <p className="text-[11px] text-[#6B7280]">
-                    Customer Reference
+                    {td('supMetaCustomerRef')}
                   </p>
-                  <p className="font-mono font-semibold text-[#111827] mt-0.5 break-all">
-                    {detail.ticket.customer_user_id ?? 'Guest / Token Holder'}
+                  <p
+                    dir={detail.ticket.customer_user_id ? 'ltr' : undefined}
+                    className="font-mono font-semibold text-[#111827] mt-0.5 break-all"
+                  >
+                    {detail.ticket.customer_user_id ??
+                      td('supGuestTokenHolder')}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-[#6B7280]">
-                    Linked Payment / Order
+                    {td('supMetaLinkedOrder')}
                   </p>
-                  <p className="font-mono font-semibold text-[#111827] mt-0.5">
-                    {[
-                      detail.ticket.payment_request_id,
-                      detail.ticket.shipping_order_id,
-                      detail.ticket.refund_request_id,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ') || 'General Store Inquiry'}
+                  <p
+                    dir={linkedOrderRefs.length > 0 ? 'ltr' : undefined}
+                    className="font-mono font-semibold text-[#111827] mt-0.5"
+                  >
+                    {linkedOrderRefs.length > 0
+                      ? linkedOrderRefs.join(' · ')
+                      : td('supGeneralStoreInquiry')}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[#6B7280]">Queue Entered</p>
+                  <p className="text-[11px] text-[#6B7280]">
+                    {td('supMetaQueueEntered')}
+                  </p>
                   <p className="text-[#111827] mt-0.5 tabular-nums">
-                    {new Date(detail.ticket.queue_entered_at).toLocaleString()}
+                    {new Date(detail.ticket.queue_entered_at).toLocaleString(
+                      locale
+                    )}
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-[#6B7280]">
-                    Assigned / Resolution
+                    {td('supMetaAssignedResolution')}
                   </p>
                   <p className="text-[#111827] mt-0.5">
                     {detail.ticket.resolved_at
-                      ? `${formatStaffRef(detail.ticket.resolved_by)} · ${new Date(detail.ticket.resolved_at).toLocaleString()}`
-                      : `Assigned: ${formatStaffRef(detail.ticket.assigned_support_id)}`}
+                      ? `${formatStaffRef(detail.ticket.resolved_by)} · ${new Date(detail.ticket.resolved_at).toLocaleString(locale)}`
+                      : `${td('supportCardAssignedLabel')}${formatStaffRef(detail.ticket.assigned_support_id)}`}
                   </p>
                 </div>
               </div>
@@ -739,15 +777,17 @@ export function SupportTicketsPanel({
               {/* Conversation Messages */}
               <div className="space-y-2.5">
                 <p className="text-xs font-bold text-[#111827]">
-                  Conversation ({visibleMessages.length})
+                  {td('supportConversationTitle', {
+                    count: visibleMessages.length,
+                  })}
                 </p>
 
                 {visibleMessages.length === 0 ? (
                   <p className="text-xs text-[#6B7280]">
-                    No messages in this ticket yet.
+                    {td('supNoMessages')}
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                  <div className="space-y-2 max-h-[420px] overflow-y-auto pe-1">
                     {visibleMessages.map((msg) => {
                       const isCustomer = msg.sender_type === 'customer';
                       const isAdminSender = msg.sender_type === 'admin';
@@ -782,17 +822,17 @@ export function SupportTicketsPanel({
                                         : 'bg-blue-50 border-blue-200 text-blue-800'
                                 }`}
                               >
-                                {SENDER_ROLE_LABELS[msg.sender_type]}
+                                {td(SENDER_ROLE_LABEL_KEYS[msg.sender_type])}
                               </span>
                               {msg.is_internal_note && (
                                 <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 border border-amber-300 text-amber-900 inline-flex items-center gap-1">
                                   <Lock className="w-2.5 h-2.5" />
-                                  <span>Internal Note</span>
+                                  <span>{td('supportInternalNoteBadge')}</span>
                                 </span>
                               )}
                             </div>
                             <span className="text-[11px] text-[#6B7280] tabular-nums">
-                              {new Date(msg.created_at).toLocaleString()}
+                              {new Date(msg.created_at).toLocaleString(locale)}
                             </span>
                           </div>
                           <p className="text-[#111827] whitespace-pre-wrap leading-relaxed">
@@ -808,16 +848,16 @@ export function SupportTicketsPanel({
               {/* Reply / Internal Note Form */}
               <div className="space-y-2.5 pt-2 border-t border-black/[0.06]">
                 <label className="block text-xs font-semibold text-[#374151]">
-                  Message{' '}
+                  {td('supMessageLabel')}{' '}
                   {caps.canViewInternalNotes
-                    ? '(Customer Reply or Internal Staff Note)'
-                    : '(Reply to Customer)'}
+                    ? td('supMessageHintBoth')
+                    : td('supMessageHintReply')}
                 </label>
                 <textarea
                   rows={3}
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Write a helpful reply to the customer..."
+                  placeholder={td('supReplyTextareaPlaceholder')}
                   className="w-full p-3 rounded-xl border border-black/[0.15] bg-white text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
                 />
 
@@ -834,7 +874,10 @@ export function SupportTicketsPanel({
                             action: 'reply_customer',
                             message: replyText,
                           });
-                          return `Sent reply on ${res.ticket_id} (status: ${res.status}).`;
+                          return td('supNoticeReplySentStatus', {
+                            id: res.ticket_id,
+                            status: td(STATUS_META[res.status].labelKey),
+                          });
                         },
                         true
                       )
@@ -842,7 +885,7 @@ export function SupportTicketsPanel({
                     className="min-h-[42px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Reply to Customer</span>
+                    <span>{td('supportReplyAction')}</span>
                   </button>
 
                   {caps.canViewInternalNotes && (
@@ -858,7 +901,9 @@ export function SupportTicketsPanel({
                               action: 'internal_note',
                               message: replyText,
                             });
-                            return `Added internal note to ${res.ticket_id}.`;
+                            return td('supNoticeInternalAdded', {
+                              id: res.ticket_id,
+                            });
                           },
                           true
                         )
@@ -866,7 +911,7 @@ export function SupportTicketsPanel({
                       className="min-h-[42px] px-4 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      <span>Add Internal Note</span>
+                      <span>{td('supportInternalNoteAction')}</span>
                     </button>
                   )}
                 </div>
@@ -876,7 +921,7 @@ export function SupportTicketsPanel({
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/[0.06]">
                 <div className="flex flex-wrap items-center gap-2">
                   <select
-                    aria-label="Support ticket status"
+                    aria-label={td('supStatusSelectAria')}
                     value={selectedStatus}
                     disabled={isBusy}
                     onChange={(e) => {
@@ -889,7 +934,7 @@ export function SupportTicketsPanel({
                   >
                     {SETTABLE_STATUS_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
-                        {opt.label}
+                        {td(opt.labelKey)}
                       </option>
                     ))}
                   </select>
@@ -903,12 +948,15 @@ export function SupportTicketsPanel({
                           action: 'set_status',
                           status: selectedStatus,
                         });
-                        return `Updated ${res.ticket_id} status to ${res.status}.`;
+                        return td('supportNoticeStatusUpdated', {
+                          id: res.ticket_id,
+                          status: td(STATUS_META[res.status].labelKey),
+                        });
                       })
                     }
                     className="min-h-[42px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] disabled:opacity-50"
                   >
-                    Update Status
+                    {td('supUpdateStatusBtn')}
                   </button>
                 </div>
 
@@ -924,13 +972,15 @@ export function SupportTicketsPanel({
                               ticketId,
                               action: 'resolve',
                             });
-                            return `Marked ${res.ticket_id} as resolved.`;
+                            return td('supNoticeResolved', {
+                              id: res.ticket_id,
+                            });
                           })
                         }
                         className="min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>Resolve</span>
+                        <span>{td('supResolveBtn')}</span>
                       </button>
                     )}
 
@@ -944,13 +994,15 @@ export function SupportTicketsPanel({
                             ticketId,
                             action: 'close',
                           });
-                          return `Closed ticket ${res.ticket_id}.`;
+                          return td('supNoticeClosed', {
+                            id: res.ticket_id,
+                          });
                         })
                       }
                       className="min-h-[42px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-[#374151] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                     >
                       <XCircle className="w-4 h-4" />
-                      <span>Close Ticket</span>
+                      <span>{td('supportCloseAction')}</span>
                     </button>
                   )}
                 </div>
@@ -961,14 +1013,14 @@ export function SupportTicketsPanel({
               <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
               <div className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#111827]">
-                  Support Ticket Not Available
+                  {td('supNotAvailableTitle')}
                 </h3>
                 <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-                  Support ticket{' '}
-                  <span className="font-mono font-semibold text-[#111827]">
+                  {td('supNotAvailablePrefix')}
+                  <span dir="ltr" className="font-mono font-semibold text-[#111827]">
                     {ticketId}
-                  </span>{' '}
-                  was not found or is no longer accessible.
+                  </span>
+                  {td('supNotAvailableSuffix')}
                 </p>
               </div>
               <button
@@ -976,8 +1028,8 @@ export function SupportTicketsPanel({
                 onClick={closeTicketDetail}
                 className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Support Tickets</span>
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                <span>{td('supBackToTicketsBtn')}</span>
               </button>
             </div>
           )}
@@ -987,17 +1039,22 @@ export function SupportTicketsPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div dir={dir} className="space-y-4">
       {/* Header & Filter Tabs */}
       <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-base font-bold text-[#111827]">
-              Support Tickets Inbox
+              {td('supInboxTitle')}
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-              Chronological FIFO (oldest #1 at top) · {countsByTab.open_queue}{' '}
-              open ticket{countsByTab.open_queue === 1 ? '' : 's'}
+              {td('supInboxFifoSubtitle', {
+                count: countsByTab.open_queue,
+                ticketWord:
+                  countsByTab.open_queue === 1
+                    ? td('supportTicketWordSingular')
+                    : td('supportTicketWordPlural'),
+              })}
             </p>
           </div>
 
@@ -1012,7 +1069,7 @@ export function SupportTicketsPanel({
                 loading || refreshing ? 'animate-spin' : ''
               }`}
             />
-            <span>Refresh</span>
+            <span>{td('refresh')}</span>
           </button>
         </div>
 
@@ -1030,7 +1087,7 @@ export function SupportTicketsPanel({
                     : 'bg-[#F9FAFB] text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                <span>{tab.label}</span>
+                <span>{td(tab.labelKey)}</span>
                 <span
                   className={`tabular-nums ${
                     active ? 'text-white/90' : 'text-[#6B7280]'
@@ -1044,7 +1101,7 @@ export function SupportTicketsPanel({
         </div>
 
         <div className="relative">
-          <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#6B7280] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             enterKeyHint="search"
@@ -1055,8 +1112,8 @@ export function SupportTicketsPanel({
                 e.currentTarget.blur();
               }
             }}
-            placeholder="Search by SUP ID, subject, PRQ ID, SHP ID, RFD ID, or status..."
-            className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
+            placeholder={td('supSearchBoxPlaceholder')}
+            className="w-full min-h-[42px] ps-10 pe-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
           />
         </div>
       </div>
@@ -1095,12 +1152,12 @@ export function SupportTicketsPanel({
           <div className="p-8 text-center space-y-2">
             <MessageSquare className="w-8 h-8 text-[#9CA3AF] mx-auto" />
             <p className="font-display text-sm font-bold text-[#111827]">
-              No support tickets in this view
+              {td('supportEmptyTitle')}
             </p>
             <p className="text-xs text-[#6B7280]">
               {searchQuery.trim()
-                ? 'Try clearing your search query or switching status tabs.'
-                : 'Customer support tickets will appear here when submitted.'}
+                ? td('supEmptySearchHint')
+                : td('supEmptyDefaultHint')}
             </p>
           </div>
         ) : (
@@ -1124,7 +1181,7 @@ export function SupportTicketsPanel({
                   key={ticket.id}
                   type="button"
                   onClick={() => openTicketDetail(ticket.id)}
-                  className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-left flex items-center gap-2.5 sm:gap-3 transition-colors ${
+                  className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-start flex items-center gap-2.5 sm:gap-3 transition-colors ${
                     isHighlighted
                       ? 'bg-red-50/40 ring-1 ring-inset ring-[#D90429]/30'
                       : 'bg-white hover:bg-[#FAFAFB]'
@@ -1138,11 +1195,12 @@ export function SupportTicketsPanel({
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                       {needsStaffAttention && (
                         <span
-                          aria-label="Needs support attention"
+                          aria-label={td('supNeedsAttentionAria')}
                           className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
                         />
                       )}
                       <span
+                        dir="ltr"
                         className={`font-mono tabular-nums ${
                           needsStaffAttention
                             ? 'font-bold text-[#111827]'
@@ -1162,24 +1220,24 @@ export function SupportTicketsPanel({
                       </span>
                       {ticket.priority !== 'normal' && (
                         <span className={`text-[11px] ${priorityMeta.textClass}`}>
-                          · {priorityMeta.label}
+                          · {td(priorityMeta.labelKey)}
                         </span>
                       )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#6B7280] truncate">
-                      <span>{SOURCE_CONTEXT_LABELS[ticket.source_context]}</span>
+                      <span>{td(SOURCE_CONTEXT_LABEL_KEYS[ticket.source_context])}</span>
                       {linkedRefs.length > 0 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono text-[#374151]">
+                          <span dir="ltr" className="font-mono text-[#374151]">
                             {linkedRefs.join(' · ')}
                           </span>
                         </>
                       )}
                       <span aria-hidden="true">·</span>
                       <span>
-                        Assigned:{' '}
+                        {td('supportCardAssignedLabel')}
                         <span className="font-semibold text-[#374151]">
                           {formatStaffRef(ticket.assigned_support_id)}
                         </span>
@@ -1188,19 +1246,20 @@ export function SupportTicketsPanel({
                   </div>
 
                   <div className="flex items-center gap-2.5 shrink-0">
-                    <div className="text-right space-y-0.5">
+                    <div className="text-end space-y-0.5">
                       <span
                         className={`inline-block px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${statusMeta.badgeClass}`}
                       >
-                        {statusMeta.label}
+                        {td(statusMeta.labelKey)}
                       </span>
                       <p className="text-[11px] text-[#6B7280] tabular-nums">
                         {formatShortTimestamp(
-                          ticket.queue_entered_at || ticket.created_at
+                          ticket.queue_entered_at || ticket.created_at,
+                          locale
                         )}
                       </p>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0 rtl:rotate-180" />
                   </div>
                 </button>
               );

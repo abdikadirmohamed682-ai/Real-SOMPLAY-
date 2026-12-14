@@ -1,3 +1,4 @@
+import type { CustomerLanguage } from '../i18n/types';
 import type { WalletId } from '../services/storeOrders';
 import type {
   HomeFeedTab,
@@ -50,8 +51,14 @@ export function getStoreProductDisplayTitle(product: StoreProduct): string {
   return product.name;
 }
 
-export function buildPurchaseAuthReason(product: StoreProduct): string {
+export function buildPurchaseAuthReason(
+  product: StoreProduct,
+  lang: CustomerLanguage = 'en'
+): string {
   const title = getStoreProductDisplayTitle(product);
+  if (lang === 'so') {
+    return `u samayso iibsi — akoon ayaa loo baahan yahay kahor intaadan iibsan ${title}`;
+  }
   return `make purchases — an account is required before purchasing ${title}`;
 }
 

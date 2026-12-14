@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useDashboardI18n } from '../../context/LanguageContext';
 
 async function copyTextWithFallback(value: string): Promise<boolean> {
   if (!value) return false;
@@ -44,6 +45,7 @@ export function CopyValueButton({
   label?: string;
   className?: string;
 }) {
+  const { td } = useDashboardI18n();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -72,7 +74,9 @@ export function CopyValueButton({
     <button
       type="button"
       onClick={() => void handleCopy()}
-      aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
+      aria-label={
+        copied ? td('copiedAriaLabel', { label }) : td('copyAriaLabel', { label })
+      }
       className={`min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
         copied
           ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
@@ -82,12 +86,12 @@ export function CopyValueButton({
       {copied ? (
         <>
           <Check className="w-3.5 h-3.5 shrink-0" />
-          <span>Copied</span>
+          <span>{td('copiedBtnLabel')}</span>
         </>
       ) : (
         <>
           <Copy className="w-3.5 h-3.5 shrink-0" />
-          <span>Copy</span>
+          <span>{td('copyBtnLabel')}</span>
         </>
       )}
     </button>

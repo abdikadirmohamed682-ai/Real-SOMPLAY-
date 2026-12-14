@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, MessageCircle, Send } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import {
   formatChatBubbleTime,
   formatMessageTimestamp,
@@ -37,6 +38,7 @@ export function MessagesPage({
   onOpenAuth,
 }: MessagesPageProps) {
   const { user } = useAuth();
+  const { t } = useCustomerI18n();
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [hasMoreConversations, setHasMoreConversations] = useState(false);
@@ -110,7 +112,7 @@ export function MessagesPage({
           }
         } catch (err) {
           setInboxError(
-            err instanceof Error ? err.message : 'Unable to load conversations.'
+            err instanceof Error ? err.message : t('messagesLoadFailed')
           );
         } finally {
           setLoadingInbox(false);
@@ -120,7 +122,7 @@ export function MessagesPage({
       inboxInFlightRef.current = task;
       return task;
     },
-    [user, filter, onUnreadCountChange]
+    [user, filter, onUnreadCountChange, t]
   );
 
   const handleLoadMoreConversations = useCallback(async () => {
@@ -144,12 +146,12 @@ export function MessagesPage({
       setHasMoreConversations(hasMore);
     } catch (err) {
       setInboxError(
-        err instanceof Error ? err.message : 'Unable to load more conversations.'
+        err instanceof Error ? err.message : t('messagesLoadMoreFailed')
       );
     } finally {
       setLoadingMoreConversations(false);
     }
-  }, [user, loadingMoreConversations, hasMoreConversations, conversations.length, filter]);
+  }, [user, loadingMoreConversations, hasMoreConversations, conversations.length, filter, t]);
 
   useEffect(() => {
     void loadInbox(false);
@@ -238,7 +240,7 @@ export function MessagesPage({
       } catch (err) {
         if (active) {
           setThreadError(
-            err instanceof Error ? err.message : 'Unable to load messages.'
+            err instanceof Error ? err.message : t('messagesLoadThreadFailed')
           );
         }
       } finally {
@@ -283,7 +285,7 @@ export function MessagesPage({
       active = false;
       unsubscribe();
     };
-  }, [selectedConversationId, user, onUnreadCountChange, scrollToBottom]);
+  }, [selectedConversationId, user, onUnreadCountChange, scrollToBottom, t]);
 
   const handleLoadOlderMessages = useCallback(async () => {
     const cursor = oldestCursorRef.current;
@@ -325,13 +327,13 @@ export function MessagesPage({
       });
     } catch (err) {
       setThreadError(
-        err instanceof Error ? err.message : 'Unable to load older messages.'
+        err instanceof Error ? err.message : t('messagesLoadOlderFailed')
       );
     } finally {
       loadingOlderRef.current = false;
       setLoadingOlderMessages(false);
     }
-  }, [selectedConversationId, loadingOlderMessages, hasOlderMessages]);
+  }, [selectedConversationId, loadingOlderMessages, hasOlderMessages, t]);
 
   // Keep latest message visible when mobile soft keyboard resizes visualViewport
   useEffect(() => {
@@ -379,7 +381,7 @@ export function MessagesPage({
       window.requestAnimationFrame(() => scrollToBottom('smooth'));
     } catch (err) {
       setThreadError(
-        err instanceof Error ? err.message : 'Failed to send message.'
+        err instanceof Error ? err.message : t('messagesSendFailed')
       );
     } finally {
       setSending(false);
@@ -449,8 +451,7 @@ export function MessagesPage({
                 Log in to access your messages
               </h2>
               <p className="text-xs text-[#6B7280] leading-relaxed">
-                Private conversations and direct messages are available only to
-                signed-in players.
+                {t('messagesGuestDesc')}
               </p>
             </div>
             <div className="flex items-center justify-center gap-2.5 pt-1">
@@ -481,7 +482,7 @@ export function MessagesPage({
               Private Messaging
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Sign in to message friends and view your private conversations.
+              {t('messagesGuestRightDesc')}
             </p>
           </div>
         </div>
@@ -559,12 +560,11 @@ export function MessagesPage({
               </div>
               <p className="text-sm font-semibold text-[#111827]">
                 {filter === 'unread'
-                  ? 'No unread conversations'
-                  : 'No messages yet'}
+                  ? t('messagesUnreadEmpty')
+                  : t('messagesEmpty')}
               </p>
               <p className="text-xs text-[#6B7280]">
-                Open a player&rsquo;s profile or tap Message on the Friends page
-                to start a private chat.
+                {t('messagesEmptyHint')}
               </p>
             </div>
           ) : (
@@ -612,7 +612,7 @@ export function MessagesPage({
                             ? conv.last_message.sender_id === user?.id
                               ? `You: ${conv.last_message.content}`
                               : conv.last_message.content
-                            : 'Start the conversation'}
+                            : t('messagesStartConversation')}
                         </p>
 
                         {conv.unread_count > 0 && (
@@ -716,16 +716,17 @@ export function MessagesPage({
 
             {loadingThread ? (
               <p className="text-sm text-[#6B7280] text-center py-10">
-                Loading messages...
+                {t('messagesLoading')}
               </p>
             ) : messages.length === 0 ? (
               <div className="py-12 text-center space-y-1">
                 <p className="text-sm font-medium text-[#111827]">
-                  Say hello to {activeConversation.other_user.username}
+                  {t('messagesSayHello', {
+                    username: activeConversation.other_user.username,
+                  })}
                 </p>
                 <p className="text-xs text-[#6B7280]">
-                  Messages in this conversation are private and delivered in real
-                  time.
+                  {t('messagesThreadPrivacyHint')}
                 </p>
               </div>
             ) : (
@@ -790,7 +791,7 @@ export function MessagesPage({
               onFocus={() => {
                 window.setTimeout(() => scrollToBottom('smooth'), 120);
               }}
-              placeholder="Message..."
+              placeholder={t('messagesPlaceholder')}
               enterKeyHint="send"
               className="flex-1 min-w-0 min-h-[44px] px-4 rounded-full bg-[#F3F4F6] text-base sm:text-[15px] text-[#111827] placeholder:text-[#6B7280] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#D90429]/25"
             />
@@ -815,7 +816,7 @@ export function MessagesPage({
               Select a conversation
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Choose a player from your inbox to read messages or send a reply.
+              {t('messagesSelectThreadHint')}
             </p>
           </div>
         </div>

@@ -13,6 +13,7 @@ import {
 import type { StoreOrder, StoreOrderStatus } from './storeOrders';
 import { formatUsdPrice } from './storeProducts';
 import type { StaffPermissions } from '../types/database';
+import type { DashboardMessageKey } from '../i18n/dashboard';
 
 export type StaffOperationalDomain =
   | 'payment'
@@ -34,9 +35,11 @@ export interface StaffNotificationItem {
   id: string;
   domain: StaffOperationalDomain;
   sectionLabel: string;
+  sectionKey?: DashboardMessageKey;
   recordId: string;
   targetBucket?: ShippingQueueBucket;
   title: string;
+  titleKey?: DashboardMessageKey;
   description: string;
   timestamp: string;
   priority: 'normal' | 'high' | 'urgent';
@@ -333,11 +336,16 @@ export function buildStaffNotifications(params: {
         id: `payment:${prq.id}:${prq.status}:${prq.created_at}`,
         domain: 'payment',
         sectionLabel: 'Payment Queue',
+        sectionKey: 'notifSectionPayment',
         recordId: prq.id,
         title:
           prq.status === 'resubmitted'
             ? 'Payment claim resubmitted'
             : 'New payment verification request',
+        titleKey:
+          prq.status === 'resubmitted'
+            ? 'notifTitlePayResubmitted'
+            : 'notifTitlePayNew',
         description: `${prq.id} · ${prq.product_name} (${formatUsdPrice(
           prq.expected_price
         )}) · ${prq.wallet_name}`,
@@ -365,23 +373,30 @@ export function buildStaffNotifications(params: {
       if (!isActionableShipping) continue;
 
       let title = 'Shipping order requires action';
+      let titleKey: DashboardMessageKey = 'notifTitleShipAction';
       let priority: StaffNotificationItem['priority'] = 'normal';
 
       if (timer.isWaitingForCustomer && timer.isExpired) {
         title = 'Correction timer expired';
+        titleKey = 'notifTitleShipTimerExpired';
         priority = 'urgent';
       } else if (shp.status === 'verifying_code') {
         title = 'Verification code submitted';
+        titleKey = 'notifTitleShipCodeSubmittedAlert';
         priority = 'high';
       } else if (shp.status === 'verifying_account_email') {
         title = 'Customer email submitted';
+        titleKey = 'notifTitleShipEmailSubmitted';
         priority = 'high';
       } else if (shp.status === 'topup_in_progress') {
         title = 'Ready to complete top-up';
+        titleKey = 'notifTitleShipTopupReady';
       } else if (shp.status === 'queued_for_shipping') {
         title = 'New order in shipping queue';
+        titleKey = 'notifTitleShipNewOrder';
       } else if (shp.status === 'escalated_to_support') {
         title = 'Shipping order escalated';
+        titleKey = 'notifTitleShipEscalated';
         priority = 'high';
       }
 
@@ -394,9 +409,11 @@ export function buildStaffNotifications(params: {
         id: `shipping:${shp.id}:${shp.status}:${shp.email_verification_status}:${shp.active_code_round}:${shp.total_code_attempts_used}:${eventPhaseKey}`,
         domain: 'shipping',
         sectionLabel: 'Shipping Queue',
+        sectionKey: 'notifSectionShipping',
         recordId: shp.id,
         targetBucket: shp.queue_bucket,
         title,
+        titleKey,
         description: `${shp.id} · Daily #${shp.daily_order_number} · ${shp.product_name}`,
         timestamp: shp.queue_entered_at || shp.created_at,
         priority,
@@ -413,11 +430,16 @@ export function buildStaffNotifications(params: {
         id: `refund:${rfd.id}:${rfd.status}`,
         domain: 'refund',
         sectionLabel: 'Refund Requests',
+        sectionKey: 'notifSectionRefund',
         recordId: rfd.id,
         title:
           rfd.status === 'escalated_mismatch_review'
             ? 'Escalated refund review'
             : 'New refund request',
+        titleKey:
+          rfd.status === 'escalated_mismatch_review'
+            ? 'notifTitleRefundEscalated'
+            : 'notifTitleRefundNew',
         description: `${rfd.id} · ${
           rfd.shipping_order_id || rfd.payment_request_id
         }${rfd.product_name ? ` · ${rfd.product_name}` : ''}${amountSuffix}`,
@@ -438,6 +460,7 @@ export function buildStaffNotifications(params: {
         id: `support:${sup.id}:${sup.status}:${sup.updated_at}`,
         domain: 'support',
         sectionLabel: 'Support Tickets',
+        sectionKey: 'notifSectionSupport',
         recordId: sup.id,
         title:
           sup.status === 'queued'
@@ -445,6 +468,12 @@ export function buildStaffNotifications(params: {
             : sup.status === 'waiting_on_internal_team'
               ? 'Ticket awaiting internal team'
               : 'Support ticket assigned',
+        titleKey:
+          sup.status === 'queued'
+            ? 'notifTitleSupportNew'
+            : sup.status === 'waiting_on_internal_team'
+              ? 'notifTitleSupportInternal'
+              : 'notifTitleSupportAssignedItem',
         description: `${sup.id} · ${sup.subject}${
           linkedRef ? ` (${linkedRef})` : ''
         }`,
@@ -474,8 +503,12 @@ export function buildStaffNotifications(params: {
         id: `legacy:${ord.id}:${ord.status}:${ord.updated_at}`,
         domain: 'legacy',
         sectionLabel: params.scope.isAdmin ? 'Orders (Legacy)' : 'Legacy Archive',
+        sectionKey: params.scope.isAdmin
+          ? 'adminSectionOrdersLegacy'
+          : 'notifSectionLegacy',
         recordId: ord.id,
         title: 'Legacy order requires action',
+        titleKey: 'notifTitleLegacyAction',
         description: `${ord.id} · ${ord.product_name} (${formatUsdPrice(
           ord.expected_price
         )})`,
@@ -534,11 +567,11 @@ export function markAllSessionNotificationsRead(
   return new Set(next);
 }
 
-export function formatShortTimestamp(iso: string): string {
+export function formatShortTimestamp(iso: string, locale?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString([], {
+  return d.toLocaleString(locale ? [locale] : [], {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',

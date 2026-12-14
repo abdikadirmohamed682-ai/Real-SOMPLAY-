@@ -3,6 +3,7 @@ import {
   type CropConfirmResult,
   type CropState,
 } from './SquareImageCropModal';
+import { useCustomerI18n } from '../context/LanguageContext';
 
 export type { CropConfirmResult, CropState };
 
@@ -21,13 +22,14 @@ export function PostImageCropModal({
   onCancel,
   onConfirm,
 }: PostImageCropModalProps) {
+  const { t } = useCustomerI18n();
   return (
     <SquareImageCropModal
       open={open}
       sourceFile={sourceFile}
       initialState={initialState}
       title="Adjust Image"
-      subtitle="Fixed 1:1 square community post frame"
+      subtitle={t('postCropSubtitle')}
       confirmLabel="Apply Crop"
       defaultOutputName="somplay-post"
       onCancel={onCancel}

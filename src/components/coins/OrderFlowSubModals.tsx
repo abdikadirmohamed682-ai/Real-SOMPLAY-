@@ -48,6 +48,7 @@ import {
   handleSequentialFieldKeyDown,
 } from '../../lib/mobileFormNavigation';
 import { CenteredOrderModal } from './CenteredOrderModal';
+import { useCustomerI18n } from '../../context/LanguageContext';
 
 function formatCountdown(seconds: number | null): string {
   if (seconds === null) return '--:--';
@@ -204,6 +205,7 @@ export function PaymentVerificationWaitingModal({
   onClose,
   onAdvanceToOrder,
 }: PaymentVerificationWaitingModalProps) {
+  const { tc: t } = useCustomerI18n();
   const onAdvanceToOrderRef = useRef(onAdvanceToOrder);
   onAdvanceToOrderRef.current = onAdvanceToOrder;
   const hasAdvanceHandler = Boolean(onAdvanceToOrder);
@@ -258,7 +260,9 @@ export function PaymentVerificationWaitingModal({
         <h3 className="font-display text-[19px] font-bold text-[#111827] leading-snug">
           Verifying Payment…
         </h3>
-        <p className="mt-1.5 text-sm text-[#4B5563]">Please wait a moment.</p>
+        <p className="mt-1.5 text-sm text-[#4B5563]">
+          {t('storePleaseWaitMoment')}
+        </p>
       </div>
     </CenteredOrderModal>
   );
@@ -297,6 +301,7 @@ export function QueueNumberModal({
   onAcknowledgeVerified,
   onContinue,
 }: QueueNumberModalProps) {
+  const { tc: t } = useCustomerI18n();
   const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   const queuePos =
     shippingOrder &&
@@ -356,7 +361,9 @@ export function QueueNumberModal({
           <h3 className="font-display text-[19px] font-bold text-[#111827] leading-snug">
             Your Turn!
           </h3>
-          <p className="mt-1 text-sm text-[#4B5563]">You&apos;re next in line</p>
+          <p className="mt-1 text-sm text-[#4B5563]">
+            {t('orderWaitingTurnLine')}
+          </p>
 
           <p className="mt-2.5 mb-5 font-display text-[44px] font-extrabold text-[#D90429] leading-none tracking-tight tabular-nums">
             {queuePos !== null ? queuePos : '—'}
@@ -566,6 +573,7 @@ export function AccountDetailsModal({
   onClose,
   onSubmit,
 }: AccountDetailsModalProps) {
+  const { tc: t } = useCustomerI18n();
   const isLimitReached = attemptsRemaining <= 0;
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const playerIdInputRef = useRef<HTMLInputElement | null>(null);
@@ -605,8 +613,10 @@ export function AccountDetailsModal({
         </h3>
 
         <p className="mt-1 text-xs text-[#6B7280] text-center tabular-nums">
-          Details attempts remaining: {attemptsRemaining} of{' '}
-          {MAX_ACCOUNT_DETAIL_SUBMISSIONS}
+          {t('orderAccountAttemptsRemaining', {
+            remaining: attemptsRemaining,
+            max: MAX_ACCOUNT_DETAIL_SUBMISSIONS,
+          })}
         </p>
 
         <CorrectionTimerBadge
@@ -616,8 +626,7 @@ export function AccountDetailsModal({
 
         {hasCodeFailure && !isLimitReached && (
           <p className="mt-2.5 w-full rounded-xl bg-[#F8F9FA] border border-black/[0.06] px-3 py-2 text-[11px] text-[#4B5563] text-center leading-relaxed">
-            Updating your details starts a 5-minute processing wait before your
-            next 2-minute verification code step.
+            {t('orderPostEditWaitHint')}
           </p>
         )}
 
@@ -684,7 +693,10 @@ export function AccountDetailsModal({
             className="w-full mt-2.5 text-xs text-[#B91C1C] font-medium text-center"
           >
             {isLimitReached
-              ? `All ${attemptsUsed} of ${MAX_ACCOUNT_DETAIL_SUBMISSIONS} account details submissions have been used.`
+              ? t('orderAccountLimitReached', {
+                  used: attemptsUsed,
+                  max: MAX_ACCOUNT_DETAIL_SUBMISSIONS,
+                })
               : error}
           </p>
         )}
@@ -700,7 +712,7 @@ export function AccountDetailsModal({
 
         {canRequestRefund && onRequestRefund && (
           <p className="mt-4 text-center text-[13px] font-normal text-[#111827] leading-normal">
-            Do you want to request a refund?{' '}
+            {t('orderRefundPromptQuestion')}{' '}
             <button
               type="button"
               disabled={submitting}
@@ -731,6 +743,7 @@ export function InvalidEmailModal({
   onClose,
   onTryAgain,
 }: InvalidEmailModalProps) {
+  const { tc: t } = useCustomerI18n();
   return (
     <CenteredOrderModal
       open={open}
@@ -752,7 +765,7 @@ export function InvalidEmailModal({
           Invalid Email
         </h3>
         <p className="mt-1.5 mb-5 text-sm text-[#4B5563] leading-relaxed">
-          Please enter a valid email address
+          {t('orderInvalidEmailBody')}
         </p>
 
         <button
@@ -800,6 +813,7 @@ export function RefundConfirmModal({
   onCancel,
   onConfirm,
 }: RefundConfirmModalProps) {
+  const { tc: t } = useCustomerI18n();
   return (
     <CenteredOrderModal
       open={open}
@@ -827,9 +841,7 @@ export function RefundConfirmModal({
         </h3>
 
         <p className="mt-2 mb-5 text-xs sm:text-[13px] text-[#4B5563] leading-relaxed">
-          Are you sure you want to request a refund? Your payment provider or
-          wallet may deduct a transfer fee when the money is returned. SOMPLAY
-          cannot determine the exact fee in advance.
+          {t('orderRefundConfirmBody')}
         </p>
 
         {error && (
@@ -876,6 +888,7 @@ export function RefundSubmittedModal({
   open,
   onClose,
 }: RefundSubmittedModalProps) {
+  const { tc: t } = useCustomerI18n();
   const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
 
   return (
@@ -900,9 +913,7 @@ export function RefundSubmittedModal({
         </h3>
 
         <p className="mt-2 mb-5 text-xs sm:text-[13px] text-[#4B5563] leading-relaxed">
-          We&rsquo;re working to return your money. Your refund should be
-          processed within 24 hours. If your refund is delayed or you experience
-          any issue, please contact our support team.
+          {t('orderRefundSubmittedBody')}
         </p>
 
         <a
@@ -932,6 +943,7 @@ export function RefundStatusModal({
   refund,
   onClose,
 }: RefundStatusModalProps) {
+  const { tc: t } = useCustomerI18n();
   const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   const isCompleted = refund?.status === 'refund_confirmed_completed';
   const isRejected = refund?.status === 'rejected';
@@ -969,7 +981,7 @@ export function RefundStatusModal({
                   Refund Completed
                 </h3>
                 <p className="mt-1.5 mb-5 text-sm text-[#4B5563] leading-relaxed">
-                  Your refund has been processed successfully.
+                  {t('orderRefundCompletedBody')}
                 </p>
                 <button
                   type="button"
@@ -991,7 +1003,7 @@ export function RefundStatusModal({
                   {isRejected
                     ? refund.review_note.trim() ||
                       REFUND_REJECTION_FALLBACK_MESSAGE
-                    : 'There was an issue processing this refund. Please contact our support team.'}
+                    : t('orderRefundFailedBody')}
                 </p>
                 <div className="w-full space-y-2.5">
                   <a
@@ -1021,7 +1033,7 @@ export function RefundStatusModal({
                   Refund Pending
                 </h3>
                 <p className="mt-1.5 mb-5 text-sm text-[#4B5563] leading-relaxed">
-                  Your refund is under review by our team.
+                  {t('orderRefundPendingBody')}
                 </p>
                 <button
                   type="button"
@@ -1058,6 +1070,7 @@ export function VerificationWaitingModal({
   onBackToDetails,
   onClose,
 }: VerificationWaitingModalProps) {
+  const { tc: t } = useCustomerI18n();
   const remaining = timer?.remainingSeconds ?? 300;
   const isDone = timer ? timer.isExpired : false;
 
@@ -1082,8 +1095,7 @@ export function VerificationWaitingModal({
           Please Wait
         </h3>
         <p className="mt-1.5 text-xs sm:text-sm text-[#4B5563] leading-relaxed">
-          We&rsquo;re processing your updated account details before your
-          2-minute verification code window opens.
+          {t('orderPostEditWaitingModalBody')}
         </p>
 
         {customerEmail && (
@@ -1146,6 +1158,7 @@ export function VerificationCodeModal({
   onClose,
   onSubmit,
 }: VerificationCodeModalProps) {
+  const { tc: t } = useCustomerI18n();
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1164,16 +1177,12 @@ export function VerificationCodeModal({
     e.preventDefault();
     if (submitting) return;
     if (isStageTimerExpired) {
-      setLocalError(
-        'This verification code window has expired. Please use the available recovery options.'
-      );
+      setLocalError(t('orderCodeExpiredError'));
       return;
     }
     const digits = codeInput.trim();
     if (!/^\d{6}$|^\d{8}$/.test(digits)) {
-      setLocalError(
-        'Please enter a valid 6-digit or 8-digit numeric verification code.'
-      );
+      setLocalError(t('orderCodeFormatError'));
       return;
     }
     setLocalError(null);
@@ -1182,8 +1191,14 @@ export function VerificationCodeModal({
 
   const displayError = localError || error;
   const stageSubtitle = isPostEditTwoMin
-    ? `Updated Account · Attempt ${activeAttempt} of ${MAX_CODE_ATTEMPTS}`
-    : `Attempt ${activeAttempt} of ${MAX_CODE_ATTEMPTS}`;
+    ? t('orderCodeUpdatedAttemptSubtitle', {
+        attempt: activeAttempt,
+        max: MAX_CODE_ATTEMPTS,
+      })
+    : t('orderCodeAttemptSubtitle', {
+        attempt: activeAttempt,
+        max: MAX_CODE_ATTEMPTS,
+      });
 
   return (
     <CenteredOrderModal
@@ -1211,7 +1226,7 @@ export function VerificationCodeModal({
             Enter Verification Code
           </h3>
           <p className="text-xs text-[#4B5563]">
-            Enter the 6-digit or 8-digit verification code sent to your account.
+            {t('orderCodeEntryInstruction')}
           </p>
           <p className="text-xs font-medium text-[#6B7280] tabular-nums">
             {stageSubtitle}
@@ -1260,8 +1275,7 @@ export function VerificationCodeModal({
           <div className="rounded-xl border border-black/[0.08] bg-[#F8F9FA] px-3.5 py-2.5 flex items-center gap-2.5 text-left">
             <Loader2 className="w-4 h-4 animate-spin text-[#D90429] shrink-0" />
             <p className="text-xs text-[#374151] leading-snug">
-              Checking submitted code for Attempt {activeAttempt}. If another
-              code is requested, enter it below.
+              {t('orderCodePendingReviewBody', { attempt: activeAttempt })}
             </p>
           </div>
         )}
@@ -1286,7 +1300,7 @@ export function VerificationCodeModal({
                 onChangeCode(digitsOnly);
                 setLocalError(null);
               }}
-              placeholder="123456 or 12345678"
+              placeholder={t('orderCodePlaceholder')}
               maxLength={8}
               className="w-full min-h-[46px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base font-mono font-bold tracking-widest text-center text-[#111827] tabular-nums disabled:bg-[#F9FAFB] disabled:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
             />
@@ -1294,8 +1308,7 @@ export function VerificationCodeModal({
 
           {backendRequiresEmailApproval && !displayError && !isPendingStaffReview && (
             <p className="text-[11px] text-[#4B5563] text-center leading-relaxed">
-              Account details saved. Live code submission requires backend email
-              approval (Migration 016).
+              {t('orderCodeBackendApprovalNote')}
             </p>
           )}
 
@@ -1355,6 +1368,7 @@ export function VerificationFailedModal({
   onRequestRefund,
   onClose,
 }: VerificationFailedModalProps) {
+  const { tc: t } = useCustomerI18n();
   const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   return (
     <CenteredOrderModal
@@ -1382,8 +1396,7 @@ export function VerificationFailedModal({
           Verification Failed
         </h3>
         <p className="mt-1.5 mb-5 text-xs sm:text-[13px] text-[#4B5563] leading-relaxed">
-          {reason ||
-            'Verification attempts did not succeed. Your verified payment and order details remain safely saved. Choose how you would like to continue:'}
+          {reason || t('orderVerificationFailedDefault')}
         </p>
 
         {error && (
@@ -1456,6 +1469,7 @@ export function QueueMissedModal({
   onRequestNewNumber,
   onClose,
 }: QueueMissedModalProps) {
+  const { tc: t } = useCustomerI18n();
   const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   return (
     <CenteredOrderModal
@@ -1485,8 +1499,7 @@ export function QueueMissedModal({
             : 'Queue Turn Missed'}
         </h3>
         <p className="mt-1.5 mb-5 text-xs sm:text-[13px] text-[#4B5563] leading-relaxed">
-          Your queue turn has passed. Your verified payment and order details are
-          saved—request a new queue number or contact support for help.
+          {t('orderQueueMissedBody')}
         </p>
 
         {error && (
@@ -1558,6 +1571,7 @@ export function ResubmitPaymentModal({
   onClose,
   onSubmit,
 }: ResubmitPaymentModalProps) {
+  const { tc: t } = useCustomerI18n();
   const [step, setStep] = useState<ResubmitStep>('wallet');
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -1572,7 +1586,7 @@ export function ResubmitPaymentModal({
     e.preventDefault();
     const digits = senderPhone.replace(/\D/g, '');
     if (digits.length < 7 || digits.length > 15) {
-      setLocalError('Please enter a valid sender phone number (7–15 digits).');
+      setLocalError(t('storeSenderPhoneInvalid'));
       return;
     }
     setLocalError(null);
@@ -1617,8 +1631,7 @@ export function ResubmitPaymentModal({
         {availableWallets.length === 0 ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
-              Online wallet payments are temporarily paused in store settings.
-              Please check back soon or contact support.
+              {t('orderResubmitWalletsPaused')}
             </div>
             <button
               type="button"
@@ -1705,7 +1718,7 @@ export function ResubmitPaymentModal({
                   onChangePhone(e.target.value);
                   setLocalError(null);
                 }}
-                placeholder="e.g. 061xxxxxxx"
+                placeholder={t('orderPhoneExamplePlaceholder')}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
@@ -1768,6 +1781,7 @@ export function OrderLookupModal({
   onClose,
   onSubmitLookup,
 }: OrderLookupModalProps) {
+  const { tc: t } = useCustomerI18n();
   const [step, setStep] = useState<'order_id' | 'access_token'>(initialStep);
 
   useEffect(() => {
@@ -1817,14 +1831,14 @@ export function OrderLookupModal({
                 required
                 value={lookupRef}
                 onChange={(e) => onChangeLookupRef(e.target.value)}
-                placeholder="SHP-123456 or PRQ-123456"
+                placeholder={t('orderLookupIdPlaceholder')}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
 
             {!isAuthenticated && (
               <div className="flex items-center justify-between gap-2 text-xs text-[#6B7280]">
-                <span>Order from another device?</span>
+                <span>{t('orderLookupOtherDeviceHint')}</span>
                 <button
                   type="button"
                   onClick={() => setStep('access_token')}
@@ -1873,7 +1887,7 @@ export function OrderLookupModal({
                 autoFocus
                 value={manualTokenInput}
                 onChange={(e) => onChangeManualToken(e.target.value)}
-                placeholder="Paste guest access token (UUID)"
+                placeholder={t('orderLookupTokenPlaceholder')}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
@@ -1945,6 +1959,7 @@ export function SupportTicketModal({
   onClose,
   onSubmit,
 }: SupportTicketModalProps) {
+  const { tc: t } = useCustomerI18n();
   const [step, setStep] = useState<'topic' | 'subject' | 'message'>('topic');
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -1958,7 +1973,7 @@ export function SupportTicketModal({
   const handleNextSubject = (e: React.FormEvent) => {
     e.preventDefault();
     if (!supportSubject.trim()) {
-      setLocalError('Please enter a subject.');
+      setLocalError(t('orderSupportSubjectRequired'));
       return;
     }
     setLocalError(null);
@@ -2076,7 +2091,7 @@ export function SupportTicketModal({
                   onChangeSubject(e.target.value);
                   setLocalError(null);
                 }}
-                placeholder="Short summary of your issue"
+                placeholder={t('orderSupportSubjectPlaceholder')}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
@@ -2120,7 +2135,7 @@ export function SupportTicketModal({
                   onChangeMessage(e.target.value);
                   setLocalError(null);
                 }}
-                placeholder="Describe how our support team can help..."
+                placeholder={t('orderSupportMessagePlaceholder')}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
               />
             </label>
@@ -2173,6 +2188,7 @@ export function TicketReplyModal({
   onClose,
   onSubmit,
 }: TicketReplyModalProps) {
+  const { tc: t } = useCustomerI18n();
   return (
     <CenteredOrderModal
       open={Boolean(ticketId)}
@@ -2213,7 +2229,7 @@ export function TicketReplyModal({
             maxLength={2000}
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            placeholder="Write your reply..."
+            placeholder={t('orderReplyPlaceholder')}
             className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
           />
         </label>

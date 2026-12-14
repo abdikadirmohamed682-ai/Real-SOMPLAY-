@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Trophy } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useCustomerI18n } from '../../context/LanguageContext';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
   TOURNAMENT_COMING_SOON,
@@ -39,6 +40,7 @@ export function TournamentSection({
   isActive = true,
 }: TournamentSectionProps) {
   const { user, isTrainingStaff } = useAuth();
+  const { t } = useCustomerI18n();
   const [activePage, setActivePage] = useState<TournamentPageTab>('overview');
   const [selectedTournamentId, setSelectedTournamentId] = useState<
     string | null
@@ -79,14 +81,14 @@ export function TournamentSection({
         }
       } catch (err) {
         setError(
-          toReadableTournamentError(err, 'Unable to load tournament data.')
+          toReadableTournamentError(err, t('tournamentLoadFailed'))
         );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [selectedTournamentId]
+    [selectedTournamentId, t]
   );
 
   useEffect(() => {
@@ -130,8 +132,7 @@ export function TournamentSection({
               Tournaments Coming Soon
             </h1>
             <p className="text-sm text-[#4B5563] max-w-md mx-auto leading-relaxed">
-              We&rsquo;re preparing exciting tournaments for the SOMPLAY
-              community. This section will be available soon.
+              {t('tournamentComingSoonBody')}
             </p>
           </div>
 
@@ -259,8 +260,8 @@ export function TournamentSection({
           </h2>
           <p className="text-xs text-[#6B7280] max-w-md mx-auto">
             {error
-              ? 'Resolve the database error above and click Retry.'
-              : 'Run supabase/migrations/007_tournament_system.sql in Supabase SQL Editor to initialize the tournament schema.'}
+              ? t('tournamentNoActiveDbError')
+              : t('tournamentNoActiveSetupHint')}
           </p>
         </div>
       ) : (

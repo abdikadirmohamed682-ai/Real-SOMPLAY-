@@ -13,6 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useCustomerI18n } from '../../context/LanguageContext';
+import type { CustomerMessageKey } from '../../i18n/customer';
+import type { MessageVars } from '../../i18n/translate';
 import { CenteredOrderModal } from './CenteredOrderModal';
 import {
   AccountDetailsModal,
@@ -153,6 +156,7 @@ function formatShortTime(iso: string | null): string {
 function getStageSummary(
   bundle: CustomerOrderBundle,
   isTimerExpired: boolean,
+  tc: (key: CustomerMessageKey, vars?: MessageVars) => string,
   customLabels?: { emailLabel?: string; playerIdLabel?: string }
 ): {
   title: string;
@@ -167,36 +171,32 @@ function getStageSummary(
       case 'pending_verification':
         return {
           title: 'Payment Verification Pending',
-          description:
-            'Our staff is verifying your transfer claim. Your shipping queue ID (SHP) will be issued as soon as payment is approved.',
+          description: tc('orderStagePaymentPendingDesc'),
           tone: 'neutral',
         };
       case 'resubmitted':
         return {
           title: 'Updated Payment Claim Under Review',
-          description:
-            'Your updated sender details were received and are waiting for payment verification.',
+          description: tc('orderStagePaymentResubmittedDesc'),
           tone: 'neutral',
         };
       case 'rejected':
         return {
           title: 'Payment Not Verified',
           description:
-            prq.rejection_reason ||
-            'Your payment claim could not be verified. Check your sender phone and wallet, then resubmit below.',
+            prq.rejection_reason || tc('orderStagePaymentRejectedDesc'),
           tone: 'danger',
         };
       case 'cancelled_by_customer':
         return {
           title: 'Payment Request Cancelled',
-          description: 'This payment request has been cancelled.',
+          description: tc('orderStagePaymentCancelledDesc'),
           tone: 'danger',
         };
       case 'approved':
         return {
           title: 'Payment Approved — Preparing Shipping Order',
-          description:
-            'Payment has been confirmed. Refresh shortly if your shipping queue entry has not appeared yet.',
+          description: tc('orderStagePaymentApprovedDesc'),
           tone: 'success',
         };
     }
@@ -205,9 +205,7 @@ function getStageSummary(
   if (shp.status === 'completed') {
     return {
       title: 'Order Completed',
-      description:
-        shp.customer_status_note ||
-        'Your top-up order has been completed successfully.',
+      description: shp.customer_status_note || tc('orderStageCompletedDesc'),
       tone: 'success',
     };
   }
@@ -215,8 +213,7 @@ function getStageSummary(
   if (shp.status === 'refunded') {
     return {
       title: 'Refund Completed',
-      description:
-        'Your refund has been completed and returned to your original payment method.',
+      description: tc('orderStageRefundedDesc'),
       tone: 'success',
     };
   }
@@ -234,8 +231,7 @@ function getStageSummary(
   if (shp.status === 'refund_pending') {
     return {
       title: 'Refund Pending',
-      description:
-        'We’re working to return your money. Your refund should be processed within 24 hours. If your refund is delayed or you experience any issue, please contact our support team.',
+      description: tc('orderRefundSubmittedBody'),
       tone: 'warning',
     };
   }
@@ -243,9 +239,7 @@ function getStageSummary(
   if (shp.queue_bucket === 'frozen' || shp.status === 'frozen_by_staff') {
     return {
       title: 'Order Temporarily Frozen',
-      description:
-        shp.customer_status_note ||
-        'Your order is currently in the Frozen list while keeping its SHP ID and Daily Number. Wait for staff or open support.',
+      description: shp.customer_status_note || tc('orderStageFrozenDesc'),
       tone: 'warning',
     };
   }
@@ -253,9 +247,7 @@ function getStageSummary(
   if (shp.queue_bucket === 'incomplete' || shp.status === 'incomplete_order') {
     return {
       title: 'Order Marked Incomplete',
-      description:
-        shp.customer_status_note ||
-        'This order is in the Incomplete list while keeping its SHP ID and Daily Number. Contact support to continue.',
+      description: shp.customer_status_note || tc('orderStageIncompleteDesc'),
       tone: 'warning',
     };
   }
@@ -263,9 +255,7 @@ function getStageSummary(
   if (shp.queue_bucket === 'support' || shp.status === 'escalated_to_support') {
     return {
       title: 'Escalated to Support',
-      description:
-        shp.customer_status_note ||
-        'Your order has been forwarded to customer support for review.',
+      description: shp.customer_status_note || tc('orderStageSupportDesc'),
       tone: 'warning',
     };
   }
@@ -276,8 +266,7 @@ function getStageSummary(
   ) {
     return {
       title: 'Correction Window Expired',
-      description:
-        'The correction time window has expired. Wait for staff to reopen a window, request a refund if eligible, or contact support.',
+      description: tc('orderStageCorrectionExpiredDesc'),
       tone: 'danger',
     };
   }
@@ -288,8 +277,7 @@ function getStageSummary(
       if (shp.queue_position !== null && shp.queue_position > 1) {
         return {
           title: `Waiting in Queue (Position ${shp.queue_position})`,
-          description:
-            'Please wait until your number is called. Your position will update automatically as previous sessions are completed.',
+          description: tc('orderStageQueueWaitingDesc'),
           tone: 'neutral',
         };
       }
@@ -297,61 +285,57 @@ function getStageSummary(
         title: `Submit Your ${customLabels?.emailLabel || 'Account Email'} & ${customLabels?.playerIdLabel || 'Player ID'}`,
         description:
           shp.customer_status_note ||
-          `Enter your ${customLabels?.emailLabel || 'account email'} (and ${customLabels?.playerIdLabel || 'Player ID'} if applicable) so staff can verify the destination account.`,
+          tc('orderStageSubmitDetailsDesc', {
+            emailLabel: customLabels?.emailLabel || 'account email',
+            playerIdLabel: customLabels?.playerIdLabel || 'Player ID',
+          }),
         tone: 'action',
       };
     case 'email_not_verified':
       return {
         title: 'Email Needs Correction',
         description:
-          shp.customer_status_note ||
-          'The submitted email could not be verified. You can correct your email or request a refund below.',
+          shp.customer_status_note || tc('orderStageEmailRejectedDesc'),
         tone: 'danger',
       };
     case 'verifying_account_email':
       return {
         title: 'Verifying Account Email',
         description:
-          shp.customer_status_note ||
-          'Your account email has been submitted and is waiting for manual employee verification.',
+          shp.customer_status_note || tc('orderStageVerifyingEmailDesc'),
         tone: 'neutral',
       };
     case 'awaiting_verification_code':
       return {
         title: 'Enter Verification Code',
         description:
-          shp.customer_status_note ||
-          'Your email is verified. Enter the 6-digit or 8-digit verification code requested for your account.',
+          shp.customer_status_note || tc('orderStageAwaitingCodeDesc'),
         tone: 'action',
       };
     case 'verifying_code':
       return {
         title: 'Verifying Submitted Code',
         description:
-          shp.customer_status_note ||
-          'Your verification code is awaiting manual staff check.',
+          shp.customer_status_note || tc('orderStageVerifyingCodeDesc'),
         tone: 'neutral',
       };
     case 'code_not_verified':
       return {
         title: 'Verification Code Not Verified',
         description:
-          shp.customer_status_note ||
-          'That verification code did not work. Submit a fresh 6- or 8-digit code if attempts remain, or request a refund below.',
+          shp.customer_status_note || tc('orderStageCodeRejectedDesc'),
         tone: 'danger',
       };
     case 'topup_in_progress':
       return {
         title: 'Top-Up In Progress',
-        description:
-          shp.customer_status_note ||
-          'Your code has been verified and staff is completing the delivery.',
+        description: shp.customer_status_note || tc('orderStageTopupDesc'),
         tone: 'success',
       };
     default:
       return {
         title: 'Order In Progress',
-        description: shp.customer_status_note || 'Tracking your order updates.',
+        description: shp.customer_status_note || tc('orderStageFallbackDesc'),
         tone: 'neutral',
       };
   }
@@ -576,6 +560,7 @@ export function CustomerOrderTrackingModal({
   inboxRequestSeq = 0,
 }: CustomerOrderTrackingModalProps) {
   const { user } = useAuth();
+  const { tc } = useCustomerI18n();
   const userId = user?.id ?? null;
   const [savedOrders, setSavedOrders] = useState<SavedCustomerOrderRecord[]>(
     () => listSavedCustomerOrders()
@@ -798,9 +783,7 @@ export function CustomerOrderTrackingModal({
             setDetailsWindowOpen(false);
             setInboxOpen(true);
             setLookupError(
-              userId
-                ? 'Order not found or you are not authorized to view it.'
-                : 'Order not found. For guest orders created on another device, use your guest access token.'
+              userId ? tc('orderNotFoundAuth') : tc('orderNotFoundGuest')
             );
             if (!userId) setLookupModalStep('access_token');
           }
@@ -1014,7 +997,7 @@ export function CustomerOrderTrackingModal({
           setDetailsWindowOpen(false);
           setInboxOpen(true);
           setLookupError(
-            toReadableCustomerOrderError(err, 'Unable to load order details.')
+            toReadableCustomerOrderError(err, tc('orderDetailsLoadFailed'))
           );
         }
       } finally {
@@ -1022,7 +1005,7 @@ export function CustomerOrderTrackingModal({
         setRefreshing(false);
       }
     },
-    [refreshSavedList, userId]
+    [refreshSavedList, tc, userId]
   );
 
   // Sync open / user / initialOrderRef / Header My Orders vs Refresh Restoration
@@ -1330,7 +1313,9 @@ export function CustomerOrderTrackingModal({
       setFlowRevision((v) => v + 1);
       setCodeInput('');
       setActionError(
-        `Verification code for Attempt ${liveFlow.activeCodeAttempt - 1} did not match. Enter a new code below.`
+        tc('orderCodeAttemptMismatch', {
+          attempt: liveFlow.activeCodeAttempt - 1,
+        })
       );
       setAccountModalOpen(false);
       setVerificationWaitingOpen(false);
@@ -1779,7 +1764,7 @@ export function CustomerOrderTrackingModal({
   }, [open, bundle, verificationFlow.isVerificationExhausted, codeModalOpen, userId]);
 
   const stage = bundle
-    ? getStageSummary(bundle, timerState.isExpired, {
+    ? getStageSummary(bundle, timerState.isExpired, tc, {
         emailLabel: resolvedEmailLabel,
         playerIdLabel: resolvedPlayerIdLabel,
       })
@@ -1899,12 +1884,12 @@ export function CustomerOrderTrackingModal({
     e.preventDefault();
     const ref = lookupRef.trim();
     if (!ref) {
-      setLookupError('Enter your SHP ID or PRQ ID to track an order.');
+      setLookupError(tc('orderLookupIdRequired'));
       return;
     }
     const token = manualTokenInput.trim() || null;
     if (token && !isValidUuidToken(token)) {
-      setLookupError('Guest access token must be a valid UUID.');
+      setLookupError(tc('orderLookupInvalidToken'));
       return;
     }
     setInboxOpen(false);
@@ -1942,7 +1927,7 @@ export function CustomerOrderTrackingModal({
     setActionSuccess(null);
 
     if (!isValidPhone(resubmitSenderPhone)) {
-      setActionError('Please enter a valid sender phone number (7–15 digits).');
+      setActionError(tc('storeSenderPhoneInvalid'));
       return;
     }
 
@@ -1959,7 +1944,7 @@ export function CustomerOrderTrackingModal({
       setBundle(updated);
       setResubmitModalOpen(false);
       setPaymentWaitingOpen(true);
-      setActionSuccess('Updated payment claim submitted for staff verification.');
+      setActionSuccess(tc('orderResubmitSuccess'));
       markOrderSelectedInUi(
         userId,
         updated.shipping_order?.id ?? updated.payment_request.id,
@@ -1968,7 +1953,7 @@ export function CustomerOrderTrackingModal({
       refreshSavedList();
     } catch (err) {
       setActionError(
-        toReadableCustomerOrderError(err, 'Could not update payment claim.')
+        toReadableCustomerOrderError(err, tc('orderResubmitFailed'))
       );
     } finally {
       setSubmittingAction(false);
@@ -2011,7 +1996,9 @@ export function CustomerOrderTrackingModal({
     }
 
     if (!trimmedPlayerId) {
-      setAccountFormError(`Please enter ${resolvedPlayerIdLabel}.`);
+      setAccountFormError(
+        tc('orderEnterPlayerIdRequired', { label: resolvedPlayerIdLabel })
+      );
       return;
     }
 
@@ -2020,9 +2007,7 @@ export function CustomerOrderTrackingModal({
     const flowSnapshot = computeVerificationFlowState(bundle, now);
 
     if (flowSnapshot.emailAttemptsRemaining <= 0) {
-      setAccountFormError(
-        'Maximum of 3 account details submission attempts reached.'
-      );
+      setAccountFormError(tc('orderMaxAccountAttemptsReached'));
       return;
     }
 
@@ -2046,7 +2031,7 @@ export function CustomerOrderTrackingModal({
         } catch (err) {
           const readable = toReadableCustomerOrderError(
             err,
-            'Could not submit account email.'
+            tc('orderAccountSubmitFailed')
           );
           if (/invalid email|valid email/i.test(readable)) {
             setAccountModalOpen(false);
@@ -2072,9 +2057,7 @@ export function CustomerOrderTrackingModal({
         now
       );
       if (!recorded.allowed) {
-        setAccountFormError(
-          'Maximum of 3 account details submission attempts reached.'
-        );
+        setAccountFormError(tc('orderMaxAccountAttemptsReached'));
         return;
       }
       setFlowRevision((v) => v + 1);
@@ -2116,24 +2099,19 @@ export function CustomerOrderTrackingModal({
     const shp = bundle.shipping_order;
     const liveFlow = computeVerificationFlowState(bundle, Date.now());
     if (liveFlow.codeTimer?.isExpired) {
-      setActionError(
-        'This verification code window has expired. Please use the recovery options.'
-      );
+      setActionError(tc('orderCodeExpiredTrackingError'));
       return;
     }
 
     const trimmedCode = codeInput.trim();
     if (!/^\d{6}$|^\d{8}$/.test(trimmedCode)) {
-      setActionError(
-        'Please enter a valid 6-digit or 8-digit numeric verification code.'
-      );
+      setActionError(tc('orderCodeFormatError'));
       return;
     }
 
     if (!codeEligibility.allowed) {
       setActionError(
-        codeEligibility.blockedReason ||
-          'Account details are saved, but live code submission requires backend verification readiness (Migration 016 / staff email approval).'
+        codeEligibility.blockedReason || tc('orderCodeRequiresBackendApproval')
       );
       return;
     }
@@ -2149,9 +2127,7 @@ export function CustomerOrderTrackingModal({
       setCodeInput('');
       setDetailsWindowOpen(false);
       setCodeModalOpen(true);
-      setActionSuccess(
-        'Verification code submitted for review.'
-      );
+      setActionSuccess(tc('orderCodeSubmittedSuccess'));
       markOrderSelectedInUi(
         userId,
         updated.shipping_order?.id ?? updated.payment_request.id,
@@ -2160,7 +2136,7 @@ export function CustomerOrderTrackingModal({
       refreshSavedList();
     } catch (err) {
       setActionError(
-        toReadableCustomerOrderError(err, 'Could not submit verification code.')
+        toReadableCustomerOrderError(err, tc('orderCodeSubmitFailed'))
       );
     } finally {
       setSubmittingAction(false);
@@ -2198,8 +2174,8 @@ export function CustomerOrderTrackingModal({
       const assignedPos = updated.shipping_order?.queue_position;
       setActionSuccess(
         assignedPos
-          ? `New queue number assigned: #${assignedPos}. You are back in the active queue.`
-          : 'You have been placed back in the active queue.'
+          ? tc('orderNewQueueAssigned', { pos: assignedPos })
+          : tc('orderNewQueuePlacedBack')
       );
       if (assignedPos) {
         const updatedTimer = computeCustomerCorrectionTimer(
@@ -2222,10 +2198,10 @@ export function CustomerOrderTrackingModal({
     } catch (err) {
       const readable = toReadableCustomerOrderError(
         err,
-        'Could not request a new queue number.'
+        tc('orderNewQueueFailed')
       );
       const friendlyMsg = /queue turn has passed|passed_once/i.test(readable)
-        ? 'Reassigning a new queue number after verification failure requires the database update (Migration 016). Your payment and order data remain safely preserved.'
+        ? tc('orderNewQueueNeedsMigration')
         : readable;
       if (source === 'queue_missed') {
         setQueueMissedError(friendlyMsg);
@@ -2272,7 +2248,7 @@ export function CustomerOrderTrackingModal({
       }
     } catch (err) {
       setRefundModalError(
-        toReadableCustomerOrderError(err, 'Could not submit refund request.')
+        toReadableCustomerOrderError(err, tc('orderRefundSubmitFailed'))
       );
     } finally {
       setSubmittingAction(false);
@@ -2291,7 +2267,7 @@ export function CustomerOrderTrackingModal({
       setExpandedAccountTicket(fullTicket ?? ticket);
     } catch (err) {
       setActionError(
-        toReadableCustomerOrderError(err, 'Could not load support ticket details.')
+        toReadableCustomerOrderError(err, tc('orderTicketLoadFailed'))
       );
     } finally {
       setLoadingTicketId(null);
@@ -2312,7 +2288,7 @@ export function CustomerOrderTrackingModal({
       });
       setReplyDrafts((prev) => ({ ...prev, [ticketId]: '' }));
       setReplyModalTicketId(null);
-      setActionSuccess('Reply sent to support.');
+      setActionSuccess(tc('orderReplySentSuccess'));
       if (activeRef) {
         await loadOrderBundle(activeRef, activeToken, true);
       }
@@ -2328,7 +2304,7 @@ export function CustomerOrderTrackingModal({
       }
     } catch (err) {
       setActionError(
-        toReadableCustomerOrderError(err, 'Could not send reply.')
+        toReadableCustomerOrderError(err, tc('orderReplySendFailed'))
       );
     } finally {
       setReplyingTicketId(null);
@@ -2543,7 +2519,7 @@ export function CustomerOrderTrackingModal({
         <div className="px-6 py-10 text-center flex flex-col items-center gap-3">
           <Loader2 className="w-8 h-8 animate-spin text-[#D90429]" />
           <p className="text-sm font-medium text-[#4B5563]">
-            Loading your order…
+            {tc('orderLoadingYourOrder')}
           </p>
         </div>
       </CenteredOrderModal>
@@ -2573,7 +2549,7 @@ export function CustomerOrderTrackingModal({
                 My Orders
               </h2>
               <p className="text-xs text-[#6B7280] truncate tabular-nums">
-                Track your purchases, verification steps, and refund requests
+                {tc('orderInboxSubtitle')}
               </p>
             </div>
           </div>
@@ -2633,7 +2609,7 @@ export function CustomerOrderTrackingModal({
 
           {!isSupabaseConfigured && (
             <div className="rounded-xl border border-black/[0.08] bg-white p-4 text-xs text-[#4B5563]">
-              Store database connection is not configured in this environment.
+              {tc('orderDbNotConfigured')}
             </div>
           )}
 
@@ -2678,7 +2654,7 @@ export function CustomerOrderTrackingModal({
             {loadingAccountHistory && inboxRows.length === 0 ? (
               <div className="py-14 flex flex-col items-center justify-center gap-2 text-xs text-[#6B7280]">
                 <Loader2 className="w-5 h-5 animate-spin text-[#D90429]" />
-                <span>Loading your orders...</span>
+                <span>{tc('orderLoadingOrdersList')}</span>
               </div>
             ) : filteredInboxRows.length > 0 ? (
               <div className="divide-y divide-black/[0.06] rounded-2xl border border-black/[0.08] bg-white overflow-hidden shadow-xs">
@@ -2759,13 +2735,13 @@ export function CustomerOrderTrackingModal({
                 </div>
                 <p className="font-display text-sm font-bold text-[#111827]">
                   {inboxRows.length === 0
-                    ? 'No orders yet'
-                    : `No ${inboxFilter} orders`}
+                    ? tc('orderInboxNoOrdersTitle')
+                    : tc('orderInboxNoFilteredTitle', { filter: inboxFilter })}
                 </p>
                 <p className="text-xs text-[#6B7280] max-w-xs mx-auto leading-relaxed">
                   {inboxRows.length === 0
-                    ? 'Your coin and top-up orders placed in Coins & Packs will appear here.'
-                    : 'Switch filter tabs above or look up an order by its ID.'}
+                    ? tc('orderInboxEmptyHint')
+                    : tc('orderInboxFilterEmptyHint')}
                 </p>
               </div>
             )}
@@ -2781,7 +2757,7 @@ export function CustomerOrderTrackingModal({
                 className="text-xs font-semibold text-[#D90429] hover:underline inline-flex items-center gap-1.5"
               >
                 <Search className="w-3.5 h-3.5" />
-                <span>Track an order by Order ID or Guest Token</span>
+                <span>{tc('orderTrackByIdLink')}</span>
               </button>
             </div>
 
@@ -2857,7 +2833,7 @@ export function CustomerOrderTrackingModal({
                             <div className="space-y-2.5 pt-2 border-t border-black/[0.06]">
                               {activeTicketData.messages.length === 0 ? (
                                 <p className="text-xs text-[#6B7280]">
-                                  No messages loaded yet.
+                                  {tc('orderTicketNoMessagesYet')}
                                 </p>
                               ) : (
                                 <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
@@ -2994,7 +2970,7 @@ export function CustomerOrderTrackingModal({
 
           {!isSupabaseConfigured && (
             <div className="rounded-xl border border-black/[0.08] bg-white p-4 text-xs text-[#4B5563]">
-              Store database connection is not configured in this environment.
+              {tc('orderDbNotConfigured')}
             </div>
           )}
 

@@ -10,6 +10,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { canvasToOptimizedBlob } from '../lib/imageUtils';
+import { useCustomerI18n } from '../context/LanguageContext';
 
 export interface CropState {
   zoom: number;
@@ -73,13 +74,15 @@ export function SquareImageCropModal({
   sourceFile,
   initialState = null,
   title = 'Adjust Image',
-  subtitle = 'Fixed 1:1 square frame',
+  subtitle,
   confirmLabel = 'Apply Crop',
   defaultOutputName = 'somplay-image',
   allowPreviewToggle = true,
   onCancel,
   onConfirm,
 }: SquareImageCropModalProps) {
+  const { t } = useCustomerI18n();
+  const resolvedSubtitle = subtitle ?? t('squareCropSubtitle');
   const frameRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(
@@ -412,7 +415,7 @@ export function SquareImageCropModal({
       canvas.height = outputPx;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        throw new Error('Unable to initialize image cropper.');
+        throw new Error(t('cropUnableToInit'));
       }
 
       // Fill solid white backing so transparent PNGs/WebPs render without dark gaps
@@ -435,9 +438,7 @@ export function SquareImageCropModal({
       const { blob, mimeType, ext } = await canvasToOptimizedBlob(canvas, 0.84);
 
       if (blob.size > 5 * 1024 * 1024) {
-        throw new Error(
-          'Cropped image exceeds 5 MB limit. Try zooming or another image.'
-        );
+        throw new Error(t('cropSizeError'));
       }
 
       const baseName =
@@ -457,9 +458,7 @@ export function SquareImageCropModal({
         },
       });
     } catch (err) {
-      setCropError(
-        err instanceof Error ? err.message : 'Unable to crop image. Try again.'
-      );
+      setCropError(err instanceof Error ? err.message : t('cropGenericFailed'));
     } finally {
       setExporting(false);
     }
@@ -497,7 +496,9 @@ export function SquareImageCropModal({
             <h2 className="font-display text-base font-bold text-[#111827] truncate">
               {title}
             </h2>
-            <p className="text-[11px] text-[#6B7280] truncate">{subtitle}</p>
+            <p className="text-[11px] text-[#6B7280] truncate">
+              {resolvedSubtitle}
+            </p>
           </div>
           <button
             type="button"
@@ -530,11 +531,7 @@ export function SquareImageCropModal({
                 src={sourceUrl}
                 alt="Crop preview"
                 onLoad={handleImageLoad}
-                onError={() =>
-                  setCropError(
-                    'Unable to read this image. Please choose a JPEG, PNG, WebP, or GIF file.'
-                  )
-                }
+                onError={() => setCropError(t('cropUnableToRead'))}
                 draggable={false}
                 style={
                   naturalSize
@@ -593,7 +590,7 @@ export function SquareImageCropModal({
         {/* Zoom, Preview & Reposition Controls */}
         <div className="p-4 space-y-3.5 bg-white overflow-y-auto">
           <div className="flex items-center justify-between gap-2 text-xs text-[#6B7280]">
-            <span>Drag to move · Pinch or slide to zoom</span>
+            <span>{t('cropDragPinchHint')}</span>
             <div className="flex items-center gap-3 shrink-0">
               {allowPreviewToggle && (
                 <button

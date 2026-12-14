@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Lock, UserCheck, UserPlus, Users } from 'lucide-react';
 import { Avatar } from '../Avatar';
+import { useCustomerI18n } from '../../context/LanguageContext';
 import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   getPlayerDisplayName,
@@ -47,6 +48,7 @@ export function TournamentRegistrationPage({
   onRequireAuth,
   onRefresh,
 }: TournamentRegistrationPageProps) {
+  const { t } = useCustomerI18n();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -81,7 +83,7 @@ export function TournamentRegistrationPage({
 
   const handleRegister = async () => {
     if (!currentUserId) {
-      onRequireAuth('register for this tournament', async () => {
+      onRequireAuth(t('authReasonTournament'), async () => {
         await registerForTournament(tournament.id);
         await onRefresh();
       });
@@ -94,12 +96,12 @@ export function TournamentRegistrationPage({
     try {
       await registerForTournament(tournament.id);
       await onRefresh();
-      setSuccessMessage('You are now registered for the tournament.');
+      setSuccessMessage(t('tournamentRegSuccess'));
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to complete tournament registration.'
+          : t('tournamentRegFailed')
       );
     } finally {
       setSubmitting(false);
@@ -129,7 +131,7 @@ export function TournamentRegistrationPage({
       await onRefresh();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to update player status.'
+        err instanceof Error ? err.message : t('tournamentStatusUpdateFailed')
       );
     } finally {
       setSavingStaffStatus(false);
@@ -188,8 +190,7 @@ export function TournamentRegistrationPage({
                 Account Required to Register
               </p>
               <p className="text-xs text-[#4B5563] mt-0.5">
-                Guests can browse registered players. Sign in with your SOMPLAY
-                account to claim a place.
+                {t('tournamentGuestRegHint')}
               </p>
             </div>
             <button
@@ -223,8 +224,7 @@ export function TournamentRegistrationPage({
         ) : canRegister ? (
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <p className="text-xs text-[#4B5563]">
-              Registration is verified once per account and closes automatically
-              at 32 active players.
+              {t('tournamentOncePerAccountHint')}
             </p>
             <button
               type="button"
@@ -243,10 +243,10 @@ export function TournamentRegistrationPage({
             <Lock className="w-4 h-4 text-[#6B7280] shrink-0" />
             <span>
               {tournament.draw_completed
-                ? 'Registration is permanently closed because the 32-player draw has been completed.'
+                ? t('tournamentClosedDrawCompleted')
                 : activeCount >= tournament.max_players
-                  ? 'All 32 tournament places are filled.'
-                  : 'Tournament registration is currently closed by staff.'}
+                  ? t('tournamentClosedFull')
+                  : t('tournamentClosedByStaff')}
             </span>
           </div>
         )}
@@ -272,8 +272,7 @@ export function TournamentRegistrationPage({
               No Registered Players Yet
             </p>
             <p className="text-xs text-[#6B7280] max-w-sm mx-auto">
-              Player entries will appear here in real time as authenticated
-              SOMPLAY players register.
+              {t('tournamentNoPlayersEmptyDesc')}
             </p>
           </div>
         ) : (
@@ -363,7 +362,7 @@ export function TournamentRegistrationPage({
                           Active Matchup ({getRoundLabel(unresolvedMatch.round_number)} · Match {unresolvedMatch.match_number})
                         </p>
                         <p className="text-xs text-[#4B5563] leading-relaxed">
-                          Withdrawals and absences for players in active matchups must be resolved through the Walkover process in Matches so the reason is recorded and the opponent advances automatically.
+                          {t('tournamentWalkoverHint')}
                         </p>
                         <div className="flex flex-wrap items-center gap-2">
                           <button
@@ -385,7 +384,7 @@ export function TournamentRegistrationPage({
                     ) : tournament.draw_completed ? (
                       <div className="ml-0 sm:ml-9 rounded-xl bg-[#F8F9FA] border border-black/[0.08] p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                         <p className="text-xs text-[#4B5563]">
-                          Registration statuses are locked after the draw. Active matchups are resolved via Walkover in Matches.
+                          {t('tournamentStatusLockedAfterDraw')}
                         </p>
                         <button
                           type="button"
@@ -430,7 +429,7 @@ export function TournamentRegistrationPage({
                               type="text"
                               required
                               enterKeyHint="done"
-                              placeholder="Record reason..."
+                              placeholder={t('tournamentReasonPlaceholder')}
                               value={editReason}
                               onChange={(e) => setEditReason(e.target.value)}
                               onKeyDown={(e) =>

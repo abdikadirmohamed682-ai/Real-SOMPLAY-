@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Settings2, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   getTrainingPlayers,
@@ -21,6 +22,7 @@ export function PlayerTrainingSection({
   isActive = true,
 }: PlayerTrainingSectionProps) {
   const { isTrainingStaff } = useAuth();
+  const { t } = useCustomerI18n();
   const [players, setPlayers] = useState<TrainingPlayer[]>([]);
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [error, setError] = useState<string | null>(null);
@@ -44,12 +46,12 @@ export function PlayerTrainingSection({
       setPlayers(data);
     } catch (err) {
       setError(
-        toReadableTrainingError(err, 'Unable to load Player Training gallery.')
+        toReadableTrainingError(err, t('trainingLoadFailed'))
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadPlayers(false);
@@ -120,7 +122,7 @@ export function PlayerTrainingSection({
             No Players Added Yet
           </p>
           <p className="text-sm text-[#6B7280] max-w-xs">
-            Player training profiles published by SOMPLAY staff will appear here.
+            {t('trainingEmptyDesc')}
           </p>
           {isTrainingStaff && onOpenAdmin && (
             <button

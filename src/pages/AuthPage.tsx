@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
 import { SomplayLogo } from '../components/SomplayLogo';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import {
   focusFieldAndScroll,
   handleSequentialFieldKeyDown,
@@ -31,6 +32,7 @@ export function AuthPage() {
     establishSession,
     refreshProfile,
   } = useAuth();
+  const { lang, t } = useCustomerI18n();
   const [mode, setMode] = useState<AuthMode>(
     isPasswordRecovery ? 'recovery' : 'login'
   );
@@ -64,7 +66,7 @@ export function AuthPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isSupabaseConfigured) {
-      setError('Authentication is not configured.');
+      setError(t('authNotConfiguredError'));
       return;
     }
 
@@ -76,7 +78,7 @@ export function AuthPage() {
       if (activeMode === 'login') {
         if (!isValidEmailFormat(email)) {
           focusFieldAndScroll(emailInputRef.current);
-          throw new Error('Please enter a valid email address.');
+          throw new Error(t('authInvalidEmailError'));
         }
         const result = await signInWithEmail({ email, password });
         if (result.session && result.user) {
@@ -85,11 +87,11 @@ export function AuthPage() {
       } else if (activeMode === 'signup') {
         if (!isValidEmailFormat(email)) {
           focusFieldAndScroll(emailInputRef.current);
-          throw new Error('Please enter a valid email address.');
+          throw new Error(t('authInvalidEmailError'));
         }
         if (password.length < 6) {
           focusFieldAndScroll(passwordInputRef.current);
-          throw new Error('Password must be at least 6 characters.');
+          throw new Error(t('authPasswordTooShort'));
         }
         const result = await signUpWithEmail({ email, password });
         if (result.session && result.user) {
@@ -98,20 +100,18 @@ export function AuthPage() {
       } else if (activeMode === 'forgot') {
         if (!isValidEmailFormat(email)) {
           focusFieldAndScroll(emailInputRef.current);
-          throw new Error('Please enter a valid email address.');
+          throw new Error(t('authInvalidEmailError'));
         }
         await sendPasswordResetEmail(email);
-        setNotice(
-          `Password recovery link sent to ${email.trim()}. Open the link in your inbox (or Spam folder) to set a new password.`
-        );
+        setNotice(t('authRecoverySentNotice', { email: email.trim() }));
       } else if (activeMode === 'recovery') {
         if (password.length < 6) {
           focusFieldAndScroll(passwordInputRef.current);
-          throw new Error('New password must be at least 6 characters.');
+          throw new Error(t('authNewPasswordTooShort'));
         }
         if (password !== confirmPassword) {
           focusFieldAndScroll(confirmPasswordInputRef.current);
-          throw new Error('Passwords do not match.');
+          throw new Error(t('authPasswordsMismatch'));
         }
         await updatePassword(password);
         clearAuthCallbackUrlParams();
@@ -119,12 +119,10 @@ export function AuthPage() {
         setPassword('');
         setConfirmPassword('');
         setRecoveryCompleted(true);
-        setNotice(
-          'Your password has been updated on your existing account and you are now signed in.'
-        );
+        setNotice(t('authRecoverySuccess'));
       }
     } catch (err) {
-      setError(formatAuthError(err, 'Authentication failed. Try again.'));
+      setError(formatAuthError(err, t('authInvalidLoginFailed'), lang));
     } finally {
       setSubmitting(false);
     }
@@ -154,16 +152,20 @@ export function AuthPage() {
             </h1>
             <p className="text-sm text-[#6B7280]">
               {activeMode === 'login'
-                ? 'Welcome back to SOMPLAY.'
+                ? t('authWelcomeSubtitle')
                 : activeMode === 'signup'
-                  ? 'Enter your email and password to get started.'
+                  ? t('authSignupSubtitle')
                   : activeMode === 'forgot'
-                    ? 'Enter your account email to receive a recovery link.'
+                    ? t('authResetSubtitle')
                     : recoveryCompleted
-                      ? `Signed in${user?.email ? ` as ${user.email}` : ''}.`
+                      ? user?.email
+                        ? t('authRecoverySignedInAs', { email: user.email })
+                        : t('authRecoverySignedInGeneric')
                       : user?.email
-                        ? `Choose a new password for ${user.email}.`
-                        : 'Choose a new password for your SOMPLAY account.'}
+                        ? t('authRecoverySubtitleWithEmail', {
+                            email: user.email,
+                          })
+                        : t('authRecoverySubtitle')}
             </p>
           </div>
 
@@ -241,7 +243,7 @@ export function AuthPage() {
                         });
                       }
                     }}
-                    placeholder="name@example.com"
+                    placeholder={t('authEmailPlaceholder')}
                     className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                   />
                 </div>
@@ -288,7 +290,7 @@ export function AuthPage() {
                           });
                         }
                       }}
-                      placeholder="Minimum 6 characters"
+                      placeholder={t('authPasswordPlaceholder')}
                       className="w-full min-h-[48px] pl-4 pr-11 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                     />
                     <button
@@ -327,7 +329,7 @@ export function AuthPage() {
                     autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter new password"
+                    placeholder={t('authConfirmPasswordPlaceholder')}
                     className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-base sm:text-[15px] text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429] transition-colors"
                   />
                 </div>
@@ -372,7 +374,7 @@ export function AuthPage() {
 
           {activeMode === 'login' && (
             <p className="text-center text-xs text-[#6B7280]">
-              Don&apos;t have an account?{' '}
+              {t('authNoAccountPrompt')}{' '}
               <button
                 type="button"
                 onClick={() => switchMode('signup')}
@@ -385,7 +387,7 @@ export function AuthPage() {
 
           {activeMode === 'signup' && (
             <p className="text-center text-xs text-[#6B7280]">
-              Already have an account?{' '}
+              {t('authHasAccountPrompt')}{' '}
               <button
                 type="button"
                 onClick={() => switchMode('login')}

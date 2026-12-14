@@ -8,6 +8,8 @@ import {
 } from '../services/notifications';
 import type { AppNotification, AppRoute } from '../types/database';
 import { Avatar } from './Avatar';
+import { useCustomerI18n } from '../context/LanguageContext';
+import type { CustomerMessageKey } from '../i18n/customer';
 
 interface NotificationsDrawerProps {
   currentUserId: string;
@@ -17,20 +19,23 @@ interface NotificationsDrawerProps {
   onCountsChanged: () => void;
 }
 
-function getNotificationCopy(type: AppNotification['type']): string {
+function getNotificationCopy(
+  type: AppNotification['type'],
+  t: (key: CustomerMessageKey) => string
+): string {
   switch (type) {
     case 'like':
-      return 'liked your post';
+      return t('notifLikedPost');
     case 'comment':
-      return 'commented on your post';
+      return t('notifCommentedPost');
     case 'follow':
-      return 'started following you';
+      return t('notifStartedFollowing');
     case 'friend_request':
-      return 'sent you a friend request';
+      return t('notifSentFriendRequest');
     case 'friend_accept':
-      return 'accepted your friend request';
+      return t('notifAcceptedFriendRequest');
     default:
-      return 'interacted with you';
+      return t('notifInteracted');
   }
 }
 
@@ -41,6 +46,7 @@ export function NotificationsDrawer({
   onNavigate,
   onCountsChanged,
 }: NotificationsDrawerProps) {
+  const { t } = useCustomerI18n();
   const [items, setItems] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -126,7 +132,7 @@ export function NotificationsDrawer({
         <div className="flex-1 overflow-y-auto divide-y divide-black/[0.05] pb-safe">
           {loading ? (
             <p className="text-sm text-[#6B7280] text-center py-10">
-              Loading notifications...
+              {t('notifLoading')}
             </p>
           ) : items.length === 0 ? (
             <div className="py-12 px-6 text-center space-y-2">
@@ -134,10 +140,10 @@ export function NotificationsDrawer({
                 <Bell className="w-5 h-5" />
               </div>
               <p className="text-sm font-medium text-[#111827]">
-                No notifications yet
+                {t('notificationsEmpty')}
               </p>
               <p className="text-xs text-[#6B7280]">
-                Likes, comments, new followers, and platform updates appear here.
+                {t('notificationsEmptyHint')}
               </p>
             </div>
           ) : (
@@ -163,7 +169,7 @@ export function NotificationsDrawer({
                       {item.actor.username}
                     </span>{' '}
                     <span className="text-[#374151]">
-                      {getNotificationCopy(item.type)}
+                      {getNotificationCopy(item.type, t)}
                     </span>
                   </p>
                   <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">

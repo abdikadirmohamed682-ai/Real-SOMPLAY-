@@ -38,11 +38,27 @@ import {
   type StoreOrderStatus,
 } from '../../services/storeOrders';
 import { formatUsdPrice } from '../../services/storeProducts';
+import { useDashboardI18n } from '../../context/LanguageContext';
+import type { DashboardMessageKey } from '../../i18n/dashboard';
 import type {
   EmployeeAccount,
   StaffPermissions,
   StoreOrderEvent,
 } from '../../types/database';
+
+const STATUS_LABEL_KEYS: Record<StoreOrderStatus, DashboardMessageKey> = {
+  verifying_payment: 'legStatusVerifyingPayment',
+  payment_not_verified: 'legStatusPaymentNotVerified',
+  payment_confirmed: 'legStatusPaymentConfirmed',
+  refund_requested: 'legStatusRefundRequested',
+  refund_completed: 'legStatusRefundCompleted',
+  refund_not_completed: 'legStatusRefundNotCompleted',
+  awaiting_code: 'legStatusAwaitingCode',
+  verifying_code: 'legStatusVerifyingCode',
+  code_not_verified: 'legStatusCodeNotVerified',
+  processing: 'legStatusProcessing',
+  completed: 'legStatusCompleted',
+};
 
 export const ORDER_STATUS_META: Record<
   StoreOrderStatus,
@@ -180,6 +196,10 @@ export function StoreOrdersStaffPanel({
   onOrdersChanged,
   onEventsChanged,
 }: StoreOrdersStaffPanelProps) {
+  const { dir, locale, td } = useDashboardI18n();
+  const tdRef = useRef(td);
+  tdRef.current = td;
+
   const [orders, setOrders] = useState<StoreOrder[]>(() =>
     hasExternalInitialOrders ? sortStoreOrdersFifo(initialOrders ?? []) : []
   );
@@ -235,9 +255,7 @@ export function StoreOrdersStaffPanel({
       setEventsByOrder(groupOrderEvents(events));
       onEventsChangedRef.current?.(events);
     } catch (err) {
-      setError(
-        toReadableOrderError(err, 'Unable to load customer orders.')
-      );
+      setError(toReadableOrderError(err, tdRef.current('legErrLoad')));
     } finally {
       setLoading(false);
     }
@@ -354,7 +372,7 @@ export function StoreOrdersStaffPanel({
       await staffProcessStoreOrder(orderId, action);
       await loadOrders(true);
     } catch (err) {
-      setError(toReadableOrderError(err, 'Unable to update order status.'));
+      setError(toReadableOrderError(err, td('ordErrUpdateStatus')));
     } finally {
       setBusyOrderId(null);
     }
@@ -367,7 +385,7 @@ export function StoreOrdersStaffPanel({
       await adminAssignStoreOrder(orderId, employeeId || null);
       await loadOrders(true);
     } catch (err) {
-      setError(toReadableOrderError(err, 'Unable to assign order.'));
+      setError(toReadableOrderError(err, td('ordErrAssign')));
     } finally {
       setBusyOrderId(null);
     }
@@ -418,15 +436,15 @@ export function StoreOrdersStaffPanel({
   if (effectiveSelectedOrderId !== null) {
     if (!selectedOrder) {
       return (
-        <div className="space-y-4">
+        <div dir={dir} className="space-y-4">
           <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={closeOrderDetail}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Legacy Orders</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('legBackBtn')}</span>
             </button>
 
             <button
@@ -437,7 +455,7 @@ export function StoreOrdersStaffPanel({
               <RefreshCw
                 className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
               />
-              <span>Refresh</span>
+              <span>{td('refresh')}</span>
             </button>
           </div>
 
@@ -454,7 +472,7 @@ export function StoreOrdersStaffPanel({
             <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center">
               <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
               <p className="text-xs text-[#6B7280] mt-2">
-                Loading order {effectiveSelectedOrderId}...
+                {td('legLoadingId', { id: effectiveSelectedOrderId })}
               </p>
             </div>
           ) : (
@@ -462,14 +480,17 @@ export function StoreOrdersStaffPanel({
               <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
               <div className="space-y-1">
                 <h2 className="font-display text-sm font-bold text-[#111827]">
-                  Legacy Order Not Available
+                  {td('legNotAvailableTitle')}
                 </h2>
                 <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-                  Order{' '}
-                  <span className="font-mono font-semibold text-[#111827]">
+                  {td('legNotAvailablePrefix')}
+                  <span
+                    dir="ltr"
+                    className="font-mono font-semibold text-[#111827]"
+                  >
                     {effectiveSelectedOrderId}
-                  </span>{' '}
-                  was not found or is no longer accessible.
+                  </span>
+                  {td('legNotAvailableSuffix')}
                 </p>
               </div>
               <button
@@ -477,8 +498,8 @@ export function StoreOrdersStaffPanel({
                 onClick={closeOrderDetail}
                 className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Legacy Orders</span>
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                <span>{td('legBackBtn')}</span>
               </button>
             </div>
           )}
@@ -488,12 +509,13 @@ export function StoreOrdersStaffPanel({
 
     const order = selectedOrder;
     const meta = ORDER_STATUS_META[order.status];
+    const statusLabel = td(STATUS_LABEL_KEYS[order.status]);
     const busy = busyOrderId === order.id;
     const orderEvents = eventsByOrder[order.id] ?? [];
     const showHistory = expandedEventsOrderId === order.id;
 
     return (
-      <div className="space-y-4">
+      <div dir={dir} className="space-y-4">
         {/* Top Bar with Back Button */}
         <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -502,23 +524,27 @@ export function StoreOrdersStaffPanel({
               onClick={closeOrderDetail}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Legacy Orders</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('legBackBtn')}</span>
             </button>
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs font-bold text-[#D90429] tabular-nums">
+                <span
+                  dir="ltr"
+                  className="font-mono text-xs font-bold text-[#D90429] tabular-nums"
+                >
                   {order.id}
                 </span>
                 <span
                   className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-bold ${meta.badgeClass}`}
                 >
-                  {meta.label}
+                  {statusLabel}
                 </span>
               </div>
               <h2 className="font-display text-base font-bold text-[#111827] truncate mt-0.5">
-                {order.product_name} · {formatUsdPrice(order.expected_price)}
+                {order.product_name} ·{' '}
+                <span dir="ltr">{formatUsdPrice(order.expected_price)}</span>
               </h2>
             </div>
           </div>
@@ -531,7 +557,7 @@ export function StoreOrdersStaffPanel({
             <RefreshCw
               className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
             />
-            <span>Refresh</span>
+            <span>{td('refresh')}</span>
           </button>
         </div>
 
@@ -547,9 +573,14 @@ export function StoreOrdersStaffPanel({
         <div className="bg-white rounded-2xl border border-black/[0.08] p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
             <span className="tabular-nums">
-              Created {new Date(order.created_at).toLocaleString()}
+              {td('payCreatedAt', {
+                dt: new Date(order.created_at).toLocaleString(locale),
+              })}
             </span>
-            <span className="font-display text-base font-extrabold text-[#111827] tabular-nums">
+            <span
+              dir="ltr"
+              className="font-display text-base font-extrabold text-[#111827] tabular-nums"
+            >
               {formatUsdPrice(order.expected_price)}
             </span>
           </div>
@@ -558,11 +589,11 @@ export function StoreOrdersStaffPanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-[#FAFAFB] rounded-xl border border-black/[0.06] p-3.5">
             <div>
               <p className="text-[11px] text-[#6B7280]">
-                Product &amp; Package
+                {td('refFieldProductPackage')}
               </p>
               <p className="font-display font-bold text-[#111827] mt-0.5">
                 {order.product_name}{' '}
-                <span className="text-[#D90429]">
+                <span dir="ltr" className="text-[#D90429]">
                   ({formatUsdPrice(order.expected_price)})
                 </span>
               </p>
@@ -570,20 +601,22 @@ export function StoreOrdersStaffPanel({
 
             <div>
               <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                <Wallet className="w-3 h-3" /> Wallet &amp; Receiving Number
+                <Wallet className="w-3 h-3" /> {td('legWalletReceivingLabel')}
               </p>
               <p className="font-semibold text-[#111827] mt-0.5">
                 {order.wallet_name} ·{' '}
-                <span className="font-mono">{order.receiving_number}</span>
+                <span dir="ltr" className="font-mono">
+                  {order.receiving_number}
+                </span>
               </p>
             </div>
 
             {order.sender_phone && (
               <div>
                 <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                  <Phone className="w-3 h-3" /> Original Sender Number
+                  <Phone className="w-3 h-3" /> {td('legOriginalSenderLabel')}
                 </p>
-                <p className="font-mono font-bold text-[#111827] mt-0.5">
+                <p dir="ltr" className="font-mono font-bold text-[#111827] mt-0.5">
                   {order.sender_phone}
                 </p>
               </div>
@@ -592,9 +625,13 @@ export function StoreOrdersStaffPanel({
             {order.refund_phone && (
               <div>
                 <p className="text-[11px] font-bold text-[#D90429] inline-flex items-center gap-1">
-                  <RotateCcw className="w-3 h-3" /> Requested Refund Number
+                  <RotateCcw className="w-3 h-3" />{' '}
+                  {td('legRequestedRefundLabel')}
                 </p>
-                <p className="font-mono font-extrabold text-[#D90429] mt-0.5">
+                <p
+                  dir="ltr"
+                  className="font-mono font-extrabold text-[#D90429] mt-0.5"
+                >
                   {order.refund_phone}
                 </p>
               </div>
@@ -603,9 +640,12 @@ export function StoreOrdersStaffPanel({
             {order.customer_email && (
               <div>
                 <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                  <Mail className="w-3 h-3" /> Customer Email
+                  <Mail className="w-3 h-3" /> {td('legCustomerEmailLabel')}
                 </p>
-                <p className="font-semibold text-[#111827] break-all mt-0.5">
+                <p
+                  dir="ltr"
+                  className="font-semibold text-[#111827] break-all mt-0.5"
+                >
                   {order.customer_email}
                 </p>
               </div>
@@ -614,9 +654,9 @@ export function StoreOrdersStaffPanel({
             {order.player_id && (
               <div>
                 <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                  <User className="w-3 h-3" /> Player ID
+                  <User className="w-3 h-3" /> {td('legPlayerIdLabel')}
                 </p>
-                <p className="font-mono font-bold text-[#111827] mt-0.5">
+                <p dir="ltr" className="font-mono font-bold text-[#111827] mt-0.5">
                   {order.player_id}
                 </p>
               </div>
@@ -625,10 +665,12 @@ export function StoreOrdersStaffPanel({
             {order.submitted_code && (
               <div className="sm:col-span-2 pt-2 border-t border-black/[0.06]">
                 <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                  <KeyRound className="w-3 h-3" /> Customer Submitted Code
-                  (Compare Manually)
+                  <KeyRound className="w-3 h-3" /> {td('legSubmittedCodeLabel')}
                 </p>
-                <p className="font-mono text-sm font-extrabold text-[#111827] mt-0.5 select-all">
+                <p
+                  dir="ltr"
+                  className="font-mono text-sm font-extrabold text-[#111827] mt-0.5 select-all"
+                >
                   {order.submitted_code}
                 </p>
               </div>
@@ -639,14 +681,16 @@ export function StoreOrdersStaffPanel({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             {isAdmin ? (
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                <span className="text-[11px] text-[#6B7280]">Assign:</span>
+                <span className="text-[11px] text-[#6B7280]">
+                  {td('ordAssignLabel')}
+                </span>
                 <select
                   value={order.assigned_to ?? ''}
                   disabled={busy}
                   onChange={(e) => void handleAssign(order.id, e.target.value)}
                   className="min-h-[36px] max-w-full px-2.5 rounded-lg border border-black/[0.1] bg-white text-base sm:text-xs text-[#111827]"
                 >
-                  <option value="">Unassigned</option>
+                  <option value="">{td('unassigned')}</option>
                   {employees
                     .filter((e) => e.is_staff_active)
                     .map((emp) => (
@@ -664,7 +708,7 @@ export function StoreOrdersStaffPanel({
                 className="min-h-[36px] px-3 rounded-lg border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5"
               >
                 <UserCheck className="w-3.5 h-3.5" />
-                <span>Claim Order</span>
+                <span>{td('ordClaimOrderBtn')}</span>
               </button>
             ) : (
               <span />
@@ -681,8 +725,8 @@ export function StoreOrdersStaffPanel({
                 <History className="w-3.5 h-3.5" />
                 <span>
                   {showHistory
-                    ? 'Hide History'
-                    : `History (${orderEvents.length})`}
+                    ? td('ordHideHistory')
+                    : td('ordShowHistory', { count: orderEvents.length })}
                 </span>
               </button>
             )}
@@ -702,8 +746,8 @@ export function StoreOrdersStaffPanel({
                     ({ev.actor_role}): {ev.action.replace(/_/g, ' ')}
                     {ev.to_status ? ` -> ${ev.to_status}` : ''}
                   </span>
-                  <span className="text-[11px] text-[#9CA3AF] shrink-0">
-                    {new Date(ev.created_at).toLocaleTimeString()}
+                  <span className="text-[11px] text-[#9CA3AF] shrink-0 tabular-nums">
+                    {new Date(ev.created_at).toLocaleTimeString(locale)}
                   </span>
                 </div>
               ))}
@@ -724,7 +768,7 @@ export function StoreOrdersStaffPanel({
                 ) : (
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 )}
-                <span>Confirm Payment</span>
+                <span>{td('legBtnConfirmPayment')}</span>
               </button>
               <button
                 type="button"
@@ -732,7 +776,7 @@ export function StoreOrdersStaffPanel({
                 onClick={() => void handleAction(order.id, 'reject_payment')}
                 className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
               >
-                Payment Not Verified
+                {td('legBtnPaymentNotVerified')}
               </button>
             </div>
           )}
@@ -745,7 +789,7 @@ export function StoreOrdersStaffPanel({
                 onClick={() => void handleAction(order.id, 'confirm_refund')}
                 className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold disabled:opacity-50"
               >
-                Confirm Refund Completed
+                {td('refundApproveAction')}
               </button>
               <button
                 type="button"
@@ -753,7 +797,7 @@ export function StoreOrdersStaffPanel({
                 onClick={() => void handleAction(order.id, 'reject_refund')}
                 className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
               >
-                Refund Not Completed
+                {td('legBtnRefundNotCompleted')}
               </button>
             </div>
           )}
@@ -766,7 +810,7 @@ export function StoreOrdersStaffPanel({
                 onClick={() => void handleAction(order.id, 'verify_code')}
                 className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold disabled:opacity-50"
               >
-                Verified Successfully
+                {td('legBtnVerifiedSuccess')}
               </button>
               <button
                 type="button"
@@ -774,7 +818,7 @@ export function StoreOrdersStaffPanel({
                 onClick={() => void handleAction(order.id, 'reject_code')}
                 className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold disabled:opacity-50"
               >
-                Not Verified
+                {td('legBtnNotVerified')}
               </button>
             </div>
           )}
@@ -792,7 +836,7 @@ export function StoreOrdersStaffPanel({
                 ) : (
                   <CheckCircle2 className="w-4 h-4" />
                 )}
-                <span>Completed Successfully</span>
+                <span>{td('legBtnCompletedSuccess')}</span>
               </button>
             </div>
           )}
@@ -802,13 +846,13 @@ export function StoreOrdersStaffPanel({
   }
 
   return (
-    <div className="space-y-3">
+    <div dir={dir} className="space-y-3">
       <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
-        <span className="font-bold">Legacy Order Archive (ORD-...):</span>{' '}
-        Chronological archive inbox (oldest #1 at top). All new Discount, Coins,
-        and Player orders flow through{' '}
-        <span className="font-semibold">Payment Queue (PRQ)</span> and{' '}
-        <span className="font-semibold">Shipping Queue (SHP)</span>.
+        <span className="font-bold">{td('legBannerTitle')}</span>{' '}
+        {td('legBannerPrefix')}
+        <span className="font-semibold">{td('legBannerPaymentQueue')}</span>
+        {td('legBannerAnd')}
+        <span className="font-semibold">{td('legBannerShippingQueue')}</span>.
       </div>
 
       {/* Filter & Search Toolbar */}
@@ -817,12 +861,12 @@ export function StoreOrdersStaffPanel({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                ['all', 'All'],
-                ['new_payment', 'New Payment'],
-                ['pending', 'Pending'],
-                ['refunds', 'Refunds'],
-                ['completed', 'Completed'],
-                ['cancelled', 'Unsuccessful'],
+                ['all', td('legFilterAll')],
+                ['new_payment', td('legFilterNewPayment')],
+                ['pending', td('legFilterPending')],
+                ['refunds', td('legFilterRefunds')],
+                ['completed', td('legFilterCompleted')],
+                ['cancelled', td('legFilterUnsuccessful')],
               ] as Array<[OrderFilterBucket, string]>
             ).map(([key, label]) => (
               <button
@@ -846,7 +890,7 @@ export function StoreOrdersStaffPanel({
             className="min-h-[32px] px-2.5 rounded-lg border border-black/[0.08] text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] inline-flex items-center gap-1"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <span>{td('refresh')}</span>
           </button>
         </div>
 
@@ -860,7 +904,7 @@ export function StoreOrdersStaffPanel({
               e.currentTarget.blur();
             }
           }}
-          placeholder="Search by Order ID, product, phone, email, or Player ID..."
+          placeholder={td('legSearchPlaceholder')}
           className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-[#F9FAFB] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
         />
       </div>
@@ -877,23 +921,21 @@ export function StoreOrdersStaffPanel({
       {loading && orders.length === 0 ? (
         <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center">
           <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
-          <p className="text-xs text-[#6B7280] mt-2">Loading orders...</p>
+          <p className="text-xs text-[#6B7280] mt-2">{td('legLoadingOrders')}</p>
         </div>
       ) : filteredOrders.length === 0 ? (
         <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-1.5">
           <p className="font-display text-sm font-bold text-[#111827]">
-            No Matching Orders
+            {td('legEmptyTitle')}
           </p>
-          <p className="text-xs text-[#6B7280]">
-            Orders appear here automatically when customers submit their sender
-            phone number.
-          </p>
+          <p className="text-xs text-[#6B7280]">{td('legEmptyDesc')}</p>
         </div>
       ) : (
         <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden divide-y divide-black/[0.07]">
           {filteredOrders.map((order, idx) => {
             const displayNumber = idx + 1;
             const meta = ORDER_STATUS_META[order.status];
+            const statusLabel = td(STATUS_LABEL_KEYS[order.status]);
             const isRefund =
               order.status === 'refund_requested' ||
               order.status === 'refund_not_completed';
@@ -904,9 +946,13 @@ export function StoreOrdersStaffPanel({
               : null;
 
             const customerMeta = [
-              order.sender_phone ? `Sender: ${order.sender_phone}` : null,
+              order.sender_phone
+                ? td('legMetaSender', { phone: order.sender_phone })
+                : null,
               order.customer_email,
-              order.player_id ? `Player: ${order.player_id}` : null,
+              order.player_id
+                ? td('legMetaPlayer', { id: order.player_id })
+                : null,
             ]
               .filter(Boolean)
               .join(' · ');
@@ -916,7 +962,7 @@ export function StoreOrdersStaffPanel({
                 key={order.id}
                 type="button"
                 onClick={() => openOrderDetail(order.id)}
-                className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-left flex items-center gap-2.5 sm:gap-3 transition-colors ${
+                className={`w-full min-h-[60px] px-3 sm:px-4 py-3 text-start flex items-center gap-2.5 sm:gap-3 transition-colors ${
                   isHighlighted
                     ? 'bg-red-50/40 ring-1 ring-inset ring-[#D90429]/30'
                     : isRefund
@@ -932,7 +978,7 @@ export function StoreOrdersStaffPanel({
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                     {needsAttention && (
                       <span
-                        aria-label="Needs attention"
+                        aria-label={td('legNeedsAttentionAria')}
                         className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
                       />
                     )}
@@ -940,6 +986,7 @@ export function StoreOrdersStaffPanel({
                       <AlertTriangle className="w-3.5 h-3.5 text-[#D90429] shrink-0" />
                     )}
                     <span
+                      dir="ltr"
                       className={`font-mono tabular-nums ${
                         needsAttention
                           ? 'font-bold text-[#111827]'
@@ -966,7 +1013,7 @@ export function StoreOrdersStaffPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#6B7280] truncate">
-                    <span>{customerMeta || 'No customer details'}</span>
+                    <span>{customerMeta || td('legMetaNoDetails')}</span>
                     {assignedEmp && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -979,22 +1026,25 @@ export function StoreOrdersStaffPanel({
                 </div>
 
                 <div className="flex items-center gap-2.5 shrink-0">
-                  <div className="text-right space-y-0.5">
+                  <div className="text-end space-y-0.5">
                     <div className="flex items-center justify-end gap-2">
-                      <span className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums">
+                      <span
+                        dir="ltr"
+                        className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums"
+                      >
                         {formatUsdPrice(order.expected_price)}
                       </span>
                       <span
                         className={`hidden sm:inline-block px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${meta.badgeClass}`}
                       >
-                        {meta.label}
+                        {statusLabel}
                       </span>
                     </div>
                     <p className="text-[11px] text-[#6B7280] tabular-nums">
-                      {formatShortTimestamp(order.created_at)}
+                      {formatShortTimestamp(order.created_at, locale)}
                     </p>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0" />
+                  <ChevronRight className="w-4 h-4 text-[#9CA3AF] shrink-0 rtl:rotate-180" />
                 </div>
               </button>
             );

@@ -4,6 +4,7 @@ import {
   getPlayerDisplayName,
   getRoundLabel,
 } from '../../services/tournament';
+import { useCustomerI18n } from '../../context/LanguageContext';
 import type { Tournament, TournamentMatch } from '../../types/database';
 
 interface TournamentBracketPageProps {
@@ -168,6 +169,7 @@ export function TournamentBracketPage({
   onSelectMatch,
   onOpenProfile,
 }: TournamentBracketPageProps) {
+  const { t } = useCustomerI18n();
   const [zoom, setZoom] = useState<number>(0.85);
   const [viewMode, setViewMode] = useState<'tree' | 'rounds'>('tree');
   const [focusedRound, setFocusedRound] = useState<number>(1);
@@ -231,9 +233,7 @@ export function TournamentBracketPage({
           Knockout Bracket Not Drawn Yet
         </h2>
         <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
-          Once 32 active players are registered and authorized staff start the
-          random draw, all 31 matchups across the left and right bracket sides
-          will appear here.
+          {t('tournamentBracketEmptyDesc')}
         </p>
       </div>
     );
@@ -567,7 +567,7 @@ export function TournamentBracketPage({
               {tournament.title} — Knockout Bracket
             </h2>
             <p className="text-xs text-[#6B7280]">
-              Scroll horizontally or zoom to inspect all 31 matchups.
+              {t('tournamentBracketExpandedHint')}
             </p>
           </div>
         </div>

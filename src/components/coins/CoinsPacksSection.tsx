@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ModalLoadingFallback } from '../LoadingFallback';
 import { useAuth } from '../../context/AuthContext';
+import { useCustomerI18n } from '../../context/LanguageContext';
 import { useActiveResumableOrder } from '../../hooks/useActiveResumableOrder';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
@@ -128,6 +129,7 @@ export function CoinsPacksSection({
   onConsumePendingPurchase,
 }: CoinsPacksSectionProps) {
   const { user, isAdmin, isEmployee } = useAuth();
+  const { t } = useCustomerI18n();
   const staffBadgeText = formatBadgeCount(staffUnreadCount);
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [internalSettings, setInternalSettings] = useState<StoreSettingsBundle>(
@@ -256,14 +258,14 @@ export function CoinsPacksSection({
         }
       } catch (err) {
         setError(
-          toReadableStoreError(err, 'Unable to load Coins & Player products.')
+          toReadableStoreError(err, t('storeProductsLoadFailed'))
         );
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [applySettings, hasExternalSettings]
+    [applySettings, hasExternalSettings, t]
   );
 
   useEffect(() => {
@@ -570,8 +572,7 @@ export function CoinsPacksSection({
 
             {discountProducts.length === 0 ? (
               <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-4 text-center text-xs text-[#6B7280]">
-                {webCopy.discount_empty_text ||
-                  'No discount offers available right now.'}
+                {webCopy.discount_empty_text || t('storeDiscountEmpty')}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -608,8 +609,7 @@ export function CoinsPacksSection({
 
             {coinProducts.length === 0 ? (
               <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-4 text-center text-xs text-[#6B7280]">
-                {webCopy.coins_empty_text ||
-                  'No coin packages available right now.'}
+                {webCopy.coins_empty_text || t('storeCoinsEmpty')}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -646,8 +646,7 @@ export function CoinsPacksSection({
 
             {playerProducts.length === 0 ? (
               <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-4 text-center text-xs text-[#6B7280]">
-                {webCopy.player_empty_text ||
-                  'No player items available right now.'}
+                {webCopy.player_empty_text || t('storePlayerEmpty')}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">

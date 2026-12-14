@@ -31,7 +31,8 @@ export type EmployeeUrlTab =
   | 'support'
   | 'products'
   | 'performance'
-  | 'legacy_orders';
+  | 'legacy_orders'
+  | 'settings';
 
 export const VALID_ADMIN_SECTIONS: readonly AdminUrlSection[] = [
   'notifications',
@@ -61,6 +62,7 @@ export const VALID_EMPLOYEE_TABS: readonly EmployeeUrlTab[] = [
   'products',
   'performance',
   'legacy_orders',
+  'settings',
 ];
 
 export const VALID_SHIPPING_BUCKETS: readonly ShippingUrlBucket[] = [
@@ -187,7 +189,9 @@ export function isEmployeeTabAuthorized(
     canLegacy: boolean;
   }
 ): boolean {
-  if (tab === 'notifications' || tab === 'performance') return true;
+  if (tab === 'notifications' || tab === 'performance' || tab === 'settings') {
+    return true;
+  }
   if (tab === 'payment_queue') return access.canPayment;
   if (tab === 'shipping_queue') return access.canShipping;
   if (tab === 'refunds') return access.canRefund;

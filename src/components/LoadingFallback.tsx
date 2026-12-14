@@ -1,8 +1,7 @@
-export function RouteLoadingFallback({
-  label = 'Loading...',
-}: {
-  label?: string;
-}) {
+import { useCustomerI18n } from '../context/LanguageContext';
+
+export function RouteLoadingFallback({ label }: { label?: string }) {
+  const { t } = useCustomerI18n();
   return (
     <div
       className="flex-1 min-h-[45vh] w-full flex flex-col items-center justify-center gap-3 py-12 px-4"
@@ -13,7 +12,9 @@ export function RouteLoadingFallback({
         className="w-7 h-7 rounded-full border-2 border-black/[0.08] border-t-[#D90429] animate-spin"
         aria-hidden="true"
       />
-      <p className="text-xs font-medium text-[#6B7280]">{label}</p>
+      <p className="text-xs font-medium text-[#6B7280]">
+        {label ?? t('loadingSection')}
+      </p>
     </div>
   );
 }

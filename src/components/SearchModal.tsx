@@ -6,6 +6,7 @@ import { searchPosts } from '../services/posts';
 import { searchProfiles } from '../services/profiles';
 import type { PostWithRelations, Profile } from '../types/database';
 import { Avatar } from './Avatar';
+import { useCustomerI18n } from '../context/LanguageContext';
 
 interface SearchModalProps {
   currentUserId: string | null;
@@ -18,6 +19,7 @@ export function SearchModal({
   onClose,
   onOpenProfile,
 }: SearchModalProps) {
+  const { t } = useCustomerI18n();
   const [query, setQuery] = useState('');
   const [players, setPlayers] = useState<Profile[]>([]);
   const [posts, setPosts] = useState<PostWithRelations[]>([]);
@@ -77,7 +79,7 @@ export function SearchModal({
                 e.currentTarget.blur();
               }
             }}
-            placeholder="Search players or posts..."
+            placeholder={t('searchPlaceholder')}
             className="flex-1 min-w-0 min-h-[40px] text-base sm:text-sm text-[#111827] placeholder:text-[#6B7280] focus:outline-none"
           />
           <button
@@ -93,15 +95,15 @@ export function SearchModal({
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
           {!query.trim() ? (
             <p className="text-sm text-[#6B7280] text-center py-8">
-              Search SOMPLAY players by username or browse community posts.
+              {t('searchEmptyPrompt')}
             </p>
           ) : loading ? (
             <p className="text-sm text-[#6B7280] text-center py-8">
-              Searching...
+              {t('searchLoading')}
             </p>
           ) : players.length === 0 && posts.length === 0 ? (
             <p className="text-sm text-[#6B7280] text-center py-8">
-              No matching players or posts found.
+              {t('searchNoMatches')}
             </p>
           ) : (
             <>

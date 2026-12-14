@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, RefreshCw, Settings2, User } from 'lucide-react';
 import { TrainingAttributeIcon } from '../components/TrainingAttributeIcon';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   getTrainingPlayerById,
@@ -155,6 +156,7 @@ export function PlayerDetailPage({
   onOpenAdmin,
 }: PlayerDetailPageProps) {
   const { isTrainingStaff } = useAuth();
+  const { t } = useCustomerI18n();
   const [player, setPlayer] = useState<TrainingPlayerWithAttributes | null>(
     null
   );
@@ -179,13 +181,13 @@ export function PlayerDetailPage({
         setIsLandscapeImage(false);
       } catch (err) {
         setError(
-          toReadableTrainingError(err, 'Unable to load player details.')
+          toReadableTrainingError(err, t('trainingDetailLoadFailed'))
         );
       } finally {
         setLoading(false);
       }
     },
-    [playerId]
+    [playerId, t]
   );
 
   useEffect(() => {

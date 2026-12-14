@@ -20,6 +20,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { CopyValueButton } from './CopyValueButton';
+import { useDashboardI18n } from '../../context/LanguageContext';
+import type { DashboardMessageKey } from '../../i18n/dashboard';
 import {
   createCoalescedAsyncRunner,
   subscribeToRealtimeCatchUp,
@@ -144,150 +146,173 @@ function synthesizeShippingRowFromDetail(
 
 const BUCKET_TABS: Array<{
   id: ShippingQueueBucket;
-  label: string;
-  description: string;
+  labelKey: DashboardMessageKey;
+  descriptionKey: DashboardMessageKey;
 }> = [
-  { id: 'active', label: 'Active Queue', description: 'FIFO oldest first' },
-  { id: 'frozen', label: 'Frozen', description: 'Held by staff' },
+  {
+    id: 'active',
+    labelKey: 'shipBucketActive',
+    descriptionKey: 'shipBucketActiveShortDesc',
+  },
+  {
+    id: 'frozen',
+    labelKey: 'shipBucketFrozen',
+    descriptionKey: 'shipBucketFrozenShortDesc',
+  },
   {
     id: 'incomplete',
-    label: 'Incomplete',
-    description: 'Pending customer info',
+    labelKey: 'shipBucketIncomplete',
+    descriptionKey: 'shipBucketIncompleteShortDesc',
   },
-  { id: 'support', label: 'Support', description: 'Escalated cases' },
-  { id: 'closed', label: 'Closed', description: 'Completed & refunded' },
+  {
+    id: 'support',
+    labelKey: 'shipBucketSupport',
+    descriptionKey: 'shipBucketSupportShortDesc',
+  },
+  {
+    id: 'closed',
+    labelKey: 'shipBucketClosed',
+    descriptionKey: 'shipBucketClosedShortDesc',
+  },
 ];
 
 const STATUS_META: Record<
   ShippingOrderStatus,
-  { label: string; textClass: string }
+  { labelKey: DashboardMessageKey; textClass: string }
 > = {
   queued_for_shipping: {
-    label: 'Queued for Shipping',
+    labelKey: 'shpStatusQueued',
     textClass: 'text-[#111827]',
   },
   awaiting_account_email: {
-    label: 'Awaiting Account Email',
+    labelKey: 'shpStatusAwaitingEmail',
     textClass: 'text-amber-700',
   },
   verifying_account_email: {
-    label: 'Verifying Account Email',
+    labelKey: 'shpStatusVerifyingEmail',
     textClass: 'text-blue-700',
   },
   email_not_verified: {
-    label: 'Email Not Verified',
+    labelKey: 'shpStatusEmailNotVerified',
     textClass: 'text-[#B91C1C]',
   },
   awaiting_verification_code: {
-    label: 'Awaiting Verification Code',
+    labelKey: 'shpStatusAwaitingCode',
     textClass: 'text-amber-700',
   },
   verifying_code: {
-    label: 'Verifying Code',
+    labelKey: 'shpStatusVerifyingCode',
     textClass: 'text-blue-700',
   },
   code_not_verified: {
-    label: 'Code Not Verified',
+    labelKey: 'shpStatusCodeNotVerified',
     textClass: 'text-[#B91C1C]',
   },
   topup_in_progress: {
-    label: 'Top-Up in Progress',
+    labelKey: 'shpStatusTopup',
     textClass: 'text-emerald-700',
   },
   completed: {
-    label: 'Completed',
+    labelKey: 'shpStatusCompleted',
     textClass: 'text-emerald-700',
   },
   frozen_by_staff: {
-    label: 'Frozen by Staff',
+    labelKey: 'shpStatusFrozen',
     textClass: 'text-amber-700',
   },
   incomplete_order: {
-    label: 'Incomplete Order',
+    labelKey: 'shpStatusIncomplete',
     textClass: 'text-amber-700',
   },
   escalated_to_support: {
-    label: 'Escalated to Support',
+    labelKey: 'shpStatusEscalated',
     textClass: 'text-[#B91C1C]',
   },
   refund_pending: {
-    label: 'Refund Pending',
+    labelKey: 'shpStatusRefundPending',
     textClass: 'text-amber-700',
   },
   refunded: {
-    label: 'Refunded',
+    labelKey: 'shpStatusRefunded',
     textClass: 'text-[#6B7280]',
   },
   refund_rejected: {
-    label: 'Refund Rejected',
+    labelKey: 'shpStatusRefundRejected',
     textClass: 'text-[#B91C1C]',
   },
 };
 
-const EMAIL_STATUS_LABELS: Record<EmailVerificationStatus, string> = {
-  not_submitted: 'Not Submitted',
-  pending_employee_check: 'Pending Review',
-  verified_successfully: 'Verified',
-  not_verified: 'Not Verified',
+const EMAIL_STATUS_LABEL_KEYS: Record<
+  EmailVerificationStatus,
+  DashboardMessageKey
+> = {
+  not_submitted: 'shpEmailNotSubmitted',
+  pending_employee_check: 'shipEmailPendingReview',
+  verified_successfully: 'shipEmailVerified',
+  not_verified: 'shpEmailNotVerified',
 };
 
-const PASS_STATUS_LABELS: Record<QueuePassStatus, string> = {
-  none: 'Normal FIFO',
-  passed_once: 'Passed Once',
-  new_number_requested: 'New Number Requested',
-  passed_again: 'Passed Again',
-  resolved: 'Requeued & Resolved',
+const PASS_STATUS_LABEL_KEYS: Record<QueuePassStatus, DashboardMessageKey> = {
+  none: 'shpPassNormalFifo',
+  passed_once: 'shipPassOnce',
+  new_number_requested: 'shpPassNewNumReq',
+  passed_again: 'shipPassAgain',
+  resolved: 'shpPassRequeuedResolved',
 };
 
-const CORRECTION_PHASE_LABELS: Record<CorrectionPhase, string> = {
-  none: 'None',
-  initial_hidden_20s: 'Initial Delay (20s)',
-  window_1_60s: 'Correction Window 1 (60s)',
-  window_2_60s: 'Correction Window 2 (60s)',
-  final_window_30s: 'Final Correction Window (30s)',
-  expired_awaiting_staff: 'Timer Expired · Awaiting Staff Decision',
-};
+const CORRECTION_PHASE_LABEL_KEYS: Record<CorrectionPhase, DashboardMessageKey> =
+  {
+    none: 'none',
+    initial_hidden_20s: 'shpPhaseInitial20s',
+    window_1_60s: 'shpPhaseWindow1',
+    window_2_60s: 'shpPhaseWindow2',
+    final_window_30s: 'shpPhaseFinal30s',
+    expired_awaiting_staff: 'shpPhaseExpiredAwaiting',
+  };
 
 const CODE_RESULT_META: Record<
   CodeAttemptVerificationResult,
-  { label: string; textClass: string }
+  { labelKey: DashboardMessageKey; textClass: string }
 > = {
   pending_employee_review: {
-    label: 'Pending Review',
+    labelKey: 'shipCodeResultPending',
     textClass: 'text-blue-700',
   },
   verified_successfully: {
-    label: 'Verified Successfully',
+    labelKey: 'legBtnVerifiedSuccess',
     textClass: 'text-emerald-700',
   },
   not_verified: {
-    label: 'Not Verified',
+    labelKey: 'legBtnNotVerified',
     textClass: 'text-[#B91C1C]',
   },
   rejected_expired: {
-    label: 'Rejected (Expired)',
+    labelKey: 'shpCodeRejectedExpired',
     textClass: 'text-[#B91C1C]',
   },
 };
 
 const RESUME_STATUS_OPTIONS: Array<{
   value: '' | ResumeTargetShippingStatus;
-  label: string;
+  labelKey: DashboardMessageKey;
 }> = [
-  { value: '', label: 'Auto (Based on verification progress)' },
-  { value: 'queued_for_shipping', label: 'Queued for Shipping' },
-  { value: 'awaiting_account_email', label: 'Awaiting Account Email' },
-  { value: 'awaiting_verification_code', label: 'Awaiting Verification Code' },
-  { value: 'topup_in_progress', label: 'Top-Up in Progress' },
+  { value: '', labelKey: 'shpResumeAutoFull' },
+  { value: 'queued_for_shipping', labelKey: 'shpStatusQueued' },
+  { value: 'awaiting_account_email', labelKey: 'shpStatusAwaitingEmail' },
+  { value: 'awaiting_verification_code', labelKey: 'shpStatusAwaitingCode' },
+  { value: 'topup_in_progress', labelKey: 'shpStatusTopup' },
 ];
 
 type QueueFocusFilter = 'all' | 'needs_staff' | 'waiting_customer' | 'mine';
 
-const FOCUS_FILTERS: Array<{ id: QueueFocusFilter; label: string }> = [
-  { id: 'all', label: 'All in Bucket' },
-  { id: 'needs_staff', label: 'Needs Staff Action' },
-  { id: 'waiting_customer', label: 'Waiting Customer / Timer' },
-  { id: 'mine', label: 'Locked by Me' },
+const FOCUS_FILTERS: Array<{
+  id: QueueFocusFilter;
+  labelKey: DashboardMessageKey;
+}> = [
+  { id: 'all', labelKey: 'shpFilterAllBucket' },
+  { id: 'needs_staff', labelKey: 'shpFilterNeedsStaff' },
+  { id: 'waiting_customer', labelKey: 'shpFilterWaitingCustomer' },
+  { id: 'mine', labelKey: 'shpFilterMine' },
 ];
 
 interface StaffCorrectionTimerTextProps {
@@ -307,6 +332,7 @@ const StaffCorrectionTimerText = memo(function StaffCorrectionTimerText({
   timerExpiredFlag,
   variant,
 }: StaffCorrectionTimerTextProps) {
+  const { td } = useDashboardI18n();
   const [tickNowMs, setTickNowMs] = useState(() => Date.now());
 
   const expiresAtMs = correctionPhaseExpiresAt
@@ -366,12 +392,12 @@ const StaffCorrectionTimerText = memo(function StaffCorrectionTimerText({
               : 'text-[#6B7280]'
         }`}
       >
-        {CORRECTION_PHASE_LABELS[timerState.phase]}
+        {td(CORRECTION_PHASE_LABEL_KEYS[timerState.phase])}
         {timerState.isWaitingForCustomer &&
           timerState.remainingSeconds !== null &&
           !timerState.isExpired &&
-          ` · ${timerState.remainingSeconds}s left`}
-        {timerState.isExpired && ' · EXPIRED'}
+          td('shpTimerSecLeft', { sec: timerState.remainingSeconds })}
+        {timerState.isExpired && td('shpTimerExpiredCap')}
       </p>
     );
   }
@@ -379,13 +405,16 @@ const StaffCorrectionTimerText = memo(function StaffCorrectionTimerText({
   return (
     <p className="text-[11px] text-[#6B7280] tabular-nums">
       {timerState.phase === 'none'
-        ? 'No active correction timer'
-        : CORRECTION_PHASE_LABELS[timerState.phase]}
+        ? td('shpNoActiveTimer')
+        : td(CORRECTION_PHASE_LABEL_KEYS[timerState.phase])}
       {timerState.isWaitingForCustomer &&
         timerState.remainingSeconds !== null &&
         !timerState.isExpired &&
-        ` · ${timerState.remainingSeconds}s / ${timerState.phaseDurationSeconds ?? ''}s left`}
-      {timerState.isExpired && ' · Synced Expired'}
+        td('shpTimerRemOfTotal', {
+          rem: timerState.remainingSeconds,
+          dur: timerState.phaseDurationSeconds ?? '',
+        })}
+      {timerState.isExpired && td('shpTimerSyncedExpired')}
     </p>
   );
 });
@@ -406,6 +435,10 @@ export function ShippingOrdersPanel({
   focusTarget = null,
   onQueueMutated,
 }: ShippingOrdersPanelProps) {
+  const { dir, locale, td } = useDashboardI18n();
+  const tdRef = useRef(td);
+  tdRef.current = td;
+
   const caps = useMemo(
     () => getShippingCapabilities(isAdmin, permissions),
     [isAdmin, permissions]
@@ -527,15 +560,16 @@ export function ShippingOrdersPanel({
 
   const formatAssignedEmployee = useCallback(
     (assignedId: string | null) => {
-      if (!assignedId) return 'Unassigned';
+      if (!assignedId) return td('unassigned');
       if (currentUserId && assignedId === currentUserId) {
-        return 'You (Locked)';
+        return td('shpYouLocked');
       }
       return (
-        employeeNameById.get(assignedId) ?? `Staff (${assignedId.slice(0, 8)})`
+        employeeNameById.get(assignedId) ??
+        td('supportStaffId', { id: assignedId.slice(0, 8) })
       );
     },
-    [currentUserId, employeeNameById]
+    [currentUserId, employeeNameById, td]
   );
 
   const loadQueueRaw = useCallback(
@@ -625,7 +659,7 @@ export function ShippingOrdersPanel({
         }
       } catch (err) {
         setError(
-          toReadableShippingError(err, 'Unable to load Shipping Orders queue.')
+          toReadableShippingError(err, tdRef.current('shpErrUnableLoad'))
         );
       } finally {
         setLoading(false);
@@ -660,7 +694,7 @@ export function ShippingOrdersPanel({
           setDetailError(
             toReadableShippingError(
               err,
-              'Unable to load shipping order details.'
+              tdRef.current('shpErrUnableLoadDetail')
             )
           );
         }
@@ -1097,9 +1131,7 @@ export function ShippingOrdersPanel({
       }
       await onQueueMutated?.();
     } catch (err) {
-      setError(
-        toReadableShippingError(err, 'Unable to complete shipping action.')
-      );
+      setError(toReadableShippingError(err, td('shpErrUnableAction')));
     } finally {
       inFlightOrdersRef.current.delete(orderId);
       setBusyOrderId(null);
@@ -1222,25 +1254,28 @@ export function ShippingOrdersPanel({
 
   if (!caps.canViewQueue) {
     return (
-      <div className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center space-y-2">
+      <div
+        dir={dir}
+        className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center space-y-2"
+      >
         <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
         <h2 className="font-display text-sm font-bold text-[#111827]">
-          Shipping Queue Permission Required
+          {td('shpPermReqTitle')}
         </h2>
         <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
-          Your staff account needs at least one of{' '}
-          <span className="font-mono font-semibold text-[#111827]">
+          {td('shpPermReqPart1')}
+          <span dir="ltr" className="font-mono font-semibold text-[#111827]">
             can_handle_shipping
           </span>
-          ,{' '}
-          <span className="font-mono font-semibold text-[#111827]">
+          {td('shpPermReqPart2')}
+          <span dir="ltr" className="font-mono font-semibold text-[#111827]">
             can_verify_email
           </span>
-          , or{' '}
-          <span className="font-mono font-semibold text-[#111827]">
+          {td('shpPermReqPart3')}
+          <span dir="ltr" className="font-mono font-semibold text-[#111827]">
             can_verify_code
-          </span>{' '}
-          enabled by an administrator.
+          </span>
+          {td('shpPermReqPart4')}
         </p>
       </div>
     );
@@ -1252,15 +1287,15 @@ export function ShippingOrdersPanel({
   if (effectiveSelectedOrderId !== null) {
     if (!selectedRow) {
       return (
-        <div className="space-y-4">
+        <div dir={dir} className="space-y-4">
           <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => closeOrderDetail()}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Shipping Queue</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('shpBackToQueueBtn')}</span>
             </button>
 
             <button
@@ -1277,7 +1312,7 @@ export function ShippingOrdersPanel({
                   loading || refreshing || detailLoading ? 'animate-spin' : ''
                 }`}
               />
-              <span>Refresh</span>
+              <span>{td('refresh')}</span>
             </button>
           </div>
 
@@ -1294,7 +1329,7 @@ export function ShippingOrdersPanel({
             <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center space-y-2">
               <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
               <p className="text-xs text-[#6B7280]">
-                Loading shipping order {effectiveSelectedOrderId}...
+                {td('shpLoadingId', { id: effectiveSelectedOrderId })}
               </p>
             </div>
           ) : (
@@ -1302,14 +1337,17 @@ export function ShippingOrdersPanel({
               <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
               <div className="space-y-1">
                 <h2 className="font-display text-sm font-bold text-[#111827]">
-                  Shipping Order Not Available
+                  {td('shpNotAvailableTitle')}
                 </h2>
                 <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-                  Shipping order{' '}
-                  <span className="font-mono font-semibold text-[#111827]">
+                  {td('shpNotAvailablePrefix')}
+                  <span
+                    dir="ltr"
+                    className="font-mono font-semibold text-[#111827]"
+                  >
                     {effectiveSelectedOrderId}
-                  </span>{' '}
-                  was not found or is no longer accessible.
+                  </span>
+                  {td('shpNotAvailableSuffix')}
                 </p>
               </div>
               <button
@@ -1317,8 +1355,8 @@ export function ShippingOrdersPanel({
                 onClick={() => closeOrderDetail()}
                 className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Shipping Queue</span>
+                <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                <span>{td('shpBackToQueueBtn')}</span>
               </button>
             </div>
           )}
@@ -1328,6 +1366,7 @@ export function ShippingOrdersPanel({
 
     const row = selectedRow;
     const statusMeta = STATUS_META[row.status];
+    const statusLabel = td(statusMeta.labelKey);
     const isBusy = busyOrderId === row.id;
     const isLockedByOther = Boolean(
       row.assigned_employee_id && row.assigned_employee_id !== currentUserId
@@ -1344,8 +1383,20 @@ export function ShippingOrdersPanel({
     const rowBucketMeta =
       BUCKET_TABS.find((t) => t.id === row.queue_bucket) ?? currentBucketMeta;
 
+    const currentWindowDisplay = verifFlow.isCodeVerified
+      ? td('shipCodeResultVerified')
+      : verifFlow.isThreeAttemptsExhausted
+        ? td('shpExhaustedCount', {
+            used: STAFF_MAX_CODE_ATTEMPTS,
+            max: STAFF_MAX_CODE_ATTEMPTS,
+          })
+        : `${td('shpAttemptLabel', { num: verifFlow.activeAttempt })} · ${
+            verifFlow.stages.find((s) => s.attempt === verifFlow.activeAttempt)
+              ?.durationLabel ?? '5:00'
+          }`;
+
     return (
-      <div className="space-y-4">
+      <div dir={dir} className="space-y-4">
         {/* Dedicated Full-Page Shipping Request Top Bar */}
         <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
@@ -1354,28 +1405,37 @@ export function ShippingOrdersPanel({
               onClick={() => closeOrderDetail()}
               className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-bold text-[#111827] inline-flex items-center gap-2 whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Shipping Queue</span>
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <span>{td('shpBackToQueueBtn')}</span>
             </button>
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 {row.queue_bucket === 'active' && row.queue_position !== null && (
-                  <span className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums">
-                    FIFO #{row.queue_position}
+                  <span
+                    dir="ltr"
+                    className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums"
+                  >
+                    {td('payFifoBadge', { pos: row.queue_position })}
                   </span>
                 )}
-                <span className="font-mono text-xs font-bold text-[#111827] tabular-nums">
+                <span
+                  dir="ltr"
+                  className="font-mono text-xs font-bold text-[#111827] tabular-nums"
+                >
                   {row.id}
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-[#4B5563] tabular-nums">
-                  Daily #{row.daily_order_number} ({row.daily_order_date})
+                  {td('shpDailyNumberDate', {
+                    num: row.daily_order_number,
+                    date: row.daily_order_date,
+                  })}
                 </span>
                 <span className={`text-xs font-bold ${statusMeta.textClass}`}>
-                  {statusMeta.label}
+                  {statusLabel}
                 </span>
                 <span className="px-2 py-0.5 rounded bg-[#F3F4F6] text-[10px] font-semibold text-[#374151]">
-                  {rowBucketMeta.label}
+                  {td(rowBucketMeta.labelKey)}
                 </span>
               </div>
               <h2 className="font-display text-base font-bold text-[#111827] truncate mt-0.5">
@@ -1397,13 +1457,13 @@ export function ShippingOrdersPanel({
                         shippingOrderId: row.id,
                         action: 'exit',
                       });
-                      return `Exited ${row.id}. You can claim any other order immediately.`;
+                      return td('shpNoticeExitedImmediate', { id: row.id });
                     })
                   }
                   className="min-h-[40px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Unlock className="w-3.5 h-3.5" />
-                  <span>Exit Lock</span>
+                  <span>{td('shipExitLock')}</span>
                 </button>
               )}
 
@@ -1421,7 +1481,7 @@ export function ShippingOrdersPanel({
                   loading || refreshing || detailLoading ? 'animate-spin' : ''
                 }`}
               />
-              <span>Refresh</span>
+              <span>{td('refresh')}</span>
             </button>
           </div>
         </div>
@@ -1449,16 +1509,22 @@ export function ShippingOrdersPanel({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#6B7280]">
               <span className="font-mono font-semibold text-[#111827] tabular-nums">
-                Daily #{row.daily_order_number} ({row.daily_order_date})
+                {td('shpDailyNumberDate', {
+                  num: row.daily_order_number,
+                  date: row.daily_order_date,
+                })}
               </span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono">{row.payment_request_id}</span>
+              <span dir="ltr" className="font-mono">
+                {row.payment_request_id}
+              </span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">
-                Queue Entered{' '}
-                {row.queue_entered_at
-                  ? new Date(row.queue_entered_at).toLocaleString()
-                  : row.daily_order_date}
+                {td('shipQueueEnteredLabel', {
+                  dt: row.queue_entered_at
+                    ? new Date(row.queue_entered_at).toLocaleString(locale)
+                    : row.daily_order_date,
+                })}
               </span>
             </div>
           </div>
@@ -1466,7 +1532,9 @@ export function ShippingOrdersPanel({
           {/* Key Operational Summary Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs bg-[#FAFAFB] rounded-xl border border-black/[0.06] p-3">
             <div>
-              <p className="text-[11px] text-[#6B7280]">Assigned Employee</p>
+              <p className="text-[11px] text-[#6B7280]">
+                {td('shipAssignedEmployeeLabel')}
+              </p>
               <p className="font-semibold text-[#111827] mt-0.5 inline-flex items-center gap-1.5">
                 {row.assigned_employee_id ? (
                   <Lock className="w-3.5 h-3.5 text-[#D90429]" />
@@ -1478,15 +1546,17 @@ export function ShippingOrdersPanel({
             </div>
 
             <div>
-              <p className="text-[11px] text-[#6B7280]">Email Verification</p>
+              <p className="text-[11px] text-[#6B7280]">
+                {td('shipEmailVerifLabel')}
+              </p>
               <p className="font-semibold text-[#111827] mt-0.5">
-                {EMAIL_STATUS_LABELS[row.email_verification_status]}
+                {td(EMAIL_STATUS_LABEL_KEYS[row.email_verification_status])}
               </p>
             </div>
 
             <div>
               <p className="text-[11px] text-[#6B7280]">
-                Code Sequence (5m · 5m · 2m)
+                {td('shipCodeSeqLabel')}
               </p>
               <p
                 className={`font-semibold mt-0.5 tabular-nums ${
@@ -1498,25 +1568,34 @@ export function ShippingOrdersPanel({
                 }`}
               >
                 {verifFlow.isThreeAttemptsExhausted
-                  ? `3/${STAFF_MAX_CODE_ATTEMPTS} Failed · Exhausted`
+                  ? td('shpCodeSeqExhausted', { max: STAFF_MAX_CODE_ATTEMPTS })
                   : verifFlow.isCodeVerified
-                    ? `Verified · Attempt ${verifFlow.activeAttempt}/${STAFF_MAX_CODE_ATTEMPTS}`
-                    : `Attempt ${verifFlow.activeAttempt}/${STAFF_MAX_CODE_ATTEMPTS} · ${verifFlow.currentWindowLabel}`}
+                    ? td('shpCodeSeqVerified', {
+                        attempt: verifFlow.activeAttempt,
+                        max: STAFF_MAX_CODE_ATTEMPTS,
+                      })
+                    : td('shpCodeSeqAttempt', {
+                        attempt: verifFlow.activeAttempt,
+                        max: STAFF_MAX_CODE_ATTEMPTS,
+                        window: currentWindowDisplay,
+                      })}
               </p>
               <p className="text-[11px] text-[#6B7280] tabular-nums">
-                DB Round {codeSummary.activeRound}/3 ·{' '}
-                {codeSummary.totalAttemptsUsed} total logged
+                {td('shpDbRoundSummary', {
+                  round: codeSummary.activeRound,
+                  used: codeSummary.totalAttemptsUsed,
+                })}
               </p>
             </div>
 
             <div>
               <p className="text-[11px] text-[#6B7280]">
-                Queue Pass &amp; Correction Timer
+                {td('shpQueuePassTimerLabel')}
               </p>
               <p className="font-semibold text-[#111827] mt-0.5 tabular-nums">
                 {row.queue_pass_count > 0
-                  ? `${PASS_STATUS_LABELS[row.queue_pass_status]} (${row.queue_pass_count}x)`
-                  : 'No Queue Pass'}
+                  ? `${td(PASS_STATUS_LABEL_KEYS[row.queue_pass_status])} (${row.queue_pass_count}x)`
+                  : td('shpNoQueuePass')}
               </p>
               <StaffCorrectionTimerText
                 status={row.status}
@@ -1538,13 +1617,10 @@ export function ShippingOrdersPanel({
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <p className="font-bold">
-                  Correction Timer Expired (170s cycle · Status held at{' '}
-                  {statusMeta.label})
+                  {td('shipTimerExpiredHeadline', { status: statusLabel })}
                 </p>
                 <p className="text-[11px] leading-relaxed">
-                  Order will NOT auto-move. Late verification actions are
-                  blocked. Open the next correction window or choose Move to
-                  Incomplete / Frozen / Support / Exit Lock.
+                  {td('shipTimerExpiredDesc')}
                 </p>
               </div>
             </div>
@@ -1553,7 +1629,7 @@ export function ShippingOrdersPanel({
           {detailLoading ? (
             <div className="py-6 text-xs text-[#6B7280] flex items-center justify-center gap-2">
               <RefreshCw className="w-4 h-4 animate-spin text-[#D90429]" />
-              <span>Loading scoped customer &amp; verification details...</span>
+              <span>{td('shpLoadingScopedDetail')}</span>
             </div>
           ) : detailError ? (
             <div
@@ -1624,7 +1700,9 @@ export function ShippingOrdersPanel({
                     {matchedProduct?.coin_amount !== null &&
                       matchedProduct?.coin_amount !== undefined && (
                         <span className="px-2 py-0.5 rounded bg-white border border-black/[0.08] text-[10px] font-bold text-[#111827] tabular-nums">
-                          {matchedProduct.coin_amount.toLocaleString()} Coins
+                          {td('shpCoinsCountBadge', {
+                            count: matchedProduct.coin_amount.toLocaleString(locale),
+                          })}
                         </span>
                       )}
                   </div>
@@ -1635,18 +1713,18 @@ export function ShippingOrdersPanel({
                   )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#6B7280]">
                     <span>
-                      Price:{' '}
-                      <strong className="text-[#111827] tabular-nums">
+                      {td('shpPriceLabel')}{' '}
+                      <strong dir="ltr" className="text-[#111827] tabular-nums">
                         {detail.payment_summary.expected_price !== null
                           ? formatUsdPrice(detail.payment_summary.expected_price)
                           : row.expected_price !== null
                             ? formatUsdPrice(row.expected_price)
-                            : 'Restricted'}
+                            : td('restricted')}
                       </strong>
                     </span>
                     <span>·</span>
                     <span>
-                      Wallet:{' '}
+                      {td('shpWalletLabel')}{' '}
                       <strong className="text-[#111827]">
                         {resolvedWalletName}
                       </strong>
@@ -1661,16 +1739,25 @@ export function ShippingOrdersPanel({
                 <div className="rounded-xl border border-red-200 bg-red-50/40 p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wide text-[#991B1B]">
-                      Customer Email ({EMAIL_STATUS_LABELS[detail.shipping_order.email_verification_status]})
+                      {td('shpCustomerEmailTitle', {
+                        status: td(
+                          EMAIL_STATUS_LABEL_KEYS[
+                            detail.shipping_order.email_verification_status
+                          ]
+                        ),
+                      })}
                     </span>
                     <CopyValueButton
                       value={detail.shipping_order.customer_email}
-                      label="Customer Email"
+                      label={td('shpCopyEmailLabel')}
                     />
                   </div>
-                  <p className="font-mono text-sm sm:text-base font-bold text-[#D90429] break-all select-all">
+                  <p
+                    dir={detail.shipping_order.customer_email ? 'ltr' : undefined}
+                    className="font-mono text-sm sm:text-base font-bold text-[#D90429] break-all select-all"
+                  >
                     {detail.shipping_order.customer_email ??
-                      'Not submitted by customer yet'}
+                      td('shpEmailNotSubmittedYet')}
                   </p>
                 </div>
 
@@ -1678,15 +1765,18 @@ export function ShippingOrdersPanel({
                 <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wide text-blue-900">
-                      Player ID
+                      {td('legPlayerIdLabel')}
                     </span>
                     <CopyValueButton
                       value={detail.shipping_order.player_id}
-                      label="Player ID"
+                      label={td('shpCopyPlayerIdLabel')}
                     />
                   </div>
-                  <p className="font-mono text-sm sm:text-base font-bold text-[#2563EB] break-all select-all">
-                    {detail.shipping_order.player_id ?? 'Not provided'}
+                  <p
+                    dir={detail.shipping_order.player_id ? 'ltr' : undefined}
+                    className="font-mono text-sm sm:text-base font-bold text-[#2563EB] break-all select-all"
+                  >
+                    {detail.shipping_order.player_id ?? td('shpNotProvided')}
                   </p>
                 </div>
 
@@ -1695,30 +1785,33 @@ export function ShippingOrdersPanel({
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-900">
-                        Latest Verification Code
+                        {td('shpLatestCodeCardLabel')}
                         {latestCodeAttempt
                           ? ` (#${latestCodeAttempt.global_attempt_number})`
                           : ''}
                       </span>
                       <CopyValueButton
                         value={latestCodeAttempt?.submitted_code}
-                        label="Latest Verification Code"
+                        label={td('shpCopyLatestCodeLabel')}
                       />
                     </div>
-                    <p className="font-mono text-base sm:text-lg font-extrabold tracking-wider text-[#16A34A] tabular-nums select-all">
+                    <p
+                      dir={latestCodeAttempt ? 'ltr' : undefined}
+                      className="font-mono text-base sm:text-lg font-extrabold tracking-wider text-[#16A34A] tabular-nums select-all"
+                    >
                       {latestCodeAttempt
                         ? latestCodeAttempt.submitted_code
-                        : 'No code submitted yet'}
+                        : td('shipNoCodeSubmitted')}
                     </p>
                     {latestCodeAttempt && (
                       <p
                         className={`text-[11px] font-semibold ${CODE_RESULT_META[latestCodeAttempt.verification_result].textClass}`}
                       >
-                        {
+                        {td(
                           CODE_RESULT_META[
                             latestCodeAttempt.verification_result
-                          ].label
-                        }
+                          ].labelKey
+                        )}
                       </p>
                     )}
                   </div>
@@ -1740,30 +1833,34 @@ export function ShippingOrdersPanel({
                           : 'text-[#6B7280]'
                       }`}
                     >
-                      Customer Payment Sender Number
+                      {td('shpCustomerPaySenderLabel')}
                     </span>
                     {caps.canViewPaymentPhone && (
                       <CopyValueButton
                         value={primarySenderPhone}
-                        label="Payment Sender Number"
+                        label={td('shpCopyPaySenderLabel')}
                       />
                     )}
                   </div>
                   {caps.canViewPaymentPhone ? (
                     <>
-                      <p className="font-mono text-sm sm:text-base font-bold text-[#7C3AED] tabular-nums select-all">
-                        {primarySenderPhone ?? 'Not recorded'}
+                      <p
+                        dir={primarySenderPhone ? 'ltr' : undefined}
+                        className="font-mono text-sm sm:text-base font-bold text-[#7C3AED] tabular-nums select-all"
+                      >
+                        {primarySenderPhone ?? td('refundNotRecorded')}
                       </p>
                       {claimedSenderPhone &&
                         verifiedSenderPhone &&
                         claimedSenderPhone !== verifiedSenderPhone && (
                           <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#4B5563]">
                             <span className="font-mono">
-                              Claimed: {claimedSenderPhone}
+                              {td('shpClaimedSenderPrefix')}
+                              <span dir="ltr">{claimedSenderPhone}</span>
                             </span>
                             <CopyValueButton
                               value={claimedSenderPhone}
-                              label="Claimed Sender Number"
+                              label={td('shpCopyClaimedSenderLabel')}
                               className="!min-h-[24px] !px-2 !text-[10px]"
                             />
                           </div>
@@ -1771,7 +1868,7 @@ export function ShippingOrdersPanel({
                     </>
                   ) : (
                     <p className="text-xs text-[#6B7280]">
-                      Restricted to Admin &amp; Payment Verification role
+                      {td('shpRestrictedPaySender')}
                     </p>
                   )}
                 </div>
@@ -1781,7 +1878,7 @@ export function ShippingOrdersPanel({
                 detail.shipping_order.staff_internal_note && (
                   <p className="text-xs text-[#374151]">
                     <span className="font-semibold text-[#6B7280]">
-                      Staff Internal Note:{' '}
+                      {td('shpStaffInternalNotePrefix')}
                     </span>
                     {detail.shipping_order.staff_internal_note}
                   </p>
@@ -1792,7 +1889,9 @@ export function ShippingOrdersPanel({
                 <div className="space-y-2.5 pt-2 border-t border-black/[0.06]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#111827]">
-                      Correction Cycle ({TOTAL_CORRECTION_CYCLE_SECONDS}s Total)
+                      {td('shpCorrectionCycleTitle', {
+                        sec: TOTAL_CORRECTION_CYCLE_SECONDS,
+                      })}
                     </p>
                     <StaffCorrectionTimerText
                       status={row.status}
@@ -1807,6 +1906,14 @@ export function ShippingOrdersPanel({
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
                     {CORRECTION_CYCLE_STAGES.map((stage, idx) => {
                       const activeStage = timerState.phase === stage.phase;
+                      const stageShortLabel =
+                        stage.phase === 'initial_hidden_20s'
+                          ? td('shpStageInitLabel')
+                          : stage.phase === 'window_1_60s'
+                            ? td('shpStageWin1Label')
+                            : stage.phase === 'window_2_60s'
+                              ? td('shpStageWin2Label')
+                              : td('shpStageFinalLabel');
                       return (
                         <div
                           key={stage.phase}
@@ -1819,12 +1926,12 @@ export function ShippingOrdersPanel({
                           }`}
                         >
                           <p className="font-bold tabular-nums">
-                            {idx + 1}. {stage.shortLabel}
+                            {idx + 1}. {stageShortLabel}
                           </p>
                           <p className="text-[10px] mt-0.5">
                             {stage.isHidden
-                              ? 'Hidden pre-window'
-                              : 'Customer visible'}
+                              ? td('shpStageHidden')
+                              : td('shpStageVisible')}
                           </p>
                         </div>
                       );
@@ -1838,10 +1945,10 @@ export function ShippingOrdersPanel({
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#111827]">
-                      Customer Verification Sequence (3 Attempts · 5m → 5m → 2m)
+                      {td('shpVerifSeqTitle')}
                     </p>
                     <p className="text-[11px] font-semibold text-[#374151] tabular-nums">
-                      {verifFlow.currentWindowLabel}
+                      {currentWindowDisplay}
                     </p>
                   </div>
 
@@ -1862,21 +1969,23 @@ export function ShippingOrdersPanel({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold">{stg.label}</span>
-                          <span className="font-mono font-bold">
+                          <span className="font-bold">
+                            {td('shpAttemptLabel', { num: stg.attempt })}
+                          </span>
+                          <span dir="ltr" className="font-mono font-bold">
                             {stg.durationLabel}
                           </span>
                         </div>
                         <p className="text-[10.5px] mt-0.5">
                           {stg.state === 'verified'
-                            ? 'Verified Successfully'
+                            ? td('legBtnVerifiedSuccess')
                             : stg.state === 'active_pending'
-                              ? 'Pending Staff Review'
+                              ? td('shpStagePendingReview')
                               : stg.state === 'active_waiting'
-                                ? 'Current Active Stage'
+                                ? td('shpStageCurrentActive')
                                 : stg.state === 'done_failed'
-                                  ? 'Not Verified'
-                                  : 'Upcoming Stage'}
+                                  ? td('legBtnNotVerified')
+                                  : td('shpStageUpcoming')}
                         </p>
                       </div>
                     ))}
@@ -1884,25 +1993,25 @@ export function ShippingOrdersPanel({
 
                   {verifFlow.isThreeAttemptsExhausted && (
                     <p className="text-xs font-bold text-[#B91C1C]">
-                      Verification Failed (3/3 attempts exhausted). Further code
-                      reviews are blocked in this cycle — awaiting customer
-                      recovery (New Queue / Refund / Help) or staff move to
-                      Incomplete / Frozen / Support.
+                      {td('shpVerifExhaustedBanner')}
                     </p>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/[0.05]">
                   <p className="text-xs font-bold text-[#111827]">
-                    Live DB Code Rounds (5 + 5 + 2 = 12)
+                    {td('shpLiveDbRoundsTitle')}
                   </p>
                   <p className="text-[11px] text-[#6B7280] tabular-nums">
-                    Round {codeSummary.activeRound}/3 ·{' '}
-                    {codeSummary.roundAttemptsUsed}/
-                    {codeSummary.roundMaxAttempts} used in round (
-                    {codeSummary.roundAttemptsRemaining} left) ·{' '}
-                    {codeSummary.totalAttemptsUsed}/{TOTAL_MAX_CODE_ATTEMPTS}{' '}
-                    total ({codeSummary.totalAttemptsRemaining} left)
+                    {td('shpLiveDbRoundsSummary', {
+                      round: codeSummary.activeRound,
+                      used: codeSummary.roundAttemptsUsed,
+                      max: codeSummary.roundMaxAttempts,
+                      left: codeSummary.roundAttemptsRemaining,
+                      totalUsed: codeSummary.totalAttemptsUsed,
+                      totalMax: TOTAL_MAX_CODE_ATTEMPTS,
+                      totalLeft: codeSummary.totalAttemptsRemaining,
+                    })}
                   </p>
                 </div>
 
@@ -1936,10 +2045,15 @@ export function ShippingOrdersPanel({
                               : 'border-black/[0.06] bg-white text-[#6B7280]'
                         }`}
                       >
-                        <p className="font-bold">Round {rnd}</p>
+                        <p className="font-bold">
+                          {td('shpRoundNum', { rnd })}
+                        </p>
                         <p className="mt-0.5">
-                          {rndUsed}/{rndMax} used · {Math.max(0, rndMax - rndUsed)}{' '}
-                          left
+                          {td('shpRoundUsedLeft', {
+                            used: rndUsed,
+                            max: rndMax,
+                            left: Math.max(0, rndMax - rndUsed),
+                          })}
                         </p>
                       </div>
                     );
@@ -1948,34 +2062,32 @@ export function ShippingOrdersPanel({
 
                 {codeSummary.all12AttemptsExhausted && (
                   <p className="text-xs font-bold text-[#B91C1C]">
-                    All 12 legacy DB verification code attempts (5 + 5 + 2) are
-                    exhausted. Move to Incomplete, Frozen, or Escalate to
-                    Support.
+                    {td('shpAll12Exhausted')}
                   </p>
                 )}
 
                 {caps.canVerifyCode &&
                   (detail.code_attempts.length === 0 ? (
                     <p className="text-xs text-[#6B7280]">
-                      No verification code submitted by customer yet.
+                      {td('shpNoCodeSubmittedYet')}
                     </p>
                   ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse">
+                      <table className="w-full text-start text-xs border-collapse">
                         <thead>
                           <tr className="border-b border-black/[0.08] text-[11px] text-[#6B7280]">
-                            <th className="py-1.5 pr-3 font-semibold">#</th>
-                            <th className="py-1.5 pr-3 font-semibold">
-                              In Round
+                            <th className="py-1.5 pe-3 font-semibold">#</th>
+                            <th className="py-1.5 pe-3 font-semibold">
+                              {td('shpColInRound')}
                             </th>
-                            <th className="py-1.5 pr-3 font-semibold">
-                              Submitted Code
+                            <th className="py-1.5 pe-3 font-semibold">
+                              {td('shpColSubmittedCode')}
                             </th>
-                            <th className="py-1.5 pr-3 font-semibold">
-                              Result
+                            <th className="py-1.5 pe-3 font-semibold">
+                              {td('shipColResult')}
                             </th>
                             <th className="py-1.5 font-semibold">
-                              Submitted At
+                              {td('shpColSubmittedAt')}
                             </th>
                           </tr>
                         </thead>
@@ -1985,33 +2097,38 @@ export function ShippingOrdersPanel({
                               CODE_RESULT_META[attempt.verification_result];
                             return (
                               <tr key={attempt.id}>
-                                <td className="py-2 pr-3 font-mono font-bold text-[#111827] tabular-nums">
+                                <td className="py-2 pe-3 font-mono font-bold text-[#111827] tabular-nums">
                                   #{attempt.global_attempt_number}
                                 </td>
-                                <td className="py-2 pr-3 font-mono text-[#374151] tabular-nums">
+                                <td className="py-2 pe-3 font-mono text-[#374151] tabular-nums">
                                   {attempt.attempt_number_in_round}
                                 </td>
-                                <td className="py-2 pr-3">
+                                <td className="py-2 pe-3">
                                   <div className="inline-flex items-center gap-2">
-                                    <span className="font-mono font-bold tabular-nums text-[#16A34A]">
+                                    <span
+                                      dir="ltr"
+                                      className="font-mono font-bold tabular-nums text-[#16A34A]"
+                                    >
                                       {attempt.submitted_code}
                                     </span>
                                     <CopyValueButton
                                       value={attempt.submitted_code}
-                                      label={`Code #${attempt.global_attempt_number}`}
+                                      label={td('shpCopyCodeNumberLabel', {
+                                        num: attempt.global_attempt_number,
+                                      })}
                                       className="!min-h-[24px] !px-2 !text-[10px]"
                                     />
                                   </div>
                                 </td>
                                 <td
-                                  className={`py-2 pr-3 font-semibold ${resMeta.textClass}`}
+                                  className={`py-2 pe-3 font-semibold ${resMeta.textClass}`}
                                 >
-                                  {resMeta.label}
+                                  {td(resMeta.labelKey)}
                                 </td>
                                 <td className="py-2 text-[#6B7280] tabular-nums whitespace-nowrap">
                                   {new Date(
                                     attempt.submitted_at
-                                  ).toLocaleString()}
+                                  ).toLocaleString(locale)}
                                 </td>
                               </tr>
                             );
@@ -2026,8 +2143,7 @@ export function ShippingOrdersPanel({
               {row.queue_bucket !== 'closed' && (
                 <div className="space-y-1.5 pt-2 border-t border-black/[0.06]">
                   <label className="block text-[11px] font-semibold text-[#374151]">
-                    Staff Action Note (recorded in audit / internal note when
-                    applicable)
+                    {td('shpActionNoteLabel')}
                   </label>
                   <input
                     type="text"
@@ -2040,7 +2156,7 @@ export function ShippingOrdersPanel({
                         e.currentTarget.blur();
                       }
                     }}
-                    placeholder="Optional note for verification, queue transition, or completion..."
+                    placeholder={td('shpActionNoteHintPlaceholder')}
                     className="w-full min-h-[42px] px-3.5 rounded-xl border border-black/[0.15] bg-white text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
                   />
                 </div>
@@ -2054,10 +2170,9 @@ export function ShippingOrdersPanel({
                     <p className="text-xs text-amber-700 font-semibold flex items-center gap-1.5">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
                       <span>
-                        Locked by{' '}
-                        {formatAssignedEmployee(row.assigned_employee_id)}. You
-                        can only reclaim it if that staff member is offline
-                        (&gt;45s heartbeat) or the 15m lock expired.
+                        {td('shpLockedOtherWarn', {
+                          name: formatAssignedEmployee(row.assigned_employee_id),
+                        })}
                       </span>
                     </p>
                   )}
@@ -2076,7 +2191,7 @@ export function ShippingOrdersPanel({
                                 shippingOrderId: row.id,
                                 action: 'claim',
                               });
-                              return `Claimed ${row.id}.`;
+                              return td('shpNoticeClaimedId', { id: row.id });
                             })
                           }
                           className="min-h-[44px] px-4 rounded-xl bg-[#111827] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
@@ -2084,8 +2199,8 @@ export function ShippingOrdersPanel({
                           <Lock className="w-4 h-4" />
                           <span>
                             {row.assigned_employee_id
-                              ? 'Reclaim Lock'
-                              : 'Claim Order'}
+                              ? td('shpBtnReclaimLock')
+                              : td('shpBtnClaimOrder')}
                           </span>
                         </button>
                       ) : (
@@ -2098,13 +2213,15 @@ export function ShippingOrdersPanel({
                                 shippingOrderId: row.id,
                                 action: 'exit',
                               });
-                              return `Released lock on ${row.id}.`;
+                              return td('shpNoticeReleasedLockId', {
+                                id: row.id,
+                              });
                             })
                           }
                           className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <Unlock className="w-4 h-4" />
-                          <span>Exit Lock</span>
+                          <span>{td('shipExitLock')}</span>
                         </button>
                       ))}
 
@@ -2118,13 +2235,13 @@ export function ShippingOrdersPanel({
                               shippingOrderId: row.id,
                               action: 'exit',
                             });
-                            return `Cleared lock on ${row.id}.`;
+                            return td('shpNoticeClearedLockId', { id: row.id });
                           })
                         }
                         className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-[#111827] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <Unlock className="w-4 h-4" />
-                        <span>Clear Employee Lock</span>
+                        <span>{td('shpBtnClearLock')}</span>
                       </button>
                     )}
 
@@ -2145,13 +2262,15 @@ export function ShippingOrdersPanel({
                                   decision: 'verified_successfully',
                                   note: actionNote,
                                 });
-                                return `Email verified for ${row.id} (Round 1 of 3 opened with 5 code attempts).`;
+                                return td('shpNoticeEmailVerifiedRound1', {
+                                  id: row.id,
+                                });
                               })
                             }
                             className="min-h-[44px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <MailCheck className="w-4 h-4" />
-                            <span>Verify Email</span>
+                            <span>{td('shipEmailVerifyAction')}</span>
                           </button>
                           <button
                             type="button"
@@ -2163,13 +2282,15 @@ export function ShippingOrdersPanel({
                                   decision: 'not_verified',
                                   note: actionNote,
                                 });
-                                return `Marked email not verified for ${row.id} (20s hidden correction delay started).`;
+                                return td('shpNoticeEmailNotVerified20s', {
+                                  id: row.id,
+                                });
                               })
                             }
                             className="min-h-[44px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-[#B91C1C] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <XCircle className="w-4 h-4" />
-                            <span>Email Not Verified</span>
+                            <span>{td('shpBtnEmailNotVerified')}</span>
                           </button>
                         </>
                       )}
@@ -2190,13 +2311,15 @@ export function ShippingOrdersPanel({
                                   decision: 'verified_successfully',
                                   note: actionNote,
                                 });
-                                return `Code verified for ${row.id}. Ready for top-up completion.`;
+                                return td('shpNoticeCodeVerifiedReady', {
+                                  id: row.id,
+                                });
                               })
                             }
                             className="min-h-[44px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <KeyRound className="w-4 h-4" />
-                            <span>Verify Code</span>
+                            <span>{td('shipCodeVerifyAction')}</span>
                           </button>
                           <button
                             type="button"
@@ -2208,13 +2331,15 @@ export function ShippingOrdersPanel({
                                   decision: 'not_verified',
                                   note: actionNote,
                                 });
-                                return `Marked verification code invalid for ${row.id}.`;
+                                return td('shpNoticeCodeInvalid', {
+                                  id: row.id,
+                                });
                               })
                             }
                             className="min-h-[44px] px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-[#B91C1C] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                           >
                             <XCircle className="w-4 h-4" />
-                            <span>Code Not Verified</span>
+                            <span>{td('shpBtnCodeNotVerified')}</span>
                           </button>
                         </>
                       )}
@@ -2224,8 +2349,7 @@ export function ShippingOrdersPanel({
                       row.status === 'verifying_code' &&
                       !verifFlow.canReviewPendingCode && (
                         <span className="text-xs font-bold text-[#B91C1C]">
-                          Blocked: 3-attempt code review limit reached in
-                          updated UI flow.
+                          {td('shpBlocked3AttemptLimit')}
                         </span>
                       )}
 
@@ -2247,17 +2371,26 @@ export function ShippingOrdersPanel({
                                 timerState.expiresAtMs !== null &&
                                 Date.now() >= timerState.expiresAtMs;
                               return hadExpiredWindow
-                                ? `Opened Code Round ${res.active_code_round} (${res.max_attempts} attempts) for ${row.id}. Start a new Correction Timer window so the customer can submit the new code.`
-                                : `Opened Code Round ${res.active_code_round} (${res.max_attempts} attempts) for ${row.id}. Customer can now submit a new code.`;
+                                ? td('shpNoticeOpenedRoundTimer', {
+                                    round: res.active_code_round,
+                                    max: res.max_attempts,
+                                    id: row.id,
+                                  })
+                                : td('shpNoticeOpenedRoundReady', {
+                                    round: res.active_code_round,
+                                    max: res.max_attempts,
+                                    id: row.id,
+                                  });
                             })
                           }
                           className="min-h-[44px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <KeyRound className="w-4 h-4" />
                           <span>
-                            Open Round {codeSummary.nextRoundNumber} (
-                            {codeSummary.nextRoundMaxAttempts} attempts · New
-                            Code)
+                            {td('shpBtnOpenRound', {
+                              round: codeSummary.nextRoundNumber,
+                              max: codeSummary.nextRoundMaxAttempts,
+                            })}
                           </span>
                         </button>
                       )}
@@ -2278,7 +2411,9 @@ export function ShippingOrdersPanel({
                                   shippingOrderId: row.id,
                                   note: actionNote,
                                 });
-                                return `Completed shipping order ${row.id} (moved to Closed).`;
+                                return td('shpNoticeCompletedClosed', {
+                                  id: row.id,
+                                });
                               },
                               true
                             )
@@ -2286,7 +2421,7 @@ export function ShippingOrdersPanel({
                           className="min-h-[44px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                         >
                           <PackageCheck className="w-4 h-4" />
-                          <span>Complete Top-Up Order</span>
+                          <span>{td('shpBtnCompleteTopup')}</span>
                         </button>
                       )}
 
@@ -2298,13 +2433,15 @@ export function ShippingOrdersPanel({
                         onClick={() =>
                           void runOrderMutation(row.id, async () => {
                             await flagExpiredCorrectionTimer(row.id);
-                            return `Flagged expired correction timer on ${row.id}.`;
+                            return td('shpNoticeFlaggedExpired', {
+                              id: row.id,
+                            });
                           })
                         }
                         className="min-h-[44px] px-4 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <Clock className="w-4 h-4" />
-                        <span>Sync Expired Flag</span>
+                        <span>{td('shpBtnSyncExpired')}</span>
                       </button>
                     )}
                   </div>
@@ -2332,8 +2469,8 @@ export function ShippingOrdersPanel({
                         return (
                           <div className="pt-2 border-t border-black/[0.06] text-xs text-[#6B7280]">
                             {row.correction_phase === 'expired_awaiting_staff'
-                              ? 'Correction timer ended (expired awaiting staff). Use Move to Incomplete, Move to Frozen, Escalate to Support, Open Next Round (if eligible), or Exit Lock.'
-                              : 'Final correction window (30s) reached. No further timer stages remain — wait for customer submission/expiry or move to Incomplete / Frozen / Support.'}
+                              ? td('shpTimerEndedHint')
+                              : td('shpFinalWindowHint')}
                           </div>
                         );
                       }
@@ -2341,7 +2478,7 @@ export function ShippingOrdersPanel({
                       return (
                         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/[0.06]">
                           <select
-                            aria-label="Correction timer phase"
+                            aria-label={td('shpTimerPhaseAria')}
                             value={effectiveWindowPhase}
                             disabled={activePhaseRunning || isBusy}
                             onChange={(e) =>
@@ -2353,7 +2490,7 @@ export function ShippingOrdersPanel({
                           >
                             {availablePhases.map((phase) => (
                               <option key={phase} value={phase}>
-                                {CORRECTION_PHASE_LABELS[phase]}
+                                {td(CORRECTION_PHASE_LABEL_KEYS[phase])}
                               </option>
                             ))}
                           </select>
@@ -2366,7 +2503,14 @@ export function ShippingOrdersPanel({
                                   shippingOrderId: row.id,
                                   phase: effectiveWindowPhase,
                                 });
-                                return `Started ${CORRECTION_PHASE_LABELS[effectiveWindowPhase]} on ${row.id}.`;
+                                return td('shpNoticeStartedPhase', {
+                                  phase: td(
+                                    CORRECTION_PHASE_LABEL_KEYS[
+                                      effectiveWindowPhase
+                                    ]
+                                  ),
+                                  id: row.id,
+                                });
                               })
                             }
                             className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
@@ -2374,8 +2518,8 @@ export function ShippingOrdersPanel({
                             <Clock className="w-4 h-4" />
                             <span>
                               {activePhaseRunning
-                                ? 'Wait for Current Timer to Finish'
-                                : 'Start Correction Timer'}
+                                ? td('shpBtnWaitTimer')
+                                : td('shpBtnStartTimer')}
                             </span>
                           </button>
                         </div>
@@ -2400,13 +2544,15 @@ export function ShippingOrdersPanel({
                                     action: 'mark_passed',
                                     note: actionNote,
                                   });
-                                  return `Marked ${row.id} as queue-passed.`;
+                                  return td('shipNoticeMarkedPassed', {
+                                    id: row.id,
+                                  });
                                 })
                               }
                               className="min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
                             >
                               <RotateCcw className="w-3.5 h-3.5" />
-                              <span>Mark Passed</span>
+                              <span>{td('shipMarkPassedBtn')}</span>
                             </button>
 
                             {(row.queue_pass_status === 'passed_once' ||
@@ -2422,13 +2568,15 @@ export function ShippingOrdersPanel({
                                       action: 'requeue_passed_to_end',
                                       note: actionNote,
                                     });
-                                    return `Requeued ${row.id} to end of Active FIFO.`;
+                                    return td('shipNoticeRequeued', {
+                                      id: row.id,
+                                    });
                                   })
                                 }
                                 className="min-h-[44px] px-3.5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Requeue Passed to End</span>
+                                <span>{td('shipRequeuePassedBtn')}</span>
                               </button>
                             )}
 
@@ -2444,14 +2592,16 @@ export function ShippingOrdersPanel({
                                       action: 'move_to_frozen',
                                       note: actionNote,
                                     });
-                                    return `Moved ${row.id} to Frozen queue (SHP ID & Daily # preserved).`;
+                                    return td('shipNoticeMovedFrozen', {
+                                      id: row.id,
+                                    });
                                   },
                                   true
                                 )
                               }
                               className="min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] disabled:opacity-50"
                             >
-                              Move to Frozen
+                              {td('shipMoveFrozenBtn')}
                             </button>
 
                             <button
@@ -2466,14 +2616,16 @@ export function ShippingOrdersPanel({
                                       action: 'move_to_incomplete',
                                       note: actionNote,
                                     });
-                                    return `Moved ${row.id} to Incomplete queue (SHP ID & Daily # preserved).`;
+                                    return td('shipNoticeMovedIncomplete', {
+                                      id: row.id,
+                                    });
                                   },
                                   true
                                 )
                               }
                               className="min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] disabled:opacity-50"
                             >
-                              Move to Incomplete
+                              {td('shipMoveIncompleteBtn')}
                             </button>
 
                             <button
@@ -2488,14 +2640,16 @@ export function ShippingOrdersPanel({
                                       action: 'escalate_to_support',
                                       note: actionNote,
                                     });
-                                    return `Escalated ${row.id} to Support queue.`;
+                                    return td('shipNoticeEscalated', {
+                                      id: row.id,
+                                    });
                                   },
                                   true
                                 )
                               }
                               className="min-h-[44px] px-3.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-bold text-[#B91C1C] disabled:opacity-50"
                             >
-                              Escalate to Support
+                              {td('shipEscalateSupportBtn')}
                             </button>
                           </>
                         )}
@@ -2550,7 +2704,7 @@ export function ShippingOrdersPanel({
                           return (
                             <div className="flex flex-wrap items-center gap-2 w-full">
                               <select
-                                aria-label="Resume target status"
+                                aria-label={td('shipResumeTargetAria')}
                                 value={effectiveResumeStatus}
                                 onChange={(e) =>
                                   setResumeTargetStatus(
@@ -2566,7 +2720,7 @@ export function ShippingOrdersPanel({
                                     key={opt.value || 'auto'}
                                     value={opt.value}
                                   >
-                                    {opt.label}
+                                    {td(opt.labelKey)}
                                   </option>
                                 ))}
                               </select>
@@ -2585,7 +2739,19 @@ export function ShippingOrdersPanel({
                                           effectiveResumeStatus || null,
                                         note: actionNote,
                                       });
-                                      return `Resumed ${res.shipping_order_id} (#${res.daily_order_number}) to end of Active FIFO Queue (${res.status}).`;
+                                      const resumedStatusLabel =
+                                        res.status in STATUS_META
+                                          ? td(
+                                              STATUS_META[
+                                                res.status as ShippingOrderStatus
+                                              ].labelKey
+                                            )
+                                          : res.status;
+                                      return td('shipNoticeResumed', {
+                                        id: res.shipping_order_id,
+                                        dailyNumber: res.daily_order_number,
+                                        status: resumedStatusLabel,
+                                      });
                                     },
                                     true
                                   )
@@ -2593,7 +2759,7 @@ export function ShippingOrdersPanel({
                                 className="min-h-[44px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                               >
                                 <Truck className="w-4 h-4" />
-                                <span>Resume to End of Active FIFO</span>
+                                <span>{td('shipResumeActiveBtn')}</span>
                               </button>
                             </div>
                           );
@@ -2606,7 +2772,7 @@ export function ShippingOrdersPanel({
             );
           })() : (
             <p className="text-xs text-[#6B7280]">
-              Shipping order details unavailable.
+              {td('shipDetailsUnavailable')}
             </p>
           )}
         </div>
@@ -2615,17 +2781,24 @@ export function ShippingOrdersPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div dir={dir} className="space-y-4">
       {/* Header, Bucket Tabs & Search */}
       <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-base font-bold text-[#111827]">
-              Shipping Orders Inbox
+              {td('shipQueueTitle')}
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-              {currentBucketMeta.label} · {currentBucketMeta.description} ·{' '}
-              {items.length} order{items.length === 1 ? '' : 's'} loaded
+              {td('shipInboxSubtitle', {
+                bucketLabel: td(currentBucketMeta.labelKey),
+                bucketDesc: td(currentBucketMeta.descriptionKey),
+                count: items.length,
+                orderWord:
+                  items.length === 1
+                    ? td('shipOrderWordSingular')
+                    : td('shipOrderWordPlural'),
+              })}
             </p>
           </div>
 
@@ -2640,7 +2813,7 @@ export function ShippingOrdersPanel({
                 loading || refreshing ? 'animate-spin' : ''
               }`}
             />
-            <span>Refresh Queue</span>
+            <span>{td('shipRefreshQueue')}</span>
           </button>
         </div>
 
@@ -2659,7 +2832,7 @@ export function ShippingOrdersPanel({
                     : 'bg-[#F9FAFB] text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                <span>{tab.label}</span>
+                <span>{td(tab.labelKey)}</span>
                 {active && (
                   <span className="tabular-nums text-white/90">
                     ({items.length})
@@ -2685,7 +2858,7 @@ export function ShippingOrdersPanel({
                     : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                <span>{flt.label}</span>
+                <span>{td(flt.labelKey)}</span>
                 <span
                   className={`tabular-nums ${
                     active ? 'text-white/85' : 'text-[#6B7280]'
@@ -2700,7 +2873,7 @@ export function ShippingOrdersPanel({
 
         {/* Search */}
         <div className="relative">
-          <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#6B7280] absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
             enterKeyHint="search"
@@ -2711,8 +2884,8 @@ export function ShippingOrdersPanel({
                 e.currentTarget.blur();
               }
             }}
-            placeholder="Search by SHP ID, PRQ ID, Daily Order #, product, platform, status, or employee..."
-            className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
+            placeholder={td('shipSearchPlaceholder')}
+            className="w-full min-h-[42px] ps-10 pe-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
           />
         </div>
       </div>
@@ -2751,12 +2924,14 @@ export function ShippingOrdersPanel({
           <div className="p-8 text-center space-y-2">
             <Truck className="w-8 h-8 text-[#9CA3AF] mx-auto" />
             <p className="font-display text-sm font-bold text-[#111827]">
-              No shipping orders in {currentBucketMeta.label}
+              {td('shipEmptyTitle', {
+                bucket: td(currentBucketMeta.labelKey),
+              })}
             </p>
             <p className="text-xs text-[#6B7280]">
               {searchQuery.trim()
-                ? 'Try clearing your search query or switching queue tabs.'
-                : 'Approved payment requests enter the Active Queue automatically in FIFO order.'}
+                ? td('shipEmptySearchHint')
+                : td('shipEmptyDefaultHint')}
             </p>
           </div>
         ) : (
@@ -2769,122 +2944,149 @@ export function ShippingOrdersPanel({
 
               const timerState = computeCorrectionTimerState(row, nowMs);
               const verifFlow = computeStaffVerificationFlowSummary(row);
+              const rowWindowLabel = `${td('shpAttemptLabel', {
+                num: verifFlow.activeAttempt,
+              })} · ${
+                verifFlow.stages.find((s) => s.attempt === verifFlow.activeAttempt)
+                  ?.durationLabel ?? '5:00'
+              }`;
 
               return (
                 <button
                   key={row.id}
                   type="button"
                   onClick={() => openOrderDetail(row.id, row)}
-                  className={`w-full min-h-[62px] px-3 sm:px-4 py-3 text-left flex items-center gap-2.5 sm:gap-3 transition-colors ${
+                  className={`w-full min-h-[62px] px-3 sm:px-4 py-3 text-start flex items-center gap-2.5 sm:gap-3 transition-colors ${
                     isHighlighted
                       ? 'bg-red-50/40 ring-1 ring-inset ring-[#D90429]/30'
                       : 'bg-white hover:bg-[#FAFAFB]'
                   }`}
                 >
-                    {/* Sequential Number Identifier */}
-                    <span className="w-7 h-7 rounded-lg border border-black/[0.08] bg-[#F9FAFB] text-xs font-mono font-bold text-[#111827] flex items-center justify-center shrink-0 tabular-nums">
-                      {displayNumber}
-                    </span>
+                  {/* Sequential Number Identifier */}
+                  <span className="w-7 h-7 rounded-lg border border-black/[0.08] bg-[#F9FAFB] text-xs font-mono font-bold text-[#111827] flex items-center justify-center shrink-0 tabular-nums">
+                    {displayNumber}
+                  </span>
 
-                    {/* Summary */}
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                        {needsStaff && (
-                          <span
-                            aria-label="Needs staff action"
-                            className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
-                          />
-                        )}
-                        {row.queue_bucket === 'active' &&
-                          row.queue_position !== null && (
-                            <span className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums">
-                              FIFO #{row.queue_position}
-                            </span>
-                          )}
+                  {/* Summary */}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                      {needsStaff && (
                         <span
-                          className={`font-mono tabular-nums ${
-                            needsStaff
-                              ? 'font-bold text-[#111827]'
-                              : 'font-semibold text-[#374151]'
-                          }`}
-                        >
-                          {row.id}
-                        </span>
-                        <span className="font-mono text-[11px] font-semibold text-[#4B5563] tabular-nums">
-                          #{row.daily_order_number}
-                        </span>
-                        <span
-                          className={`truncate ${
-                            needsStaff
-                              ? 'font-display font-bold text-[#111827]'
-                              : 'font-semibold text-[#374151]'
-                          }`}
-                        >
-                          {row.product_name}
-                        </span>
-                        <span className="text-[11px] uppercase font-semibold text-[#6B7280]">
-                          {row.platform}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#6B7280] truncate">
-                        <span>
-                          {row.assigned_employee_id ? (
-                            <span className="font-semibold text-[#111827]">
-                              {formatAssignedEmployee(row.assigned_employee_id)}
-                            </span>
-                          ) : (
-                            'Unassigned'
-                          )}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          Email: {EMAIL_STATUS_LABELS[row.email_verification_status]}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">
-                          {verifFlow.isThreeAttemptsExhausted
-                            ? 'Code 3/3 failed'
-                            : verifFlow.isCodeVerified
-                              ? 'Code verified'
-                              : `Attempt ${verifFlow.activeAttempt}/${STAFF_MAX_CODE_ATTEMPTS} (${verifFlow.currentWindowLabel})`}
-                        </span>
-                        {timerState.isWaitingForCustomer &&
-                          timerState.isExpired && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-bold text-[#B91C1C]">
-                                Timer expired
-                              </span>
-                            </>
-                          )}
-                      </div>
-                    </div>
-
-                    {/* Right Price, Status & Timestamp */}
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <div className="text-right space-y-0.5">
-                        <div className="flex items-center justify-end gap-2">
-                          <span className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums">
-                            {row.expected_price !== null
-                              ? formatUsdPrice(row.expected_price)
-                              : 'Restricted'}
-                          </span>
+                          aria-label={td('shipListNeedsStaffAria')}
+                          className="w-2 h-2 rounded-full bg-[#D90429] shrink-0"
+                        />
+                      )}
+                      {row.queue_bucket === 'active' &&
+                        row.queue_position !== null && (
                           <span
-                            className={`hidden sm:inline-block text-[11px] font-bold ${statusMeta.textClass}`}
+                            dir="ltr"
+                            className="font-mono text-[11px] font-bold text-[#D90429] tabular-nums"
                           >
-                            {statusMeta.label}
+                            {td('payFifoBadge', { pos: row.queue_position })}
                           </span>
-                        </div>
-                        <p className="text-[11px] text-[#6B7280] tabular-nums">
-                          {formatShortTimestamp(
-                            row.queue_entered_at || row.created_at
-                          )}
-                        </p>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                        )}
+                      <span
+                        dir="ltr"
+                        className={`font-mono tabular-nums ${
+                          needsStaff
+                            ? 'font-bold text-[#111827]'
+                            : 'font-semibold text-[#374151]'
+                        }`}
+                      >
+                        {row.id}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="font-mono text-[11px] font-semibold text-[#4B5563] tabular-nums"
+                      >
+                        #{row.daily_order_number}
+                      </span>
+                      <span
+                        className={`truncate ${
+                          needsStaff
+                            ? 'font-display font-bold text-[#111827]'
+                            : 'font-semibold text-[#374151]'
+                        }`}
+                      >
+                        {row.product_name}
+                      </span>
+                      <span className="text-[11px] uppercase font-semibold text-[#6B7280]">
+                        {row.platform}
+                      </span>
                     </div>
-                  </button>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[#6B7280] truncate">
+                      <span>
+                        {row.assigned_employee_id ? (
+                          <span className="font-semibold text-[#111827]">
+                            {formatAssignedEmployee(row.assigned_employee_id)}
+                          </span>
+                        ) : (
+                          td('unassigned')
+                        )}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {td('shipListEmailPrefix', {
+                          status: td(
+                            EMAIL_STATUS_LABEL_KEYS[
+                              row.email_verification_status
+                            ]
+                          ),
+                        })}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        {verifFlow.isThreeAttemptsExhausted
+                          ? td('shipListCode3Failed')
+                          : verifFlow.isCodeVerified
+                            ? td('shipListCodeVerified')
+                            : td('shipCodeAttemptLabel', {
+                                attempt: verifFlow.activeAttempt,
+                                max: STAFF_MAX_CODE_ATTEMPTS,
+                                window: rowWindowLabel,
+                              })}
+                      </span>
+                      {timerState.isWaitingForCustomer &&
+                        timerState.isExpired && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-bold text-[#B91C1C]">
+                              {td('shipListTimerExpired')}
+                            </span>
+                          </>
+                        )}
+                    </div>
+                  </div>
+
+                  {/* Right Price, Status & Timestamp */}
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="text-end space-y-0.5">
+                      <div className="flex items-center justify-end gap-2">
+                        <span
+                          dir="ltr"
+                          className="font-display text-xs sm:text-sm font-extrabold text-[#111827] tabular-nums"
+                        >
+                          {row.expected_price !== null
+                            ? formatUsdPrice(row.expected_price)
+                            : td('restricted')}
+                        </span>
+                        <span
+                          className={`hidden sm:inline-block text-[11px] font-bold ${statusMeta.textClass}`}
+                        >
+                          {td(statusMeta.labelKey)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#6B7280] tabular-nums">
+                        {formatShortTimestamp(
+                          row.queue_entered_at || row.created_at,
+                          locale
+                        )}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#9CA3AF] rtl:rotate-180" />
+                  </div>
+                </button>
               );
             })}
           </div>

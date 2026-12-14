@@ -20,6 +20,7 @@ import { ProfileImageCropModal } from '../components/ProfileImageCropModal';
 import { UsernameField } from '../components/UsernameField';
 import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { useUsernameAvailability } from '../hooks/useUsernameAvailability';
 import { formatCompactCount } from '../lib/formatters';
 import { getFeedPostThumbnailUrl } from '../lib/imageUtils';
@@ -92,6 +93,7 @@ export function ProfilePage({
   commentCountDelta = null,
 }: ProfilePageProps) {
   const { user, profile: ownProfile, isAdmin, refreshProfile } = useAuth();
+  const { t } = useCustomerI18n();
   const isOwner = Boolean(user && targetUserId && user.id === targetUserId);
 
   const [profileData, setProfileData] = useState<Profile | null>(null);
@@ -202,12 +204,12 @@ export function ProfilePage({
       }
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to load profile.'
+        err instanceof Error ? err.message : t('profileLoadFailed')
       );
     } finally {
       setLoading(false);
     }
-  }, [targetUserId, user, isOwner]);
+  }, [targetUserId, user, isOwner, t]);
 
   const loadTabPosts = useCallback(
     async (tab: ProfileTab) => {
@@ -311,7 +313,7 @@ export function ProfilePage({
       setHasMorePosts(result.hasMore);
     } catch {
       if (requestSeq === postsRequestSeqRef.current) {
-        setLoadMoreError('Unable to load more posts.');
+        setLoadMoreError(t('homeFeedLoadMoreFailed'));
       }
     } finally {
       if (requestSeq === postsRequestSeqRef.current) {
@@ -326,6 +328,7 @@ export function ProfilePage({
     loadingMorePosts,
     targetUserId,
     user,
+    t,
   ]);
 
   useEffect(() => {
@@ -388,7 +391,7 @@ export function ProfilePage({
   const handleToggleFollow = async () => {
     if (!targetUserId) return;
     if (!user) {
-      onRequireAuth('follow players', async (authedUserId) => {
+      onRequireAuth(t('authReasonFollow'), async (authedUserId) => {
         await toggleFollowUser(authedUserId, targetUserId, false);
         void loadProfileHeader();
       });
@@ -411,7 +414,7 @@ export function ProfilePage({
   const handleFriendAction = async () => {
     if (!targetUserId) return;
     if (!user) {
-      onRequireAuth('send friend requests', async (authedUserId) => {
+      onRequireAuth(t('authReasonSendFriendRequest'), async (authedUserId) => {
         await sendFriendRequest(authedUserId, targetUserId);
         void loadProfileHeader();
       });
@@ -460,11 +463,11 @@ export function ProfilePage({
     e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setEditError('Select an image file (JPEG, PNG, WebP, GIF).');
+      setEditError(t('completeProfileAvatarInvalidType'));
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setEditError('Profile picture must be 5 MB or smaller.');
+      setEditError(t('completeProfileAvatarTooLarge'));
       return;
     }
     setEditError(null);
@@ -490,7 +493,7 @@ export function ProfilePage({
 
     const trimmedFullName = editFullName.trim();
     if (!trimmedFullName) {
-      setEditError('Display name is required.');
+      setEditError(t('profileEditNameRequired'));
       focusFieldAndScroll(editFullNameRef.current);
       return;
     }
@@ -532,7 +535,7 @@ export function ProfilePage({
         focusFieldAndScroll(editUsernameRef.current);
       } else {
         setEditError(
-          formatProfileError(err, 'Unable to save profile. Please try again.')
+          formatProfileError(err, t('profileEditSaveFailed'))
         );
         focusFieldAndScroll(editUsernameRef.current);
       }
@@ -544,7 +547,7 @@ export function ProfilePage({
   const handleToggleLike = useCallback(
     async (post: PostWithRelations) => {
       if (!user) {
-        onRequireAuth('like posts', async (authedUserId) => {
+        onRequireAuth(t('authReasonLikePost'), async (authedUserId) => {
           await togglePostLike(post.id, authedUserId, false);
           void loadTabPosts(activeTabRef.current);
         });
@@ -571,13 +574,13 @@ export function ProfilePage({
         setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
       }
     },
-    [user, onRequireAuth, loadTabPosts]
+    [user, onRequireAuth, loadTabPosts, t]
   );
 
   const handleToggleSave = useCallback(
     async (post: PostWithRelations) => {
       if (!user) {
-        onRequireAuth('save posts', async (authedUserId) => {
+        onRequireAuth(t('authReasonSavePost'), async (authedUserId) => {
           await toggleSavePost(post.id, authedUserId, false);
           void loadTabPosts(activeTabRef.current);
         });
@@ -595,13 +598,13 @@ export function ProfilePage({
         setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));
       }
     },
-    [user, onRequireAuth, loadTabPosts]
+    [user, onRequireAuth, loadTabPosts, t]
   );
 
   const handleToggleRepost = useCallback(
     async (post: PostWithRelations) => {
       if (!user) {
-        onRequireAuth('repost posts');
+        onRequireAuth(t('authReasonRepost'));
         return;
       }
       try {
@@ -629,20 +632,20 @@ export function ProfilePage({
         const message =
           err instanceof MissingBackendFeatureError || err instanceof Error
             ? err.message
-            : 'Unable to update repost right now.';
+            : t('profileRepostFailed');
         setRepostFeedbackByPostId((prev) => ({
           ...prev,
           [post.id]: message,
         }));
       }
     },
-    [user, onRequireAuth]
+    [user, onRequireAuth, t]
   );
 
   const handleVotePoll = useCallback(
     async (postId: string, pollId: string, optionId: string) => {
       if (!user) {
-        onRequireAuth('vote in polls', async (authedUserId) => {
+        onRequireAuth(t('authReasonVotePoll'), async (authedUserId) => {
           await voteOnPoll(pollId, optionId, authedUserId);
           void loadTabPosts(activeTabRef.current);
         });
@@ -668,7 +671,7 @@ export function ProfilePage({
         })
       );
     },
-    [user, onRequireAuth, loadTabPosts]
+    [user, onRequireAuth, loadTabPosts, t]
   );
 
   const handleDeletePost = useCallback(
@@ -741,8 +744,7 @@ export function ProfilePage({
               Your SOMPLAY Profile
             </h1>
             <p className="text-xs text-[#6B7280] leading-relaxed">
-              Log in or create an account to manage your profile, publish posts,
-              and track your followers.
+              {t('profileGuestDesc')}
             </p>
           </div>
           <div className="flex items-center justify-center gap-2.5 pt-1">
@@ -787,7 +789,7 @@ export function ProfilePage({
       <div className="w-full flex-1 flex flex-col p-2.5 md:px-0 md:py-4">
         <div className="flex-1 flex flex-col items-center justify-center bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-3">
           <p className="text-sm text-[#D90429]">
-            {error || 'Player profile not found.'}
+            {error || t('profileNotFound')}
           </p>
           {onBack && (
             <button
@@ -920,7 +922,7 @@ export function ProfilePage({
                   </button>
                 ) : (
                   <span className="text-xs text-[#6B7280]">
-                    Friend request sent
+                    {t('profileFriendRequestSent')}
                   </span>
                 ))}
             </div>
@@ -1092,17 +1094,16 @@ export function ProfilePage({
             )}
             <p className="text-sm font-medium text-[#374151]">
               {activeTab === 'posts'
-                ? 'No posts published yet.'
+                ? t('profilePostsEmpty')
                 : activeTab === 'reposts'
-                  ? 'No reposts yet.'
+                  ? t('profileRepostsEmpty')
                   : activeTab === 'likes'
-                    ? 'No liked posts yet.'
-                    : 'No saved posts yet.'}
+                    ? t('profileLikesEmpty')
+                    : t('profileSavedEmpty')}
             </p>
             {activeTab === 'reposts' && !REPOST_BACKEND_AVAILABLE && (
               <p className="text-xs text-[#6B7280] max-w-xs leading-relaxed">
-                Reposting other players&apos; posts appears here once database
-                support (`post_reposts`, Migration 016) is enabled.
+                {t('profileRepostMigrationHint')}
               </p>
             )}
           </div>
@@ -1132,7 +1133,7 @@ export function ProfilePage({
               </div>
             ) : (
               <p className="pt-2 pb-1 text-center text-xs text-[#9CA3AF]">
-                End of posts
+                {t('profileEndOfPosts')}
               </p>
             )}
           </>
@@ -1194,7 +1195,7 @@ export function ProfilePage({
                     <span>{avatarPreview ? 'Change Photo' : 'Upload Photo'}</span>
                   </button>
                   <p className="text-[11px] text-[#6B7280]">
-                    Fixed circular 1:1 crop frame
+                    {t('profileEditCropHint')}
                   </p>
                 </div>
               </div>
@@ -1223,7 +1224,7 @@ export function ProfilePage({
                       nextTarget: editUsernameRef.current,
                     })
                   }
-                  placeholder="Your display name"
+                  placeholder={t('profileEditNamePlaceholder')}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.1] text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429]"
                 />
               </div>
@@ -1269,7 +1270,7 @@ export function ProfilePage({
                   enterKeyHint="done"
                   value={editBio}
                   onChange={(e) => setEditBio(e.target.value)}
-                  placeholder="eFootball Player. Play. Connect. Grow."
+                  placeholder={t('profileEditBioPlaceholder')}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-black/[0.1] text-base sm:text-sm text-[#111827] focus:outline-none focus:border-[#D90429] resize-none"
                 />
               </div>

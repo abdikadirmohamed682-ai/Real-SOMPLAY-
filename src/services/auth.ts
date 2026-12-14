@@ -1,4 +1,5 @@
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
+import type { CustomerLanguage } from '../i18n/types';
 import { requireSupabase, supabase } from '../lib/supabase';
 
 const EMAIL_FORMAT_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -21,9 +22,15 @@ function isNetworkError(err: unknown): boolean {
   );
 }
 
-export function formatAuthError(err: unknown, fallback: string): string {
+export function formatAuthError(
+  err: unknown,
+  fallback: string,
+  lang: CustomerLanguage = 'en'
+): string {
   if (isNetworkError(err)) {
-    return 'Network error. Please check your internet connection and try again.';
+    return lang === 'so'
+      ? 'Khalad dhanka internet-ka ah ayaa dhacay. Fadlan hubi khadkaaga oo isku day mar kale.'
+      : 'Network error. Please check your internet connection and try again.';
   }
   if (err instanceof Error) {
     return err.message;

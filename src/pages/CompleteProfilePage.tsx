@@ -5,6 +5,7 @@ import { ProfileImageCropModal } from '../components/ProfileImageCropModal';
 import { SomplayLogo } from '../components/SomplayLogo';
 import { UsernameField } from '../components/UsernameField';
 import { useAuth } from '../context/AuthContext';
+import { useCustomerI18n } from '../context/LanguageContext';
 import { useUsernameAvailability } from '../hooks/useUsernameAvailability';
 import {
   focusFieldAndScroll,
@@ -24,6 +25,7 @@ interface CompleteProfilePageProps {
 
 export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
   const { user, profile, refreshProfile, logout } = useAuth();
+  const { t } = useCustomerI18n();
 
   const [displayName, setDisplayName] = useState(
     () => profile?.full_name?.trim() || ''
@@ -83,11 +85,11 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
     e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
-      setFormError('Please select a JPEG, PNG, WebP, or GIF image.');
+      setFormError(t('completeProfileAvatarInvalidType'));
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setFormError('Profile picture must be 5 MB or smaller.');
+      setFormError(t('completeProfileAvatarTooLarge'));
       return;
     }
     setFormError(null);
@@ -124,7 +126,7 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
 
     const trimmedName = displayName.trim();
     if (!trimmedName) {
-      setFormError('Please enter your display name.');
+      setFormError(t('completeProfileDisplayNameRequired'));
       focusFieldAndScroll(displayNameInputRef.current);
       return;
     }
@@ -169,10 +171,7 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
         focusFieldAndScroll(usernameInputRef.current);
       } else {
         setFormError(
-          formatProfileError(
-            err,
-            'Unable to save your profile right now. Please try again.'
-          )
+          formatProfileError(err, t('completeProfileSaveFailed'))
         );
       }
     } finally {
@@ -215,8 +214,7 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
               Complete Your Profile
             </h1>
             <p className="text-sm text-[#6B7280] leading-relaxed">
-              Set up your SOMPLAY display name, unique username, and profile
-              picture before entering the community.
+              {t('completeProfileSubtitle')}
             </p>
           </div>
 
@@ -260,7 +258,7 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
                   )}
                 </div>
                 <p className="text-[11px] text-[#6B7280]">
-                  Optional · Circular 1:1 crop · Up to 5 MB
+                  {t('completeProfileAvatarMeta')}
                 </p>
               </div>
             </div>
@@ -297,7 +295,7 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
                     nextTarget: usernameInputRef.current,
                   })
                 }
-                placeholder="How players see you on SOMPLAY"
+                placeholder={t('completeProfileDisplayNamePlaceholder')}
                 className="w-full min-h-[48px] px-4 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/15 focus:border-[#D90429] transition-colors disabled:opacity-60"
               />
             </div>
@@ -334,7 +332,9 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
                   className="block text-xs font-medium text-[#374151]"
                 >
                   Bio{' '}
-                  <span className="text-[#6B7280] font-normal">(Optional)</span>
+                  <span className="text-[#6B7280] font-normal">
+                    {t('completeProfileBioOptional')}
+                  </span>
                 </label>
                 <span className="text-[11px] text-[#6B7280] tabular-nums">
                   {bio.trim().length}/160
@@ -349,7 +349,7 @@ export function CompleteProfilePage({ onCompleted }: CompleteProfilePageProps) {
                 disabled={saving}
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                placeholder="Tell players about your squad, rank, or playstyle"
+                placeholder={t('completeProfileBioPlaceholder')}
                 className="w-full px-4 py-3 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] placeholder:text-[#9CA3AF] focus:outline-none focus:ring-2 focus:ring-[#D90429]/15 focus:border-[#D90429] resize-none transition-colors disabled:opacity-60"
               />
             </div>

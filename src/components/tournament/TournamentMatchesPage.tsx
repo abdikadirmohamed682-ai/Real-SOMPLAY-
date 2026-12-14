@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Check, Clock, ShieldCheck, Trophy } from 'lucide-react';
 import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
+import { useCustomerI18n } from '../../context/LanguageContext';
 import {
   formatMatchDate,
   formatMatchTime,
@@ -60,6 +61,7 @@ export function TournamentMatchesPage({
   onOpenProfile,
   onRefresh,
 }: TournamentMatchesPageProps) {
+  const { t } = useCustomerI18n();
   const [selectedDay, setSelectedDay] = useState<number | 'all'>('all');
   const [selectedRound, setSelectedRound] = useState<number | 'all'>('all');
   const [managingMatchId, setManagingMatchId] = useState<string | null>(
@@ -164,8 +166,7 @@ export function TournamentMatchesPage({
           No Matches Scheduled Yet
         </h2>
         <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
-          Matchdays 1–8 and the Day 9 Final are generated when all 32 active
-          players are registered and staff execute the tournament draw.
+          {t('tournamentMatchesEmptyDesc')}
         </p>
       </div>
     );
@@ -184,10 +185,10 @@ export function TournamentMatchesPage({
         leg2Time: schedLeg2Time || null,
       });
       await onRefresh();
-      setSuccess('Match schedule updated.');
+      setSuccess(t('tournamentScheduleUpdated'));
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to save match schedule.'
+        err instanceof Error ? err.message : t('tournamentScheduleSaveFailed')
       );
     } finally {
       setBusy(null);
@@ -207,10 +208,10 @@ export function TournamentMatchesPage({
         leg2Player2: toScoreOrNull(leg2P2),
       });
       await onRefresh();
-      setSuccess('Leg scores saved.');
+      setSuccess(t('tournamentScoresSaved'));
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to save match scores.'
+        err instanceof Error ? err.message : t('tournamentScoresSaveFailed')
       );
     } finally {
       setBusy(null);
@@ -230,10 +231,10 @@ export function TournamentMatchesPage({
       await staffConfirmMatchWinner(params);
       await onRefresh();
       setManagingMatchId(null);
-      setSuccess('Winner confirmed and advanced to next round.');
+      setSuccess(t('tournamentWinnerConfirmed'));
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to confirm match winner.'
+        err instanceof Error ? err.message : t('tournamentWinnerConfirmFailed')
       );
     } finally {
       setBusy(null);
@@ -320,7 +321,7 @@ export function TournamentMatchesPage({
       {/* Matches List */}
       {filteredMatches.length === 0 ? (
         <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center text-xs text-[#6B7280]">
-          No matchups match the selected day and round filter.
+          {t('tournamentMatchesNoFilterMatch')}
         </div>
       ) : (
         <div className="space-y-3">
@@ -676,7 +677,7 @@ export function TournamentMatchesPage({
                                 {(match.leg1_player1_score === null ||
                                   match.leg1_player2_score === null) && (
                                   <span className="text-[10px] text-[#6B7280]">
-                                    Save First Leg first
+                                    {t('tournamentSaveLeg1First')}
                                   </span>
                                 )}
                               </div>
@@ -803,7 +804,7 @@ export function TournamentMatchesPage({
                             <input
                               type="text"
                               enterKeyHint="done"
-                              placeholder="Record decision reason..."
+                              placeholder={t('tournamentDecisionReasonPlaceholder')}
                               value={tieReason}
                               onChange={(e) => setTieReason(e.target.value)}
                               onKeyDown={(e) =>
@@ -912,7 +913,7 @@ export function TournamentMatchesPage({
                               <input
                                 type="text"
                                 enterKeyHint="done"
-                                placeholder="Record withdrawal or absence reason..."
+                                placeholder={t('tournamentWalkoverReasonPlaceholder')}
                                 value={walkoverReason}
                                 onChange={(e) =>
                                   setWalkoverReason(e.target.value)
@@ -957,14 +958,13 @@ export function TournamentMatchesPage({
 
                     {!hasPlayers && !match.winner_id && (
                       <p className="text-xs text-[#6B7280] pt-2 border-t border-black/[0.08]">
-                        Both players must qualify into this matchup before scores
-                        or a winner can be recorded.
+                        {t('tournamentBothPlayersRequired')}
                       </p>
                     )}
 
                     {match.winner_id && (
                       <p className="text-xs font-semibold text-[#1B4332] pt-2 border-t border-black/[0.08]">
-                        Match result is confirmed and locked.
+                        {t('tournamentMatchResultLocked')}
                       </p>
                     )}
                   </div>
