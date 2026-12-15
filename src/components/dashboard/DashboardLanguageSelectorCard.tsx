@@ -32,15 +32,13 @@ export function DashboardLanguageSelectorCard({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {DASHBOARD_LANGUAGE_OPTIONS.map((option) => {
           const selected = lang === option.value;
           const descKey =
             option.value === 'en'
               ? 'languageOptionEnglishDesc'
-              : option.value === 'ar'
-                ? 'languageOptionArabicDesc'
-                : 'languageOptionSomaliDesc';
+              : 'languageOptionSomaliDesc';
 
           return (
             <button

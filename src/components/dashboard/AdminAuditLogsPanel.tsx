@@ -7,6 +7,7 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
+import { useDashboardI18n } from '../../context/LanguageContext';
 import {
   AUDIT_ENTITY_TYPE_OPTIONS,
   listSystemAuditLogs,
@@ -33,6 +34,7 @@ const LIMIT_OPTIONS = [50, 100, 250, 500] as const;
 export function AdminAuditLogsPanel({
   isAdmin = false,
 }: AdminAuditLogsPanelProps) {
+  const { td, locale } = useDashboardI18n('admin');
   const [logs, setLogs] = useState<SystemAuditLogRecord[]>([]);
   const [entityType, setEntityType] = useState<'' | SystemAuditEntityType>('');
   const [entityIdInput, setEntityIdInput] = useState('');
@@ -63,15 +65,13 @@ export function AdminAuditLogsPanel({
         });
         setLogs(rows);
       } catch (err) {
-        setError(
-          toReadableAuditError(err, 'Unable to load system audit logs.')
-        );
+        setError(toReadableAuditError(err, td('auditErrLoad')));
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [appliedEntityId, entityType, isAdmin, limit]
+    [appliedEntityId, entityType, isAdmin, limit, td]
   );
 
   const loadLogsRawRef = useRef(loadLogsRaw);
@@ -155,11 +155,10 @@ export function AdminAuditLogsPanel({
       <div className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center space-y-2">
         <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
         <h2 className="font-display text-sm font-bold text-[#111827]">
-          Administrator Access Required
+          {td('auditAdminOnlyTitle')}
         </h2>
         <p className="text-xs text-[#6B7280] max-w-md mx-auto leading-relaxed">
-          System Audit Logs are strictly restricted to the SOMPLAY Administrator
-          account.
+          {td('auditAdminOnlyBody')}
         </p>
       </div>
     );
@@ -172,11 +171,17 @@ export function AdminAuditLogsPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-base font-bold text-[#111827]">
-              System Audit Logs
+              {td('auditSystemTitle')}
             </h2>
             <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
-              Read-only append-only ledger · {filteredLogs.length} of{' '}
-              {logs.length} record{logs.length === 1 ? '' : 's'} shown
+              {td('auditReadOnlyLedgerSubtitle', {
+                shown: filteredLogs.length,
+                total: logs.length,
+                recWord:
+                  logs.length === 1
+                    ? td('auditRecSingular')
+                    : td('auditRecPlural'),
+              })}
             </p>
           </div>
 
@@ -191,14 +196,14 @@ export function AdminAuditLogsPanel({
                 loading || refreshing ? 'animate-spin' : ''
               }`}
             />
-            <span>Refresh</span>
+            <span>{td('refresh')}</span>
           </button>
         </div>
 
         {/* RPC-Supported Server Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
           <select
-            aria-label="Filter by entity type"
+            aria-label={td('auditEntityTypeAria')}
             value={entityType}
             onChange={(e) =>
               setEntityType(e.target.value as '' | SystemAuditEntityType)
@@ -224,14 +229,14 @@ export function AdminAuditLogsPanel({
               enterKeyHint="search"
               value={entityIdInput}
               onChange={(e) => setEntityIdInput(e.target.value)}
-              placeholder="Exact Entity ID filter (e.g. PRQ-..., SHP-..., RFD-..., SUP-...)"
+              placeholder={td('auditExactEntityIdPlaceholder')}
               className="flex-1 min-w-[160px] min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-[#F9FAFB] focus:bg-white font-mono text-base sm:text-xs text-[#111827] placeholder:font-sans placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
             />
             <button
               type="submit"
               className="min-h-[42px] px-3.5 rounded-xl bg-[#111827] hover:bg-black text-white text-xs font-bold shrink-0"
             >
-              Filter ID
+              {td('auditFilterIdBtn')}
             </button>
             {appliedEntityId && (
               <button
@@ -242,20 +247,20 @@ export function AdminAuditLogsPanel({
                 }}
                 className="min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] shrink-0"
               >
-                Clear
+                {td('auditClearBtn')}
               </button>
             )}
           </form>
 
           <select
-            aria-label="Maximum audit records"
+            aria-label={td('auditLimitAria')}
             value={limit}
             onChange={(e) => setLimit(Number(e.target.value))}
             className="min-h-[42px] px-3 rounded-xl border border-black/[0.12] bg-white text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429]"
           >
             {LIMIT_OPTIONS.map((n) => (
               <option key={n} value={n}>
-                Latest {n} logs
+                {td('auditLatestLogsOption', { limit: n })}
               </option>
             ))}
           </select>
@@ -274,7 +279,7 @@ export function AdminAuditLogsPanel({
                 e.currentTarget.blur();
               }
             }}
-            placeholder="Filter loaded logs by actor, role, action, status transition, or note..."
+            placeholder={td('auditFilterLoadedPlaceholder')}
             className="w-full min-h-[42px] pl-10 pr-3.5 rounded-xl border border-black/[0.1] bg-[#F9FAFB] focus:bg-white text-base sm:text-xs text-[#111827] placeholder:text-[#6B7280] outline-none focus:border-[#D90429]"
           />
         </div>
@@ -304,12 +309,12 @@ export function AdminAuditLogsPanel({
           <div className="p-8 text-center space-y-2">
             <History className="w-8 h-8 text-[#9CA3AF] mx-auto" />
             <p className="font-display text-sm font-bold text-[#111827]">
-              No audit log records found
+              {td('auditNoLogsTitle')}
             </p>
             <p className="text-xs text-[#6B7280]">
               {appliedEntityId || entityType || searchQuery.trim()
-                ? 'Try clearing your entity or search filters.'
-                : 'System audit events are recorded automatically by backend operations.'}
+                ? td('auditEmptyFilterHint')
+                : td('auditEmptyAutoHint')}
             </p>
           </div>
         ) : (
@@ -339,7 +344,7 @@ export function AdminAuditLogsPanel({
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#6B7280]">
                         <span>
-                          Actor:{' '}
+                          {td('auditActorLabel')}{' '}
                           <span className="font-semibold text-[#111827]">
                             {log.actor_name}
                           </span>{' '}
@@ -359,7 +364,7 @@ export function AdminAuditLogsPanel({
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <span className="text-[11px] text-[#6B7280] tabular-nums">
-                        {new Date(log.created_at).toLocaleString()}
+                        {new Date(log.created_at).toLocaleString(locale)}
                       </span>
                       {hasMetadata && (
                         <button
@@ -369,7 +374,7 @@ export function AdminAuditLogsPanel({
                           }
                           className="min-h-[30px] px-2.5 rounded-lg border border-black/[0.1] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#374151] inline-flex items-center gap-1"
                         >
-                          <span>Metadata</span>
+                          <span>{td('auditMetadataSummary')}</span>
                           {isExpanded ? (
                             <ChevronUp className="w-3.5 h-3.5" />
                           ) : (
@@ -383,7 +388,7 @@ export function AdminAuditLogsPanel({
                   {log.reason_note && (
                     <p className="text-xs text-[#374151]">
                       <span className="font-semibold text-[#6B7280]">
-                        Note:{' '}
+                        {td('auditNoteLabel')}{' '}
                       </span>
                       {log.reason_note}
                     </p>

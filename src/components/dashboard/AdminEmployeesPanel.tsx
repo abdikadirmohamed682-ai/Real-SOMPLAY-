@@ -10,6 +10,7 @@ import {
   UserPlus,
   UserX,
 } from 'lucide-react';
+import { useDashboardI18n } from '../../context/LanguageContext';
 import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 import {
   adminCreateOrGrantEmployee,
@@ -66,6 +67,7 @@ export function AdminEmployeesPanel({
   sessions,
   onRefresh,
 }: AdminEmployeesPanelProps) {
+  const { td, locale } = useDashboardI18n('admin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
@@ -109,12 +111,10 @@ export function AdminEmployeesPanel({
       setPassword('');
       setFullName('');
       setPerms(DEFAULT_STAFF_PERMISSIONS);
-      setNotice('Employee account enabled.');
+      setNotice(td('empMgmtNoticeEnabled'));
       await onRefresh();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to add employee account.'
-      );
+      setError(err instanceof Error ? err.message : td('empMgmtErrSave'));
     } finally {
       setCreating(false);
     }
@@ -132,14 +132,18 @@ export function AdminEmployeesPanel({
         permissions: emp.staff_permissions,
       });
       setNotice(
-        `${emp.full_name || emp.username} is now ${
-          emp.is_staff_active ? 'deactivated' : 'active'
-        }.`
+        emp.is_staff_active
+          ? td('empMgmtNoticeDeactivatedFor', {
+              name: emp.full_name || emp.username,
+            })
+          : td('empMgmtNoticeActivatedFor', {
+              name: emp.full_name || emp.username,
+            })
       );
       await onRefresh();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to update employee.'
+        err instanceof Error ? err.message : td('empMgmtErrToggleActive')
       );
     } finally {
       setBusyId(null);
@@ -165,9 +169,7 @@ export function AdminEmployeesPanel({
       });
       await onRefresh();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to update permissions.'
-      );
+      setError(err instanceof Error ? err.message : td('empMgmtErrSave'));
     } finally {
       setBusyId(null);
     }
@@ -184,12 +186,14 @@ export function AdminEmployeesPanel({
         isActive: false,
         revokeRole: true,
       });
-      setNotice(`Revoked staff access for ${emp.full_name || emp.username}.`);
+      setNotice(
+        td('empMgmtNoticeRevokedFor', {
+          name: emp.full_name || emp.username,
+        })
+      );
       await onRefresh();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to revoke employee access.'
-      );
+      setError(err instanceof Error ? err.message : td('empMgmtErrRevoke'));
     } finally {
       setBusyId(null);
     }
@@ -225,14 +229,12 @@ export function AdminEmployeesPanel({
         <div className="flex items-center gap-2">
           <UserPlus className="w-4 h-4 text-[#D90429]" />
           <h2 className="font-display text-sm font-bold text-[#111827]">
-            Create or Grant Employee Account
+            {td('empMgmtAddCardTitle')}
           </h2>
         </div>
 
         <p className="text-[11px] text-[#6B7280] leading-relaxed">
-          Enter an email and password to register a new employee, or leave the
-          password blank to grant Employee access to an existing SOMPLAY user
-          account.
+          {td('empMgmtAddCardInstruction')}
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -248,7 +250,7 @@ export function AdminEmployeesPanel({
                 scopeEl: e.currentTarget.form,
               })
             }
-            placeholder="Employee email"
+            placeholder={td('empMgmtEmailLabel')}
             className="min-h-[42px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
           <input
@@ -262,7 +264,7 @@ export function AdminEmployeesPanel({
                 scopeEl: e.currentTarget.form,
               })
             }
-            placeholder="Password (optional if existing user)"
+            placeholder={td('empMgmtPasswordOptionalPlaceholder')}
             className="min-h-[42px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
           <input
@@ -276,7 +278,7 @@ export function AdminEmployeesPanel({
                 onSubmitLast: () => e.currentTarget.form?.requestSubmit(),
               })
             }
-            placeholder="Full name"
+            placeholder={td('empMgmtFullNamePlaceholder')}
             className="min-h-[42px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs text-[#111827] focus:outline-none focus:border-[#D90429]"
           />
         </div>
@@ -310,7 +312,7 @@ export function AdminEmployeesPanel({
           ) : (
             <Plus className="w-3.5 h-3.5" />
           )}
-          <span>{creating ? 'Saving...' : 'Save Employee'}</span>
+          <span>{creating ? td('saving') : td('empMgmtSaveEmployeeBtn')}</span>
         </button>
       </form>
 
@@ -318,7 +320,7 @@ export function AdminEmployeesPanel({
       <div className="space-y-2.5">
         {employees.length === 0 ? (
           <div className="bg-white rounded-2xl border border-black/[0.06] p-6 text-center text-xs text-[#6B7280]">
-            No employee accounts configured yet.
+            {td('empMgmtNoRecordsYet')}
           </div>
         ) : (
           employees.map((emp) => {
@@ -494,8 +496,8 @@ export function AdminEmployeesPanel({
                     className="text-xs font-semibold text-[#D90429] hover:underline"
                   >
                     {selectedEmployeeId === emp.id
-                      ? 'Hide Activity & Shifts'
-                      : 'View Activity & Work Hours'}
+                      ? td('empMgmtHideActivityBtn')
+                      : td('empMgmtViewActivityBtn')}
                   </button>
                 </div>
 
@@ -504,11 +506,11 @@ export function AdminEmployeesPanel({
                     <div className="space-y-1.5">
                       <p className="font-bold text-[#111827] flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 text-[#D90429]" />
-                        <span>Recent Clock-In / Clock-Out</span>
+                        <span>{td('empMgmtRecentShiftsTitle')}</span>
                       </p>
                       {empSessions.length === 0 ? (
                         <p className="text-[11px] text-[#6B7280]">
-                          No recorded clock-in shifts yet.
+                          {td('empMgmtNoShiftsDetail')}
                         </p>
                       ) : (
                         <div className="space-y-1 max-h-40 overflow-y-auto">
@@ -523,18 +525,23 @@ export function AdminEmployeesPanel({
                                 className="flex justify-between gap-2 text-[11px] bg-[#F8F9FA] px-2.5 py-1.5 rounded-lg"
                               >
                                 <span>
-                                  {new Date(s.clock_in).toLocaleDateString()}{' '}
-                                  {new Date(s.clock_in).toLocaleTimeString([], {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                  })}{' '}
+                                  {new Date(s.clock_in).toLocaleDateString(
+                                    locale
+                                  )}{' '}
+                                  {new Date(s.clock_in).toLocaleTimeString(
+                                    locale,
+                                    {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    }
+                                  )}{' '}
                                   –{' '}
                                   {s.clock_out
                                     ? new Date(s.clock_out).toLocaleTimeString(
-                                        [],
+                                        locale,
                                         { hour: '2-digit', minute: '2-digit' }
                                       )
-                                    : 'Active'}
+                                    : td('empMgmtShiftActive')}
                                 </span>
                                 <span className="font-mono font-bold">
                                   {formatDurationMs(end - start)}
@@ -549,12 +556,12 @@ export function AdminEmployeesPanel({
                     <div className="space-y-1.5">
                       <p className="font-bold text-[#111827] flex items-center gap-1">
                         <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A]" />
-                        <span>Recent Order Actions</span>
+                        <span>{td('empMgmtRecentActionsTitle')}</span>
                       </p>
                       {events.filter((ev) => ev.actor_id === emp.id).length ===
                       0 ? (
                         <p className="text-[11px] text-[#6B7280]">
-                          No recorded order actions yet.
+                          {td('empMgmtNoActionsDetail')}
                         </p>
                       ) : (
                         <div className="space-y-1 max-h-40 overflow-y-auto">
@@ -574,7 +581,7 @@ export function AdminEmployeesPanel({
                                 </span>
                                 <span className="text-[#6B7280] shrink-0">
                                   {new Date(ev.created_at).toLocaleTimeString(
-                                    [],
+                                    locale,
                                     { hour: '2-digit', minute: '2-digit' }
                                   )}
                                 </span>
@@ -593,11 +600,7 @@ export function AdminEmployeesPanel({
 
       <div className="rounded-xl bg-[#F8F9FA] border border-black/[0.06] p-3 flex items-start gap-2 text-[11px] text-[#6B7280]">
         <ShieldAlert className="w-4 h-4 text-[#D90429] shrink-0 mt-0.5" />
-        <span>
-          Working hours are tracked solely via explicit Clock-In and Clock-Out
-          events by the employee. Admin accounts cannot be altered or revoked
-          through API calls.
-        </span>
+        <span>{td('empMgmtFooterWorkHours')}</span>
       </div>
     </div>
   );

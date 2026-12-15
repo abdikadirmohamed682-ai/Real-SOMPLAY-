@@ -631,6 +631,25 @@ export const CUSTOMER_MESSAGES = {
     orderStageTopupDesc:
       'Your code has been verified and staff is completing the delivery.',
     orderStageFallbackDesc: 'Tracking your order updates.',
+    orderRefundRejectedFallbackDesc:
+      'Your refund request could not be approved. Please contact customer support if you need further assistance.',
+    orderExhaustedCodeAttemptsDesc:
+      'All 3 verification code attempts did not succeed.',
+    orderExhaustedFinalWindowDesc:
+      'The final 2-minute verification code window expired.',
+    orderExhaustedAccountAttemptsDesc:
+      'All 3 account details submission attempts have been used.',
+    orderCodeBlockedPendingReview:
+      'Your latest verification code is currently being reviewed by staff.',
+    orderCodeBlockedWindowExpired:
+      'The code entry window has expired. Please wait for staff to reopen a window or request support.',
+    orderCodeBlockedAllAttemptsUsed:
+      'All 12 verification code attempts (5 + 5 + 2) have been used.',
+    orderCodeBlockedRoundClosed:
+      'This code round is closed. Please wait for staff to allow the next round.',
+    orderCodeBlockedRoundMaxReached:
+      'Maximum attempts for the current round have been reached. Please wait for staff action.',
+    postRepostedBy: 'Reposted by {name}',
   },
 
   so: {
@@ -1285,6 +1304,25 @@ export const CUSTOMER_MESSAGES = {
     orderStageTopupDesc:
       'Koodhkaaga waa la xaqiijiyay shaqaaluhuna waxay dhammaystirayaan dirista.',
     orderStageFallbackDesc: 'Waxaa lala socdaa cusboonaysiinta dalabkaaga.',
+    orderRefundRejectedFallbackDesc:
+      'Codsigaaga lacag-celinta lama ansixin karin. Fadlan la xiriir taageerada macaamiisha haddii aad caawimaad u baahan tahay.',
+    orderExhaustedCodeAttemptsDesc:
+      'Dhammaan 3-dii isku-day ee koodhka xaqiijinta ma guulaysan.',
+    orderExhaustedFinalWindowDesc:
+      'Waqtigii u dambeeyay ee koodhka xaqiijinta (2 daqiiqo) wuu dhacay.',
+    orderExhaustedAccountAttemptsDesc:
+      'Dhammaan 3-dii isku-day ee dirista xogta akoonka waa la isticmaalay.',
+    orderCodeBlockedPendingReview:
+      'Koodhkaagii xaqiijinta ee ugu dambeeyay waxaa hadda hubinaya shaqaalaha.',
+    orderCodeBlockedWindowExpired:
+      'Waqtigii gelinta koodhka wuu dhammaaday. Sug inta shaqaaluhu furayaan daaqad cusub ama la xiriir taageerada.',
+    orderCodeBlockedAllAttemptsUsed:
+      'Dhammaan 12-kii isku-day ee koodhka xaqiijinta (5 + 5 + 2) waa la isticmaalay.',
+    orderCodeBlockedRoundClosed:
+      'Wareeggan koodhka waa la xiray. Sug inta shaqaaluhu oggolaanayaan wareegga xiga.',
+    orderCodeBlockedRoundMaxReached:
+      'Waxaa la gaaray tirada ugu badan ee isku-dayada wareeggan. Fadlan sug go’aanka shaqaalaha.',
+    postRepostedBy: 'Waxaa dib u wadaagay {name}',
   },
 } as const satisfies Record<CustomerLanguage, Record<string, string>>;
 

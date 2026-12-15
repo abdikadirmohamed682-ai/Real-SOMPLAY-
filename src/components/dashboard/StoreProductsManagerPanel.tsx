@@ -15,6 +15,7 @@ import {
 import { StoreProductCard } from '../coins/StoreProductCard';
 import { ModalLoadingFallback } from '../LoadingFallback';
 import type { CropConfirmResult, CropState } from '../SquareImageCropModal';
+import { useDashboardI18n } from '../../context/LanguageContext';
 import { handleSequentialFieldKeyDown } from '../../lib/mobileFormNavigation';
 
 const SquareImageCropModal = lazy(() =>
@@ -107,6 +108,7 @@ export function StoreProductsManagerPanel({
   resetFormTrigger = 0,
   onProductsMutated,
 }: StoreProductsManagerPanelProps) {
+  const { td } = useDashboardI18n();
   const [productFilter, setProductFilter] = useState<'all' | StoreProductType>(
     'all'
   );
@@ -255,11 +257,11 @@ export function StoreProductsManagerPanel({
     if (!file || !canManageImages) return;
 
     if (!file.type.startsWith('image/')) {
-      setError('Only image files (JPEG, PNG, WebP, GIF) are allowed.');
+      setError(td('prodErrImageType'));
       return;
     }
     if (file.size > 20 * 1024 * 1024) {
-      setError('Selected image must be 20 MB or smaller.');
+      setError(td('prodErrImageSize'));
       return;
     }
 
@@ -296,8 +298,8 @@ export function StoreProductsManagerPanel({
     } catch (err) {
       setError(
         err instanceof Error
-          ? `${err.message} Upload an image from your device to crop it directly.`
-          : 'Unable to open this image for cropping. Please upload a file from your device.'
+          ? `${err.message} ${td('prodErrCropOpenFailed')}`
+          : td('prodErrCropOpenFailed')
       );
     } finally {
       setPreparingCrop(false);
@@ -327,11 +329,11 @@ export function StoreProductsManagerPanel({
       setProductForm((prev) => ({ ...prev, image_url: url }));
       setNotice(
         canManageProducts || isAdmin
-          ? 'Cropped product image uploaded. Check the card preview and save to apply.'
-          : 'Cropped product image uploaded.'
+          ? td('prodNoticeCroppedWithSave')
+          : td('prodNoticeCropped')
       );
     } catch (err) {
-      setError(toReadableStoreError(err, 'Unable to upload cropped image.'));
+      setError(toReadableStoreError(err, td('prodErrUploadFailed')));
     } finally {
       setUploadingProductImg(false);
     }
@@ -349,7 +351,7 @@ export function StoreProductsManagerPanel({
     setLastCropState(null);
     setError(null);
     setProductForm((f) => ({ ...f, image_url: '' }));
-    setNotice('Product image cleared. Save the product to confirm.');
+    setNotice(td('prodNoticeImageCleared'));
   };
 
   const cleanupUnusedProductImage = async (
@@ -373,9 +375,7 @@ export function StoreProductsManagerPanel({
   const handleSubmitProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageProducts && !isAdmin) {
-      setError(
-        'Your account does not have permission to create or modify store products.'
-      );
+      setError(td('prodErrNoCreatePerm'));
       return;
     }
     setSavingProduct(true);
@@ -384,15 +384,15 @@ export function StoreProductsManagerPanel({
     try {
       const cleanName = productForm.name.trim();
       if (!cleanName) {
-        throw new Error('Product name is required.');
+        throw new Error(td('prodErrNameRequired'));
       }
       if (cleanName.length > 120) {
-        throw new Error('Product name must be 120 characters or fewer.');
+        throw new Error(td('prodErrNameMax'));
       }
 
       const currentPriceNum = Number(productForm.current_price);
       if (!Number.isFinite(currentPriceNum) || currentPriceNum < 0) {
-        throw new Error('Enter a valid price in USD (0 or higher).');
+        throw new Error(td('prodErrPriceValid'));
       }
 
       const originalPriceNum =
@@ -403,7 +403,7 @@ export function StoreProductsManagerPanel({
         originalPriceNum !== null &&
         (!Number.isFinite(originalPriceNum) || originalPriceNum < 0)
       ) {
-        throw new Error('Original price must be 0 or higher.');
+        throw new Error(td('prodErrOrigPriceValid'));
       }
 
       const coinAmountNum =
@@ -414,7 +414,7 @@ export function StoreProductsManagerPanel({
         coinAmountNum !== null &&
         (!Number.isFinite(coinAmountNum) || coinAmountNum <= 0)
       ) {
-        throw new Error('Coin amount must be a positive whole number.');
+        throw new Error(td('prodErrCoinWhole'));
       }
 
       const discountPctNum =
@@ -427,21 +427,19 @@ export function StoreProductsManagerPanel({
           discountPctNum < 0 ||
           discountPctNum > 100)
       ) {
-        throw new Error('Discount percentage must be between 0 and 100.');
+        throw new Error(td('prodErrDiscountRange'));
       }
 
       const displayOrderRaw = productForm.display_order.trim();
       const displayOrderNum =
         displayOrderRaw === '' ? 0 : Math.floor(Number(displayOrderRaw));
       if (!Number.isFinite(displayOrderNum)) {
-        throw new Error('Display order must be a valid integer.');
+        throw new Error(td('prodErrDisplayOrderInt'));
       }
 
       const cleanImageUrl = productForm.image_url.trim();
       if (cleanImageUrl && !/^(https?:\/\/|\/(?!\/))/i.test(cleanImageUrl)) {
-        throw new Error(
-          'Product image URL must start with https://, http://, or /.'
-        );
+        throw new Error(td('prodErrImageUrlPrefix'));
       }
 
       const payload: StoreProductInput = {
@@ -492,12 +490,16 @@ export function StoreProductsManagerPanel({
       if (mode === 'split') {
         onSplitViewChange?.('list');
       }
-      setNotice(wasEditingId ? 'Product updated.' : 'Product added.');
+      setNotice(
+        wasEditingId
+          ? td('prodNoticeUpdatedShort')
+          : td('prodNoticeAdded')
+      );
       if (cleanupWarnings.length > 0) {
         setError(cleanupWarnings.join(' '));
       }
     } catch (err) {
-      setError(toReadableStoreError(err, 'Unable to save product.'));
+      setError(toReadableStoreError(err, td('prodErrSaveFailed')));
     } finally {
       setSavingProduct(false);
     }
@@ -523,12 +525,12 @@ export function StoreProductsManagerPanel({
       });
       await onProductsMutated();
       setNotice(
-        `"${product.name}" marked ${!product.is_active ? 'Active' : 'Inactive'}.`
+        !product.is_active
+          ? td('prodNoticeMarkedActive', { name: product.name })
+          : td('prodNoticeMarkedInactive', { name: product.name })
       );
     } catch (err) {
-      setError(
-        toReadableStoreError(err, 'Unable to update product status.')
-      );
+      setError(toReadableStoreError(err, td('prodErrToggleStatus')));
     }
   };
 
@@ -546,12 +548,12 @@ export function StoreProductsManagerPanel({
         product.id
       );
       await onProductsMutated();
-      setNotice(`Deleted "${product.name}".`);
+      setNotice(td('prodNoticeDeleted', { name: product.name }));
       if (storageWarning) {
         setError(storageWarning);
       }
     } catch (err) {
-      setError(toReadableStoreError(err, 'Unable to delete product.'));
+      setError(toReadableStoreError(err, td('prodErrDeleteFailed')));
     }
   };
 
@@ -578,11 +580,7 @@ export function StoreProductsManagerPanel({
       {isImageOnlyMode && (
         <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-start gap-2 text-xs text-amber-900">
           <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-          <span>
-            You have image upload &amp; cropping access. Saving catalog
-            changes requires the Manage Store Products permission from an
-            administrator.
-          </span>
+          <span>{td('prodImageOnlyBanner')}</span>
         </div>
       )}
 
@@ -631,7 +629,7 @@ export function StoreProductsManagerPanel({
                     scopeEl: e.currentTarget.form,
                   })
                 }
-                placeholder="e.g. 550 Coins or Epic Player"
+                placeholder={td('prodPlaceholderNameExample')}
                 className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
@@ -674,7 +672,7 @@ export function StoreProductsManagerPanel({
                     description: e.target.value,
                   }))
                 }
-                placeholder="Optional product description..."
+                placeholder={td('prodPlaceholderOptionalDesc')}
                 className="w-full p-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F9FAFB]"
               />
             </div>
@@ -851,9 +849,7 @@ export function StoreProductsManagerPanel({
                 {/* Upload, Crop & URL Controls */}
                 <div className="flex-1 min-w-0 w-full space-y-2.5">
                   <p className="text-[11px] text-[#6B7280] leading-relaxed">
-                    Upload an image to open the 1:1 crop editor. Drag to frame,
-                    pinch or slide to zoom, and verify the live card preview
-                    before saving.
+                    {td('prodImageCropGuide')}
                   </p>
 
                   <input
@@ -950,14 +946,13 @@ export function StoreProductsManagerPanel({
                         },
                       })
                     }
-                    placeholder="Or paste image URL"
+                    placeholder={td('webPasteImageUrlPlaceholder')}
                     className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] bg-white text-base sm:text-xs disabled:bg-[#F3F4F6]"
                   />
 
                   {productImgPreviewFailed && productForm.image_url.trim() && (
                     <p className="text-[11px] text-[#B91C1C]">
-                      Image URL preview failed to load. Check the URL or upload
-                      an image file directly.
+                      {td('prodImageUrlLoadError')}
                     </p>
                   )}
                 </div>
@@ -1061,11 +1056,11 @@ export function StoreProductsManagerPanel({
 
           {loading ? (
             <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center text-xs text-[#6B7280]">
-              Loading products...
+              {td('prodLoadingList')}
             </div>
           ) : visibleProducts.length === 0 ? (
             <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center text-xs text-[#6B7280]">
-              No products found in this category.
+              {td('prodEmptyCategory')}
             </div>
           ) : (
             <div className="space-y-2">
@@ -1160,9 +1155,9 @@ export function StoreProductsManagerPanel({
             open={cropModalOpen}
             sourceFile={cropTargetFile}
             initialState={cropInitialState}
-            title="Adjust Product Image"
-            subtitle="Fixed 1:1 edge-to-edge package card frame"
-            confirmLabel="Use Cropped Image"
+            title={td('prodCropAdjustTitle')}
+            subtitle={td('prodCropFixedSubtitle')}
+            confirmLabel={td('prodCropConfirmBtn')}
             defaultOutputName="somplay-product"
             onCancel={handleCancelCrop}
             onConfirm={(res) => void handleConfirmCrop(res)}

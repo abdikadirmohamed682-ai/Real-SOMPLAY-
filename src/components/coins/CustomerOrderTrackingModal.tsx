@@ -43,7 +43,6 @@ import {
 } from '../../services/verificationFlow';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import {
-  REFUND_REJECTION_FALLBACK_MESSAGE,
   canCustomerResubmitPayment,
   canCustomerSubmitAccount,
   canCustomerSubmitCode,
@@ -223,7 +222,8 @@ function getStageSummary(
     return {
       title: 'Refund Rejected',
       description:
-        latestRefund?.review_note?.trim() || REFUND_REJECTION_FALLBACK_MESSAGE,
+        latestRefund?.review_note?.trim() ||
+        tc('orderRefundRejectedFallbackDesc'),
       tone: 'danger',
     };
   }
@@ -2110,9 +2110,20 @@ export function CustomerOrderTrackingModal({
     }
 
     if (!codeEligibility.allowed) {
-      setActionError(
-        codeEligibility.blockedReason || tc('orderCodeRequiresBackendApproval')
-      );
+      const blockedMessage =
+        codeEligibility.blockedReasonCode === 'pending_review'
+          ? tc('orderCodeBlockedPendingReview')
+          : codeEligibility.blockedReasonCode === 'window_expired'
+            ? tc('orderCodeBlockedWindowExpired')
+            : codeEligibility.blockedReasonCode === 'all_attempts_used'
+              ? tc('orderCodeBlockedAllAttemptsUsed')
+              : codeEligibility.blockedReasonCode === 'round_closed'
+                ? tc('orderCodeBlockedRoundClosed')
+                : codeEligibility.blockedReasonCode === 'round_max_reached'
+                  ? tc('orderCodeBlockedRoundMaxReached')
+                  : codeEligibility.blockedReason ||
+                    tc('orderCodeRequiresBackendApproval');
+      setActionError(blockedMessage);
       return;
     }
 
@@ -3344,7 +3355,15 @@ export function CustomerOrderTrackingModal({
           !hasRefundHistory &&
           !verificationFlow.isCodeVerified
         }
-        reason={verificationFlow.exhaustedReason}
+        reason={
+          verificationFlow.exhaustedReasonCode === 'code_attempts'
+            ? tc('orderExhaustedCodeAttemptsDesc')
+            : verificationFlow.exhaustedReasonCode === 'code_window_expired'
+              ? tc('orderExhaustedFinalWindowDesc')
+              : verificationFlow.exhaustedReasonCode === 'account_attempts'
+                ? tc('orderExhaustedAccountAttemptsDesc')
+                : verificationFlow.exhaustedReason
+        }
         submitting={submittingAction}
         error={verificationFailedError}
         onRequestNewQueue={() =>

@@ -15,6 +15,7 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useDashboardI18n } from '../../context/LanguageContext';
 import {
   DEFAULT_CHECKOUT_FORM_CONFIG,
   getCheckoutFieldLabel,
@@ -63,6 +64,7 @@ export function AdminCheckoutFormSettingsPanel({
   onSaved,
 }: AdminCheckoutFormSettingsPanelProps) {
   const { isAdmin: authIsAdmin } = useAuth();
+  const { td, locale } = useDashboardI18n('admin');
   const canManageSettings = isAdminProp ?? authIsAdmin;
 
   const resolvedInitialConfig = useMemo(
@@ -103,9 +105,7 @@ export function AdminCheckoutFormSettingsPanel({
     if (remoteChanged && settings.updated_at !== lastUpdatedAtRef.current) {
       baselineRef.current = cloneCheckoutConfig(incoming);
       lastUpdatedAtRef.current = settings.updated_at;
-      setNotice(
-        'Checkout form settings were updated in Supabase. Click "Reload from Supabase" to view them, or Save Changes to keep your edits.'
-      );
+      setNotice(td('chkRemoteUpdatedNotice'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
@@ -117,7 +117,7 @@ export function AdminCheckoutFormSettingsPanel({
 
   const handleReload = async () => {
     if (!canManageSettings) {
-      setError('Administrator access is required to reload store settings.');
+      setError(td('chkPermDenied'));
       return;
     }
     setReloading(true);
@@ -130,9 +130,9 @@ export function AdminCheckoutFormSettingsPanel({
       lastUpdatedAtRef.current = latest.updated_at;
       setDraftConfig(cloneCheckoutConfig(latestConfig));
       onSaved(latest);
-      setNotice('Latest Checkout Form Settings loaded from Supabase.');
+      setNotice(td('chkLoadedLatestNotice'));
     } catch (err) {
-      setError(toReadableStoreSettingsError(err, 'Unable to reload settings.'));
+      setError(toReadableStoreSettingsError(err, td('chkErrLoad')));
     } finally {
       setReloading(false);
     }
@@ -174,30 +174,27 @@ export function AdminCheckoutFormSettingsPanel({
   const handleResetDefaults = () => {
     setError(null);
     setDraftConfig(cloneCheckoutConfig(DEFAULT_CHECKOUT_FORM_CONFIG));
-    setNotice(
-      'Default checkout form settings restored in draft. Click Save Changes to publish to Supabase.'
-    );
+    setNotice(td('chkDefaultsRestoredNotice'));
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageSettings) {
-      setError('Permission denied: only administrators can save settings.');
+      setError(td('chkPermDenied'));
       return;
     }
     if (!settingsLoaded && !settings.updated_at) {
-      setError(
-        'Live settings have not finished loading from Supabase yet. Click "Reload from Supabase" before saving.'
-      );
+      setError(td('chkErrNotLoadedYet'));
       return;
     }
 
     for (const field of draftConfig.fields) {
       if (!field.label.trim()) {
         setError(
-          `Field label for "${
-            field.key === 'customer_email' ? 'Customer Email' : 'Player ID'
-          }" is required.`
+          td('chkErrFieldLabelRequired', {
+            field:
+              field.key === 'customer_email' ? 'Customer Email' : 'Player ID',
+          })
         );
         return;
       }
@@ -239,14 +236,9 @@ export function AdminCheckoutFormSettingsPanel({
       lastUpdatedAtRef.current = saved.updated_at;
       setDraftConfig(cloneCheckoutConfig(savedConfig));
       onSaved(saved);
-      setNotice('Checkout Form Settings saved permanently to Supabase.');
+      setNotice(td('chkNoticeSaved'));
     } catch (err) {
-      setError(
-        toReadableStoreSettingsError(
-          err,
-          'Unable to save Checkout Form Settings.'
-        )
-      );
+      setError(toReadableStoreSettingsError(err, td('chkErrSave')));
     } finally {
       setSaving(false);
     }
@@ -260,10 +252,10 @@ export function AdminCheckoutFormSettingsPanel({
       >
         <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
         <h2 className="font-display text-sm font-bold text-[#111827]">
-          Administrator Permission Required
+          {td('chkPermTitle')}
         </h2>
         <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-          Only active administrators can customize customer checkout form fields.
+          {td('chkPermDesc')}
         </p>
       </div>
     );
@@ -276,18 +268,20 @@ export function AdminCheckoutFormSettingsPanel({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-display text-sm font-bold text-[#111827]">
-              Checkout Form Settings
+              {td('chkTitle')}
             </h2>
             {isDirty && (
               <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">
-                Unsaved changes
+                {td('chkUnsavedChanges')}
               </span>
             )}
           </div>
           <p className="text-[11px] text-[#6B7280]">
             {settings.updated_at
-              ? `Last saved in Supabase: ${new Date(settings.updated_at).toLocaleString()}`
-              : 'Synced with Supabase store_settings'}
+              ? td('chkLastSaved', {
+                  dt: new Date(settings.updated_at).toLocaleString(locale),
+                })
+              : td('chkSyncedSupabase')}
           </p>
         </div>
 
@@ -300,7 +294,7 @@ export function AdminCheckoutFormSettingsPanel({
           <RefreshCw
             className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`}
           />
-          <span>{reloading ? 'Refreshing...' : 'Reload from Supabase'}</span>
+          <span>{reloading ? td('refreshing') : td('chkReloadBtn')}</span>
         </button>
       </div>
 
@@ -333,14 +327,10 @@ export function AdminCheckoutFormSettingsPanel({
             </div>
             <div>
               <h3 className="font-display text-sm font-bold text-[#111827]">
-                Mandatory Checkout Fields
+                {td('chkSectionTitle')}
               </h3>
               <p className="text-[11px] text-[#6B7280] mt-0.5 leading-relaxed">
-                Both <span className="font-mono font-semibold">customer_email</span>{' '}
-                and <span className="font-mono font-semibold">player_id</span>{' '}
-                are always visible and mandatory for order processing. You can
-                customize their display labels, placeholder text, and display
-                order below.
+                {td('chkSectionMandatoryNote')}
               </p>
             </div>
           </div>
@@ -349,8 +339,8 @@ export function AdminCheckoutFormSettingsPanel({
             {draftConfig.fields.map((field, index) => {
               const isEmail = field.key === 'customer_email';
               const displayTitle = isEmail
-                ? 'Customer Email Field'
-                : 'Player ID Field';
+                ? td('chkEmailFieldTitle')
+                : td('chkPlayerIdFieldTitle');
               const defaultField = DEFAULT_CHECKOUT_FORM_CONFIG.fields.find(
                 (d) => d.key === field.key
               )!;
@@ -378,11 +368,11 @@ export function AdminCheckoutFormSettingsPanel({
                             key: {field.key}
                           </span>
                           <span className="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-[10px] font-bold text-[#D90429]">
-                            Always Required
+                            {td('chkAlwaysRequiredBadge')}
                           </span>
                         </div>
                         <p className="text-[11px] text-[#6B7280] mt-0.5">
-                          Position #{index + 1} · Visible &amp; Mandatory
+                          {td('chkFieldMetaLine', { pos: index + 1 })}
                         </p>
                       </div>
                     </div>
@@ -415,7 +405,7 @@ export function AdminCheckoutFormSettingsPanel({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div className="space-y-1">
                       <label className="font-semibold text-[#374151] block">
-                        Display Label
+                        {td('chkDisplayLabel')}
                       </label>
                       <input
                         type="text"
@@ -441,7 +431,7 @@ export function AdminCheckoutFormSettingsPanel({
 
                     <div className="space-y-1">
                       <label className="font-semibold text-[#374151] block">
-                        Placeholder Text
+                        {td('chkPlaceholderLabel')}
                       </label>
                       <input
                         type="text"
@@ -479,7 +469,7 @@ export function AdminCheckoutFormSettingsPanel({
               className="min-h-[40px] px-4 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Defaults</span>
+              <span>{td('chkResetDefaults')}</span>
             </button>
 
             <button
@@ -492,25 +482,25 @@ export function AdminCheckoutFormSettingsPanel({
               ) : (
                 <Save className="w-4 h-4" />
               )}
-              <span>{saving ? 'Saving to Supabase...' : 'Save Changes'}</span>
+              <span>{saving ? td('chkSavingBtn') : td('saveChanges')}</span>
             </button>
           </div>
         </div>
 
-        {/* Right: Real-Time Customer Form Preview */}
+        {/* Right: Real-Time Customer Form Preview (English customer preview preserved) */}
         <div className="xl:col-span-5 xl:sticky xl:top-4 space-y-3">
           <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h3 className="font-display text-sm font-bold text-[#111827]">
-                  Live Customer Preview
+                  {td('chkLivePreviewTitle')}
                 </h3>
                 <p className="text-[11px] text-[#6B7280]">
-                  English checkout form preview
+                  {td('chkLivePreviewEnglishSubtitle')}
                 </p>
               </div>
               <span className="px-2.5 py-1 rounded-full bg-[#F3F4F6] text-[10px] font-bold text-[#374151]">
-                Real-Time
+                {td('chkRealTimeBadge')}
               </span>
             </div>
 

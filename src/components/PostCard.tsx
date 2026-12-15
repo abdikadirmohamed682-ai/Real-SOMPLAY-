@@ -160,7 +160,9 @@ export const PostCard = memo(function PostCard({
           <div className="mb-2.5 flex items-center gap-1.5 text-xs font-medium text-[#6B7280]">
             <Repeat2 className="w-3.5 h-3.5 shrink-0 text-[#D90429]" />
             <span className="truncate">
-              Reposted by {post.reposted_by.full_name || post.reposted_by.username}
+              {t('postRepostedBy', {
+                name: post.reposted_by.full_name || post.reposted_by.username,
+              })}
             </span>
           </div>
         )}

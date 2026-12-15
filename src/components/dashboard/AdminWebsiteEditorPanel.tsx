@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useDashboardI18n } from '../../context/LanguageContext';
 import { CenteredOrderModal } from '../coins/CenteredOrderModal';
 import { WhatsAppIcon } from '../coins/OrderFlowSubModals';
 import { normalizeCheckoutFormConfig } from '../../lib/checkoutForm';
@@ -57,6 +58,7 @@ export function AdminWebsiteEditorPanel({
   onSaved,
 }: AdminWebsiteEditorPanelProps) {
   const { isAdmin: authIsAdmin } = useAuth();
+  const { td, locale } = useDashboardI18n('admin');
   const canManageSettings = isAdminProp ?? authIsAdmin;
 
   const [draft, setDraft] = useState<StoreSettingsBundle>(settings);
@@ -108,16 +110,14 @@ export function AdminWebsiteEditorPanel({
 
     if (remoteUpdated && settings.updated_at !== baseline.updated_at) {
       lastAppliedSettingsRef.current = settings;
-      setNotice(
-        'Settings were updated elsewhere in Supabase. Click "Reload from Supabase" to view them, or Save Changes to keep your edits.'
-      );
+      setNotice(td('webRemoteUpdatedNotice'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
 
   const openWhatsappModal = () => {
     if (!canManageSettings) {
-      setError('Administrator access is required to edit support settings.');
+      setError(td('webErrEditSupportPerm'));
       return;
     }
     setWhatsappModalError(null);
@@ -131,24 +131,18 @@ export function AdminWebsiteEditorPanel({
   const handleSaveWhatsappModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageSettings) {
-      setWhatsappModalError(
-        'Permission denied: only administrators can save settings.'
-      );
+      setWhatsappModalError(td('webErrSavePerm'));
       return;
     }
     if (!settingsLoaded && !draft.updated_at) {
-      setWhatsappModalError(
-        'Live settings have not finished loading from Supabase yet. Close this modal and click "Reload from Supabase" before saving.'
-      );
+      setWhatsappModalError(td('webErrNotLoadedModal'));
       return;
     }
 
     const trimmed = whatsappModalUrl.trim();
     const normalized = trimmed || DEFAULT_WHATSAPP_SUPPORT_URL;
     if (!isValidWhatsAppSupportUrl(normalized)) {
-      setWhatsappModalError(
-        'Customer Support WhatsApp Link must be a valid https:// WhatsApp URL (wa.me, api.whatsapp.com, chat.whatsapp.com, or web.whatsapp.com).'
-      );
+      setWhatsappModalError(td('webErrInvalidWhatsappUrl'));
       return;
     }
 
@@ -177,13 +171,10 @@ export function AdminWebsiteEditorPanel({
       }));
       onSaved(saved);
       setWhatsappModalOpen(false);
-      setNotice('Customer Support WhatsApp Link saved to Supabase.');
+      setNotice(td('webNoticeWhatsappSavedToSupabase'));
     } catch (err) {
       setWhatsappModalError(
-        toReadableStoreSettingsError(
-          err,
-          'Unable to save Customer Support WhatsApp Link.'
-        )
+        toReadableStoreSettingsError(err, td('webErrSaveWhatsappToSupabase'))
       );
     } finally {
       setSavingWhatsappModal(false);
@@ -192,7 +183,7 @@ export function AdminWebsiteEditorPanel({
 
   const handleReload = async () => {
     if (!canManageSettings) {
-      setError('Administrator access is required to reload store settings.');
+      setError(td('webErrReloadPerm'));
       return;
     }
     setReloading(true);
@@ -208,9 +199,9 @@ export function AdminWebsiteEditorPanel({
       tempQrPathsRef.current = [];
       tempBannerUrlsRef.current = [];
       onSaved(latest);
-      setNotice('Latest settings loaded from Supabase.');
+      setNotice(td('webNoticeLoadedLatest'));
     } catch (err) {
-      setError(toReadableStoreSettingsError(err, 'Unable to reload settings.'));
+      setError(toReadableStoreSettingsError(err, td('webErrReloadSettings')));
     } finally {
       setReloading(false);
     }
@@ -220,7 +211,7 @@ export function AdminWebsiteEditorPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!canManageSettings) {
-      setError('Administrator access is required to upload banner images.');
+      setError(td('webErrUploadBannerPerm'));
       return;
     }
     setUploadingBanner(true);
@@ -234,11 +225,9 @@ export function AdminWebsiteEditorPanel({
         ...prev,
         website_content: { ...prev.website_content, banner_image_url: url },
       }));
-      setNotice('Banner image uploaded. Click Save Changes to publish.');
+      setNotice(td('webNoticeBannerUploaded'));
     } catch (err) {
-      setError(
-        toReadableStoreSettingsError(err, 'Unable to upload banner image.')
-      );
+      setError(toReadableStoreSettingsError(err, td('webErrUploadBanner')));
     } finally {
       setUploadingBanner(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -253,7 +242,7 @@ export function AdminWebsiteEditorPanel({
       ...prev,
       website_content: { ...prev.website_content, banner_image_url: '' },
     }));
-    setNotice('Banner image cleared. Click Save Changes to confirm.');
+    setNotice(td('webNoticeBannerCleared'));
   };
 
   const handleUploadQrImage = async (
@@ -262,7 +251,7 @@ export function AdminWebsiteEditorPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!canManageSettings) {
-      setError('Administrator access is required to upload payment QR images.');
+      setError(td('webErrUploadQrPerm'));
       return;
     }
     setUploadingQr(true);
@@ -281,11 +270,9 @@ export function AdminWebsiteEditorPanel({
           qr_image_path: uploaded.path,
         },
       }));
-      setNotice('QR code image uploaded. Click Save Changes to apply.');
+      setNotice(td('webNoticeQrStaged'));
     } catch (err) {
-      setError(
-        toReadableStoreSettingsError(err, 'Unable to upload payment QR image.')
-      );
+      setError(toReadableStoreSettingsError(err, td('webErrUploadQr')));
     } finally {
       setUploadingQr(false);
       if (qrFileRef.current) qrFileRef.current.value = '';
@@ -305,35 +292,33 @@ export function AdminWebsiteEditorPanel({
         qr_image_path: '',
       },
     }));
-    setNotice(
-      'QR image staged for removal. Existing QR account details are preserved. Click Save Changes to confirm.'
-    );
+    setNotice(td('webNoticeQrRemovedStaged'));
   };
 
   const validateBeforeSave = (): string | null => {
     if (!settingsLoaded && !draft.updated_at) {
-      return 'Live settings have not finished loading from Supabase yet. Click "Reload from Supabase" before saving so existing payment details are never overwritten.';
+      return td('webErrNotLoadedSave');
     }
     const storeName = draft.store_settings.store_name.trim();
     if (!storeName) {
-      return 'Store Display Name is required.';
+      return td('webValStoreNameReq');
     }
     if (
       !draft.store_settings.ios_enabled &&
       !draft.store_settings.ios_coming_soon_label.trim()
     ) {
-      return 'iOS Status Badge Label is required when iOS orders are disabled.';
+      return td('webValIosBadgeReq');
     }
     for (const w of draft.payment_settings.wallets) {
       if (w.enabled) {
         if (!w.name.trim() || !w.receiving_number.trim()) {
-          return `Enabled payment wallet "${w.id}" must include both display name and receiving number.`;
+          return td('webValWalletMissing', { id: w.id });
         }
       }
     }
     const qrImageUrl = (draft.payment_settings.qr_image_url ?? '').trim();
     if (qrImageUrl && !/^(https?:\/\/|\/(?!\/))/i.test(qrImageUrl)) {
-      return 'QR Code Image URL must start with https://, http://, or /.';
+      return td('webValQrUrlPrefix');
     }
     if (draft.payment_settings.qr_enabled) {
       const hasNameAndNumber = Boolean(
@@ -341,16 +326,16 @@ export function AdminWebsiteEditorPanel({
           draft.payment_settings.qr_account_number.trim()
       );
       if (!hasNameAndNumber && !qrImageUrl) {
-        return 'Provide QR Account Name and Account Number (or upload a QR image) when QR Code option is enabled.';
+        return td('webValQrAccountReq');
       }
     }
     const bannerUrl = draft.website_content.banner_image_url.trim();
     if (bannerUrl && !/^(https?:\/\/|\/(?!\/))/i.test(bannerUrl)) {
-      return 'Banner Image URL must start with https://, http://, or /.';
+      return td('webValBannerUrlPrefix');
     }
     const whatsappUrl = (draft.store_settings.whatsapp_support_url ?? '').trim();
     if (whatsappUrl && !isValidWhatsAppSupportUrl(whatsappUrl)) {
-      return 'Customer Support WhatsApp Link must be a valid https:// WhatsApp URL (wa.me, api.whatsapp.com, chat.whatsapp.com, or web.whatsapp.com).';
+      return td('webErrInvalidWhatsappUrl');
     }
     return null;
   };
@@ -358,7 +343,7 @@ export function AdminWebsiteEditorPanel({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManageSettings) {
-      setError('Permission denied: only administrators can save settings.');
+      setError(td('webErrSavePerm'));
       return;
     }
     const validationError = validateBeforeSave();
@@ -400,7 +385,13 @@ export function AdminWebsiteEditorPanel({
           await removePaymentQrImage(qrPath);
         } catch (storageErr) {
           cleanupWarnings.push(
-            `QR storage removal failed (${qrPath}): ${toReadableStoreSettingsError(storageErr, 'Unable to remove old QR image from Storage.')}`
+            td('webQrStorageRemoveWarn', {
+              path: qrPath,
+              err: toReadableStoreSettingsError(
+                storageErr,
+                td('webErrSaveSettings')
+              ),
+            })
           );
         }
       }
@@ -420,7 +411,12 @@ export function AdminWebsiteEditorPanel({
           await removeStoreProductImageByUrl(bannerUrl);
         } catch (storageErr) {
           cleanupWarnings.push(
-            `Banner storage removal failed: ${toReadableStoreSettingsError(storageErr, 'Unable to remove old banner image from Storage.')}`
+            td('webBannerStorageRemoveWarn', {
+              err: toReadableStoreSettingsError(
+                storageErr,
+                td('webErrSaveSettings')
+              ),
+            })
           );
         }
       }
@@ -430,12 +426,12 @@ export function AdminWebsiteEditorPanel({
       lastAppliedSettingsRef.current = saved;
       setDraft(saved);
       onSaved(saved);
-      setNotice('Settings saved to Supabase and published.');
+      setNotice(td('webNoticeSettingsPublished'));
       if (cleanupWarnings.length > 0) {
         setError(cleanupWarnings.join(' '));
       }
     } catch (err) {
-      setError(toReadableStoreSettingsError(err, 'Unable to save settings.'));
+      setError(toReadableStoreSettingsError(err, td('webErrSaveSettings')));
     } finally {
       setSaving(false);
     }
@@ -493,11 +489,10 @@ export function AdminWebsiteEditorPanel({
       >
         <ShieldAlert className="w-8 h-8 text-[#D90429] mx-auto" />
         <h2 className="font-display text-sm font-bold text-[#111827]">
-          Administrator Permission Required
+          {td('webPermReqTitle')}
         </h2>
         <p className="text-xs text-[#6B7280] max-w-md mx-auto">
-          Only active administrators can view or modify store operating,
-          payment, and website settings.
+          {td('webPermReqDesc')}
         </p>
       </div>
     );
@@ -519,13 +514,15 @@ export function AdminWebsiteEditorPanel({
         <div>
           <h2 className="font-display text-sm font-bold text-[#111827]">
             {mode === 'settings'
-              ? 'Operating & Payment Settings'
-              : 'Website Content Editor'}
+              ? td('webTitleSettings')
+              : td('webTitleEditor')}
           </h2>
           <p className="text-[11px] text-[#6B7280]">
             {draft.updated_at
-              ? `Last saved in Supabase: ${new Date(draft.updated_at).toLocaleString()}`
-              : 'Synced with Supabase store_settings'}
+              ? td('webLastSavedAt', {
+                  dt: new Date(draft.updated_at).toLocaleString(locale),
+                })
+              : td('webSyncedWithSupabase')}
           </p>
         </div>
         <button
@@ -537,7 +534,9 @@ export function AdminWebsiteEditorPanel({
           <RefreshCw
             className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`}
           />
-          <span>{reloading ? 'Refreshing...' : 'Reload from Supabase'}</span>
+          <span>
+            {reloading ? td('refreshing') : td('webReloadFromSupabase')}
+          </span>
         </button>
       </div>
 
@@ -566,18 +565,17 @@ export function AdminWebsiteEditorPanel({
           <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
             <div>
               <h2 className="font-display text-sm font-bold text-[#111827]">
-                Store Headings &amp; Presentation Copy
+                {td('webStoreHeadingsTitle')}
               </h2>
               <p className="text-[11px] text-[#6B7280] mt-0.5">
-                Editing display labels never changes underlying database columns,
-                validation, or order submission logic.
+                {td('webStoreHeadingsDesc')}
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Store Navigation Tab Label
+                  {td('webLblStoreNavTab')}
                 </label>
                 <input
                   type="text"
@@ -708,12 +706,12 @@ export function AdminWebsiteEditorPanel({
           {/* Optional Store Banner */}
           <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
             <h2 className="font-display text-sm font-bold text-[#111827]">
-              Store Banner (Optional)
+              {td('webBannerOptionalTitle')}
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Banner Title
+                  {td('webLblBannerTitle')}
                 </label>
                 <input
                   type="text"
@@ -725,13 +723,13 @@ export function AdminWebsiteEditorPanel({
                       scopeEl: e.currentTarget.form,
                     })
                   }
-                  placeholder="Leave empty to hide banner"
+                  placeholder={td('webBannerLeaveEmptyHint')}
                   className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Banner Subtitle
+                  {td('webLblBannerSubtitle')}
                 </label>
                 <input
                   type="text"
@@ -748,7 +746,7 @@ export function AdminWebsiteEditorPanel({
               </div>
               <div className="space-y-2 sm:col-span-2">
                 <label className="font-semibold text-[#374151]">
-                  Banner Image
+                  {td('webBannerImageLabel')}
                 </label>
                 {draft.website_content.banner_image_url.trim() && (
                   <div className="flex items-center gap-3 rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-2.5">
@@ -762,13 +760,13 @@ export function AdminWebsiteEditorPanel({
                         />
                       ) : (
                         <span className="text-[10px] text-[#B91C1C] text-center px-1">
-                          Preview failed
+                          {td('webBannerPreviewFailed')}
                         </span>
                       )}
                     </div>
                     <p className="text-[11px] text-[#6B7280] break-all flex-1">
                       {bannerPreviewFailed
-                        ? 'Could not load preview from this image URL.'
+                        ? td('webBannerPreviewLoadError')
                         : draft.website_content.banner_image_url}
                     </p>
                   </div>
@@ -790,10 +788,10 @@ export function AdminWebsiteEditorPanel({
                     <ImageIcon className="w-3.5 h-3.5 text-[#D90429]" />
                     <span>
                       {uploadingBanner
-                        ? 'Uploading...'
+                        ? td('webQrUploadingBtn')
                         : draft.website_content.banner_image_url.trim()
-                          ? 'Replace Image'
-                          : 'Upload Image'}
+                          ? td('webBtnReplaceImage')
+                          : td('webBtnUploadImage')}
                     </span>
                   </button>
                   {draft.website_content.banner_image_url.trim() && (
@@ -804,7 +802,7 @@ export function AdminWebsiteEditorPanel({
                       className="min-h-[38px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] inline-flex items-center gap-1 disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>Remove Image</span>
+                      <span>{td('webBtnRemoveImage')}</span>
                     </button>
                   )}
                   <input
@@ -821,7 +819,7 @@ export function AdminWebsiteEditorPanel({
                         scopeEl: e.currentTarget.form,
                       })
                     }
-                    placeholder="Or paste image URL"
+                    placeholder={td('webPasteImageUrlPlaceholder')}
                     className="w-full sm:w-auto sm:flex-1 min-w-0 min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                   />
                 </div>
@@ -1016,10 +1014,10 @@ export function AdminWebsiteEditorPanel({
           <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3 text-xs">
             <div>
               <h3 className="font-display text-sm font-bold text-[#111827]">
-                Order &amp; Platform Availability
+                {td('webOpsSectionTitle')}
               </h3>
               <p className="text-[11px] text-[#6B7280] mt-0.5">
-                Enforced server-side during checkout and payment order creation.
+                {td('webOpsSectionDesc')}
               </p>
             </div>
 
@@ -1041,11 +1039,10 @@ export function AdminWebsiteEditorPanel({
                 />
                 <span>
                   <span className="font-semibold text-[#111827] block">
-                    Allow Guest Orders
+                    {td('webAllowGuestTitle')}
                   </span>
                   <span className="text-[11px] text-[#6B7280]">
-                    When disabled, customers must sign in before creating new
-                    payment orders.
+                    {td('webAllowGuestDesc')}
                   </span>
                 </span>
               </label>
@@ -1071,11 +1068,10 @@ export function AdminWebsiteEditorPanel({
                 />
                 <span>
                   <span className="font-semibold text-[#111827] block">
-                    Enable iOS Storefront &amp; Orders
+                    {td('webEnableIosTitle')}
                   </span>
                   <span className="text-[11px] text-[#6B7280]">
-                    Allow customers to switch to iOS and submit iOS product
-                    orders.
+                    {td('webEnableIosDesc')}
                   </span>
                 </span>
               </label>
@@ -1084,7 +1080,7 @@ export function AdminWebsiteEditorPanel({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Default Storefront Platform
+                  {td('webLblDefaultStorePlatform')}
                 </label>
                 <select
                   value={
@@ -1108,14 +1104,16 @@ export function AdminWebsiteEditorPanel({
                     value="ios"
                     disabled={!draft.store_settings.ios_enabled}
                   >
-                    iOS {draft.store_settings.ios_enabled ? '' : '(Enable iOS first)'}
+                    {draft.store_settings.ios_enabled
+                      ? 'iOS'
+                      : td('webOptIosEnableFirst')}
                   </option>
                 </select>
               </div>
 
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  iOS Status Badge Label (when disabled)
+                  {td('webLblIosBadgeDisabled')}
                 </label>
                 <input
                   type="text"
@@ -1136,7 +1134,7 @@ export function AdminWebsiteEditorPanel({
                     })
                   }
                   disabled={draft.store_settings.ios_enabled}
-                  placeholder="Coming Soon"
+                  placeholder={td('webComingSoonPlaceholder')}
                   className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs disabled:bg-[#F3F4F6] disabled:text-[#9CA3AF]"
                 />
               </div>
@@ -1146,12 +1144,12 @@ export function AdminWebsiteEditorPanel({
           {/* Store Identity & Customer Support Note */}
           <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3 text-xs">
             <h3 className="font-display text-sm font-bold text-[#111827]">
-              Store Configuration &amp; Support Note
+              {td('webStoreConfigTitle')}
             </h3>
             <div className="space-y-3">
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Store Display Name
+                  {td('webLblStoreDisplayName')}
                 </label>
                 <input
                   type="text"
@@ -1176,7 +1174,7 @@ export function AdminWebsiteEditorPanel({
               </div>
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Customer Support &amp; Fulfillment Note
+                  {td('webLblFulfillmentNote')}
                 </label>
                 <textarea
                   rows={2}
@@ -1191,12 +1189,11 @@ export function AdminWebsiteEditorPanel({
                       },
                     }))
                   }
-                  placeholder="e.g. Fast manual fulfillment after verification. Support tickets are handled inside Track Order."
+                  placeholder={td('webSupportNotePlaceholder')}
                   className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-base sm:text-xs resize-y"
                 />
                 <p className="text-[11px] text-[#6B7280]">
-                  Shown to customers on the storefront and checkout/tracking
-                  modals. Leave blank to hide.
+                  {td('webSupportNoteHint')}
                 </p>
               </div>
               <div className="rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-3.5 space-y-2.5">
@@ -1205,7 +1202,7 @@ export function AdminWebsiteEditorPanel({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-[#111827] inline-flex items-center gap-1.5">
                         <WhatsAppIcon className="w-4 h-4 text-[#16A34A] shrink-0" />
-                        <span>Customer Support WhatsApp Link</span>
+                        <span>{td('webWhatsappTitle')}</span>
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
@@ -1214,12 +1211,13 @@ export function AdminWebsiteEditorPanel({
                             : 'bg-gray-100 text-[#4B5563] border border-black/[0.06]'
                         }`}
                       >
-                        {isCustomWhatsappUrl ? 'Custom URL' : 'Default URL'}
+                        {isCustomWhatsappUrl
+                          ? td('webWhatsappCustomBadge')
+                          : td('webWhatsappDefaultBadge')}
                       </span>
                     </div>
                     <p className="text-[11px] text-[#6B7280]">
-                      Opened by the &ldquo;Contact Customer Support&rdquo;
-                      button on submitted, pending, and rejected refund screens.
+                      {td('webWhatsappDesc')}
                     </p>
                   </div>
                   <button
@@ -1229,7 +1227,7 @@ export function AdminWebsiteEditorPanel({
                     className="min-h-[34px] px-3 rounded-lg border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Pencil className="w-3.5 h-3.5 text-[#D90429]" />
-                    <span>Edit WhatsApp Link</span>
+                    <span>{td('webWhatsappEditBtn')}</span>
                   </button>
                 </div>
 
@@ -1243,7 +1241,7 @@ export function AdminWebsiteEditorPanel({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] hover:text-[#15803D] shrink-0"
                   >
-                    <span>Test Link</span>
+                    <span>{td('webWhatsappTestLink')}</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
@@ -1256,11 +1254,10 @@ export function AdminWebsiteEditorPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-display text-sm font-bold text-[#111827]">
-                  Wallet Receiving &amp; Payment Configuration
+                  {td('webWalletCardTitle')}
                 </h3>
                 <p className="text-[11px] text-[#6B7280] mt-0.5">
-                  Receiving numbers are kept private from public settings feeds
-                  and only served via checkout RPCs when enabled.
+                  {td('webWalletCardDesc')}
                 </p>
               </div>
               <span
@@ -1270,15 +1267,16 @@ export function AdminWebsiteEditorPanel({
                     : 'bg-amber-50 text-amber-800'
                 }`}
               >
-                {enabledWalletsCount} of {draft.payment_settings.wallets.length}{' '}
-                wallets active
+                {td('webWalletActiveCount', {
+                  enabled: enabledWalletsCount,
+                  total: draft.payment_settings.wallets.length,
+                })}
               </span>
             </div>
 
             {enabledWalletsCount === 0 && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900">
-                All payment wallets are currently disabled. New customer payment
-                checkouts will be paused until at least one wallet is enabled.
+                {td('webAllWalletsDisabledBanner')}
               </div>
             )}
 
@@ -1294,7 +1292,7 @@ export function AdminWebsiteEditorPanel({
                   <input
                     type="text"
                     enterKeyHint="next"
-                    aria-label={`${w.id} display name`}
+                    aria-label={td('webWalletNameAria', { id: w.id })}
                     value={w.name}
                     onChange={(e) =>
                       updateWallet(w.id, { name: e.target.value })
@@ -1304,14 +1302,14 @@ export function AdminWebsiteEditorPanel({
                         scopeEl: e.currentTarget.form,
                       })
                     }
-                    placeholder="Wallet Name"
+                    placeholder={td('webWalletNamePlaceholder')}
                     className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white text-base sm:text-xs font-semibold"
                   />
                   <input
                     type="text"
                     inputMode="tel"
                     enterKeyHint="next"
-                    aria-label={`${w.id} receiving number`}
+                    aria-label={td('webWalletNumberAria', { id: w.id })}
                     value={w.receiving_number}
                     onChange={(e) =>
                       updateWallet(w.id, { receiving_number: e.target.value })
@@ -1321,7 +1319,7 @@ export function AdminWebsiteEditorPanel({
                         scopeEl: e.currentTarget.form,
                       })
                     }
-                    placeholder="Receiving Number"
+                    placeholder={td('webWalletNumberPlaceholder')}
                     className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white font-mono text-base sm:text-xs"
                   />
                   <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs font-medium text-[#374151]">
@@ -1333,7 +1331,7 @@ export function AdminWebsiteEditorPanel({
                       }
                       className="accent-[#D90429]"
                     />
-                    <span>Enabled</span>
+                    <span>{td('webWalletEnabled')}</span>
                   </label>
                 </div>
               ))}
@@ -1342,13 +1340,13 @@ export function AdminWebsiteEditorPanel({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 text-xs">
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  QR Account Name
+                  {td('webQrAccountName')}
                 </label>
                 <input
                   type="text"
                   enterKeyHint="next"
                   value={draft.payment_settings.qr_account_name}
-                  placeholder="e.g. SOMPLAY Merchant"
+                  placeholder={td('webQrAccountNamePlaceholder')}
                   onChange={(e) =>
                     setDraft((prev) => ({
                       ...prev,
@@ -1368,14 +1366,14 @@ export function AdminWebsiteEditorPanel({
               </div>
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  QR Account Number
+                  {td('webQrAccountNumber')}
                 </label>
                 <input
                   type="text"
                   inputMode="tel"
                   enterKeyHint="done"
                   value={draft.payment_settings.qr_account_number}
-                  placeholder="e.g. 25261xxxxxxx"
+                  placeholder={td('webQrAccountNumberPlaceholder')}
                   onChange={(e) =>
                     setDraft((prev) => ({
                       ...prev,
@@ -1410,7 +1408,7 @@ export function AdminWebsiteEditorPanel({
                     }
                     className="accent-[#D90429]"
                   />
-                  <span>Show QR Code Option</span>
+                  <span>{td('webShowQrOption')}</span>
                 </label>
               </div>
             </div>
@@ -1420,11 +1418,10 @@ export function AdminWebsiteEditorPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold text-[#111827]">
-                    Merchant Payment QR Code Image
+                    {td('webQrImageTitle')}
                   </p>
                   <p className="text-[11px] text-[#6B7280] mt-0.5">
-                    Displayed in customer checkout whenever QR payment is
-                    enabled. Uploads are restricted to administrators.
+                    {td('webQrImageDesc')}
                   </p>
                 </div>
 
@@ -1449,10 +1446,10 @@ export function AdminWebsiteEditorPanel({
                     )}
                     <span>
                       {uploadingQr
-                        ? 'Uploading...'
+                        ? td('webQrUploadingBtn')
                         : draft.payment_settings.qr_image_url
-                          ? 'Replace QR Image'
-                          : 'Upload QR Image'}
+                          ? td('webQrReplaceBtn')
+                          : td('webQrUploadBtn')}
                     </span>
                   </button>
 
@@ -1464,7 +1461,7 @@ export function AdminWebsiteEditorPanel({
                         onClick={() => setConfirmingQrRemove(true)}
                         className="min-h-[34px] px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] disabled:opacity-50"
                       >
-                        Remove QR Image
+                        {td('webQrRemoveBtn')}
                       </button>
                     )}
                 </div>
@@ -1473,8 +1470,7 @@ export function AdminWebsiteEditorPanel({
               {confirmingQrRemove && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#B91C1C]">
                   <span className="font-medium">
-                    Confirm removing the saved QR image? (QR Account Name &amp;
-                    Number will stay intact.)
+                    {td('webQrConfirmRemovePrompt')}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -1482,14 +1478,14 @@ export function AdminWebsiteEditorPanel({
                       onClick={() => setConfirmingQrRemove(false)}
                       className="min-h-[28px] px-2.5 rounded-md border border-black/[0.12] bg-white text-[#374151] font-semibold"
                     >
-                      Cancel
+                      {td('cancel')}
                     </button>
                     <button
                       type="button"
                       onClick={handleConfirmRemoveQrImage}
                       className="min-h-[28px] px-2.5 rounded-md bg-[#D90429] text-white font-semibold"
                     >
-                      Confirm Remove
+                      {td('webQrConfirmRemoveBtn')}
                     </button>
                   </div>
                 </div>
@@ -1501,19 +1497,19 @@ export function AdminWebsiteEditorPanel({
                     {!qrPreviewFailed ? (
                       <img
                         src={draft.payment_settings.qr_image_url}
-                        alt="Saved Merchant Payment QR Code"
+                        alt={td('webQrPreviewAlt')}
                         onError={() => setQrPreviewFailed(true)}
                         className="w-full h-full object-contain p-1"
                       />
                     ) : (
                       <span className="text-[10px] text-[#B91C1C] text-center px-2">
-                        Preview unavailable
+                        {td('webQrPreviewUnavailable')}
                       </span>
                     )}
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
                     <p className="font-semibold text-[#111827]">
-                      Saved QR Preview
+                      {td('webQrSavedPreviewTitle')}
                     </p>
                     <p className="font-mono text-[11px] text-[#6B7280] break-all">
                       {draft.payment_settings.qr_image_path ||
@@ -1521,14 +1517,14 @@ export function AdminWebsiteEditorPanel({
                     </p>
                     {qrPreviewFailed && (
                       <p className="text-[11px] text-[#B91C1C]">
-                        Could not load the image preview from this URL.
+                        {td('webQrPreviewLoadError')}
                       </p>
                     )}
                   </div>
                 </div>
               ) : (
                 <p className="text-[11px] text-[#6B7280]">
-                  No QR code image saved yet.
+                  {td('webQrNoSavedImage')}
                 </p>
               )}
             </div>
@@ -1539,15 +1535,12 @@ export function AdminWebsiteEditorPanel({
             <Info className="w-4 h-4 text-[#6B7280] shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p className="font-semibold text-[#111827]">
-                Backend-Supported Operating Controls
+                {td('webBackendControlsTitle')}
               </p>
               <p>
-                Only settings backed by the live <code>store_settings</code>{' '}
-                table and RPCs are shown here. Automated business operating-hours
-                schedules, global order/shipping freeze switches, structured
-                support channels, and configurable refund policy windows are not
-                defined in the current database schema and require a future
-                migration.
+                {td('webBackendControlsBodyPrefix')}
+                <code>store_settings</code>
+                {td('webBackendControlsBodySuffix')}
               </p>
             </div>
           </div>
@@ -1564,7 +1557,7 @@ export function AdminWebsiteEditorPanel({
         ) : (
           <Save className="w-4 h-4" />
         )}
-        <span>{saving ? 'Saving...' : 'Save Changes'}</span>
+        <span>{saving ? td('saving') : td('saveChanges')}</span>
       </button>
     </form>
 
@@ -1576,7 +1569,7 @@ export function AdminWebsiteEditorPanel({
         zIndexClass="z-[60]"
         maxWidthClass="max-w-md"
         panelClassName="p-5 sm:p-6 space-y-4"
-        ariaLabel="Edit Customer Support WhatsApp Link"
+        ariaLabel={td('webModalEditWhatsappAria')}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -1585,10 +1578,10 @@ export function AdminWebsiteEditorPanel({
             </div>
             <div>
               <h3 className="font-display text-base font-bold text-[#111827]">
-                Edit WhatsApp Support Link
+                {td('webModalEditWhatsappTitle')}
               </h3>
               <p className="text-[11px] text-[#6B7280]">
-                Used by customer refund support buttons across SOMPLAY.
+                {td('webModalEditWhatsappDesc')}
               </p>
             </div>
           </div>
@@ -1596,7 +1589,7 @@ export function AdminWebsiteEditorPanel({
             type="button"
             disabled={savingWhatsappModal}
             onClick={() => setWhatsappModalOpen(false)}
-            aria-label="Close"
+            aria-label={td('close')}
             className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-50 transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
@@ -1612,7 +1605,7 @@ export function AdminWebsiteEditorPanel({
               htmlFor="whatsapp-support-modal-url"
               className="font-semibold text-[#374151] block"
             >
-              WhatsApp Support URL
+              {td('webModalWhatsappUrlLabel')}
             </label>
             <input
               id="whatsapp-support-modal-url"
@@ -1629,12 +1622,14 @@ export function AdminWebsiteEditorPanel({
               className="w-full min-h-[40px] px-3 rounded-xl border border-black/[0.12] bg-white font-mono text-base sm:text-xs text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/25 focus:border-[#D90429]"
             />
             <p className="text-[11px] text-[#6B7280]">
-              Enter an <span className="font-mono">https://</span> link on{' '}
+              {td('webModalWhatsappHintPrefix')}
+              <span className="font-mono">https://</span>
+              {td('webModalWhatsappHintMiddle')}
               <span className="font-mono">wa.me</span>,{' '}
               <span className="font-mono">api.whatsapp.com</span>,{' '}
-              <span className="font-mono">chat.whatsapp.com</span>, or{' '}
-              <span className="font-mono">web.whatsapp.com</span>. Leave blank to
-              restore the default SOMPLAY link.
+              <span className="font-mono">chat.whatsapp.com</span>,{' '}
+              <span className="font-mono">web.whatsapp.com</span>
+              {td('webModalWhatsappHintSuffix')}
             </p>
           </div>
 
@@ -1649,7 +1644,7 @@ export function AdminWebsiteEditorPanel({
               className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#4B5563] hover:text-[#111827] disabled:opacity-50"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset to Default</span>
+              <span>{td('webModalResetDefaultBtn')}</span>
             </button>
 
             {isValidWhatsAppSupportUrl(
@@ -1661,7 +1656,7 @@ export function AdminWebsiteEditorPanel({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16A34A] hover:text-[#15803D]"
               >
-                <span>Preview Link</span>
+                <span>{td('webModalPreviewLink')}</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             )}
@@ -1684,7 +1679,7 @@ export function AdminWebsiteEditorPanel({
               onClick={() => setWhatsappModalOpen(false)}
               className="flex-1 min-h-[42px] rounded-full border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] disabled:opacity-50 transition-colors"
             >
-              Cancel
+              {td('cancel')}
             </button>
             <button
               type="submit"
@@ -1695,7 +1690,9 @@ export function AdminWebsiteEditorPanel({
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               )}
               <span>
-                {savingWhatsappModal ? 'Saving...' : 'Save WhatsApp Link'}
+                {savingWhatsappModal
+                  ? td('saving')
+                  : td('webModalSaveWhatsappBtn')}
               </span>
             </button>
           </div>

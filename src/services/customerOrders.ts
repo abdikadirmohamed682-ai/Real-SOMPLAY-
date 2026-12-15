@@ -1045,26 +1045,49 @@ export function canCustomerSubmitAccount(
   return true;
 }
 
+export type CodeBlockedReasonCode =
+  | 'pending_review'
+  | 'window_expired'
+  | 'all_attempts_used'
+  | 'round_closed'
+  | 'round_max_reached';
+
 export function canCustomerSubmitCode(
   bundle: CustomerOrderBundle | null,
   timer: CustomerCorrectionTimerState
 ): {
   allowed: boolean;
   blockedReason: string | null;
+  blockedReasonCode?: CodeBlockedReasonCode | null;
   round: CustomerCodeRound | null;
 } {
   const shp = bundle?.shipping_order;
   if (!shp) {
-    return { allowed: false, blockedReason: null, round: null };
+    return {
+      allowed: false,
+      blockedReason: null,
+      blockedReasonCode: null,
+      round: null,
+    };
   }
 
   const round = getActiveCustomerCodeRound(shp);
   if (shp.queue_bucket !== 'active') {
-    return { allowed: false, blockedReason: null, round };
+    return {
+      allowed: false,
+      blockedReason: null,
+      blockedReasonCode: null,
+      round,
+    };
   }
 
   if (shp.email_verification_status !== 'verified_successfully') {
-    return { allowed: false, blockedReason: null, round };
+    return {
+      allowed: false,
+      blockedReason: null,
+      blockedReasonCode: null,
+      round,
+    };
   }
 
   if (shp.status === 'verifying_code' || round?.has_pending_attempt) {
@@ -1072,6 +1095,7 @@ export function canCustomerSubmitCode(
       allowed: false,
       blockedReason:
         'Your latest verification code is currently being reviewed by staff.',
+      blockedReasonCode: 'pending_review',
       round,
     };
   }
@@ -1080,7 +1104,12 @@ export function canCustomerSubmitCode(
     shp.status !== 'awaiting_verification_code' &&
     shp.status !== 'code_not_verified'
   ) {
-    return { allowed: false, blockedReason: null, round };
+    return {
+      allowed: false,
+      blockedReason: null,
+      blockedReasonCode: null,
+      round,
+    };
   }
 
   if (timer.isExpired) {
@@ -1088,17 +1117,19 @@ export function canCustomerSubmitCode(
       allowed: false,
       blockedReason:
         'The code entry window has expired. Please wait for staff to reopen a window or request support.',
+      blockedReasonCode: 'window_expired',
       round,
     };
   }
 
   if (!round || round.status !== 'open') {
+    const allUsed = shp.total_code_attempts_used >= TOTAL_MAX_CODE_ATTEMPTS;
     return {
       allowed: false,
-      blockedReason:
-        shp.total_code_attempts_used >= TOTAL_MAX_CODE_ATTEMPTS
-          ? 'All 12 verification code attempts (5 + 5 + 2) have been used.'
-          : 'This code round is closed. Please wait for staff to allow the next round.',
+      blockedReason: allUsed
+        ? 'All 12 verification code attempts (5 + 5 + 2) have been used.'
+        : 'This code round is closed. Please wait for staff to allow the next round.',
+      blockedReasonCode: allUsed ? 'all_attempts_used' : 'round_closed',
       round,
     };
   }
@@ -1112,11 +1143,17 @@ export function canCustomerSubmitCode(
       allowed: false,
       blockedReason:
         'Maximum attempts for the current round have been reached. Please wait for staff action.',
+      blockedReasonCode: 'round_max_reached',
       round,
     };
   }
 
-  return { allowed: true, blockedReason: null, round };
+  return {
+    allowed: true,
+    blockedReason: null,
+    blockedReasonCode: null,
+    round,
+  };
 }
 
 export interface CustomerRefundEligibility {

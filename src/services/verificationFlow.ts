@@ -49,6 +49,11 @@ export interface ActiveVerificationTimerSnapshot {
   isExpired: boolean;
 }
 
+export type VerificationExhaustedReasonCode =
+  | 'code_attempts'
+  | 'code_window_expired'
+  | 'account_attempts';
+
 export interface ComputedVerificationFlowState {
   emailAttemptsUsed: number;
   emailAttemptsRemaining: number;
@@ -62,6 +67,7 @@ export interface ComputedVerificationFlowState {
   codeTimer: ActiveVerificationTimerSnapshot | null;
   isVerificationExhausted: boolean;
   exhaustedReason: string | null;
+  exhaustedReasonCode: VerificationExhaustedReasonCode | null;
   isQueueMissed: boolean;
   isCodeVerified: boolean;
   isInPostSubmitCodeView: boolean;
@@ -506,15 +512,19 @@ export function computeVerificationFlowState(
   );
 
   let exhaustedReason: string | null = null;
+  let exhaustedReasonCode: VerificationExhaustedReasonCode | null = null;
   if (allThreeCodeAttemptsFailed) {
     exhaustedReason =
       'All 3 verification code attempts did not succeed.';
+    exhaustedReasonCode = 'code_attempts';
   } else if (finalCodeWindowExpired) {
     exhaustedReason =
       'The final 2-minute verification code window expired.';
+    exhaustedReasonCode = 'code_window_expired';
   } else if (allAccountAttemptsFailed) {
     exhaustedReason =
       'All 3 account details submission attempts have been used.';
+    exhaustedReasonCode = 'account_attempts';
   }
 
   const canSubmitAccountDetails = Boolean(
@@ -554,6 +564,7 @@ export function computeVerificationFlowState(
     codeTimer,
     isVerificationExhausted,
     exhaustedReason,
+    exhaustedReasonCode,
     isQueueMissed,
     isCodeVerified,
     isInPostSubmitCodeView,

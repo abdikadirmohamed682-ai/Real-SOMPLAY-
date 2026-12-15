@@ -1,5 +1,5 @@
 export type CustomerLanguage = 'en' | 'so';
-export type DashboardLanguage = 'en' | 'ar' | 'so';
+export type DashboardLanguage = 'en' | 'so';
 export type LanguageScope = 'customer' | 'admin' | 'employee';
 
 export interface LanguageOption<T extends string> {
@@ -34,12 +34,6 @@ export const DASHBOARD_LANGUAGE_OPTIONS: ReadonlyArray<
     nativeLabel: 'English',
     englishName: 'English',
     dir: 'ltr',
-  },
-  {
-    value: 'ar',
-    nativeLabel: 'العربية',
-    englishName: 'Arabic',
-    dir: 'rtl',
   },
   {
     value: 'so',

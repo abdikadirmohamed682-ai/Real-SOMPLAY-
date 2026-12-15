@@ -16,7 +16,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  REFUND_REJECTION_FALLBACK_MESSAGE,
   computeCustomerCorrectionTimer,
   getCustomerOrderBundle,
   getSavedCustomerOrder,
@@ -1002,7 +1001,7 @@ export function RefundStatusModal({
                 <p className="mt-1.5 mb-5 text-xs sm:text-[13px] text-[#4B5563] leading-relaxed">
                   {isRejected
                     ? refund.review_note.trim() ||
-                      REFUND_REJECTION_FALLBACK_MESSAGE
+                      t('orderRefundRejectedFallbackDesc')
                     : t('orderRefundFailedBody')}
                 </p>
                 <div className="w-full space-y-2.5">

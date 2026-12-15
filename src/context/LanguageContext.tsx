@@ -55,8 +55,12 @@ function readDashboardLangFromStorage(
   try {
     const key = `somplay_lang_${scope}_v1:${userId ?? 'guest'}`;
     const stored = window.localStorage.getItem(key);
-    if (stored === 'en' || stored === 'ar' || stored === 'so') {
+    if (stored === 'en' || stored === 'so') {
       return stored;
+    }
+    // Legacy 'ar' preference safely falls back to English default
+    if (stored === 'ar') {
+      return 'en';
     }
   } catch {
     // Ignore storage read errors
@@ -162,19 +166,17 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
         ? employeeLang
         : 'en';
 
-  const isRtl =
-    (activeScope === 'admin' || activeScope === 'employee') &&
-    activeDashboardLang === 'ar';
+  const isRtl = false;
 
-  const activeHtmlLang: 'en' | 'so' | 'ar' =
+  const activeHtmlLang: 'en' | 'so' =
     activeScope === 'customer' ? customerLang : activeDashboardLang;
 
   // Keep <html lang> and <html dir> strictly synchronized with the active route scope
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.lang = activeHtmlLang;
-    document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
-  }, [activeHtmlLang, isRtl]);
+    document.documentElement.dir = 'ltr';
+  }, [activeHtmlLang]);
 
   const tc = useCallback(
     (key: CustomerMessageKey, vars?: MessageVars) => {
@@ -270,8 +272,8 @@ export function useDashboardI18n(scopeOverride?: 'admin' | 'employee') {
     scopeOverride ?? (activeScope === 'admin' ? 'admin' : 'employee');
   const lang = effectiveScope === 'admin' ? adminLang : employeeLang;
   const setLang = effectiveScope === 'admin' ? setAdminLang : setEmployeeLang;
-  const isRtl = lang === 'ar';
-  const dir: 'ltr' | 'rtl' = isRtl ? 'rtl' : 'ltr';
+  const isRtl = false;
+  const dir: 'ltr' | 'rtl' = 'ltr';
   const locale = getDashboardLocale(lang);
 
   const scopedTd = useCallback(
