@@ -37,7 +37,6 @@ import {
   completeShippingOrder,
   computeCodeRoundsSummary,
   computeCorrectionTimerState,
-  computeStaffVerificationFlowSummary,
   CORRECTION_CYCLE_STAGES,
   flagExpiredCorrectionTimer,
   getAvailableCorrectionWindowPhases,
@@ -49,7 +48,6 @@ import {
   manageShippingQueue,
   openNextCodeRound,
   setCorrectionWindow,
-  STAFF_MAX_CODE_ATTEMPTS,
   subscribeToShippingSyncSignals,
   toReadableShippingError,
   TOTAL_CORRECTION_CYCLE_SECONDS,
@@ -1376,24 +1374,18 @@ export function ShippingOrdersPanel({
     );
     const timerState = computeCorrectionTimerState(row, nowMs);
     const codeSummary = computeCodeRoundsSummary(row, detail?.code_attempts);
-    const verifFlow = computeStaffVerificationFlowSummary(
-      row,
-      detail?.code_attempts
-    );
+    const isCodeVerified =
+      row.status === 'topup_in_progress' ||
+      row.status === 'completed' ||
+      Boolean(
+        detail?.code_attempts.some(
+          (a) => a.verification_result === 'verified_successfully'
+        )
+      );
+    const canReviewPendingCode =
+      row.queue_bucket === 'active' && row.status === 'verifying_code';
     const rowBucketMeta =
       BUCKET_TABS.find((t) => t.id === row.queue_bucket) ?? currentBucketMeta;
-
-    const currentWindowDisplay = verifFlow.isCodeVerified
-      ? td('shipCodeResultVerified')
-      : verifFlow.isThreeAttemptsExhausted
-        ? td('shpExhaustedCount', {
-            used: STAFF_MAX_CODE_ATTEMPTS,
-            max: STAFF_MAX_CODE_ATTEMPTS,
-          })
-        : `${td('shpAttemptLabel', { num: verifFlow.activeAttempt })} · ${
-            verifFlow.stages.find((s) => s.attempt === verifFlow.activeAttempt)
-              ?.durationLabel ?? '5:00'
-          }`;
 
     return (
       <div dir={dir} className="space-y-4">
@@ -1556,29 +1548,31 @@ export function ShippingOrdersPanel({
 
             <div>
               <p className="text-[11px] text-[#6B7280]">
-                {td('shipCodeSeqLabel')}
+                {td('shpLiveDbRoundsTitle')}
               </p>
               <p
                 className={`font-semibold mt-0.5 tabular-nums ${
-                  verifFlow.isThreeAttemptsExhausted
+                  codeSummary.all12AttemptsExhausted
                     ? 'text-[#B91C1C]'
-                    : verifFlow.isCodeVerified
+                    : isCodeVerified
                       ? 'text-emerald-700'
                       : 'text-[#111827]'
                 }`}
               >
-                {verifFlow.isThreeAttemptsExhausted
-                  ? td('shpCodeSeqExhausted', { max: STAFF_MAX_CODE_ATTEMPTS })
-                  : verifFlow.isCodeVerified
-                    ? td('shpCodeSeqVerified', {
-                        attempt: verifFlow.activeAttempt,
-                        max: STAFF_MAX_CODE_ATTEMPTS,
-                      })
-                    : td('shpCodeSeqAttempt', {
-                        attempt: verifFlow.activeAttempt,
-                        max: STAFF_MAX_CODE_ATTEMPTS,
-                        window: currentWindowDisplay,
-                      })}
+                {codeSummary.all12AttemptsExhausted
+                  ? td('shpExhaustedCount', {
+                      used: codeSummary.totalAttemptsUsed,
+                      max: TOTAL_MAX_CODE_ATTEMPTS,
+                    })
+                  : isCodeVerified
+                    ? td('shipCodeVerifiedLabel')
+                    : codeSummary.activeRound >= 1
+                      ? `${td('shpRoundNum', { rnd: codeSummary.activeRound })} · ${td('shpRoundUsedLeft', {
+                          used: codeSummary.roundAttemptsUsed,
+                          max: codeSummary.roundMaxAttempts,
+                          left: codeSummary.roundAttemptsRemaining,
+                        })}`
+                      : td('shipNoCodeSubmitted')}
               </p>
               <p className="text-[11px] text-[#6B7280] tabular-nums">
                 {td('shpDbRoundSummary', {
@@ -1940,65 +1934,9 @@ export function ShippingOrdersPanel({
                 </div>
               )}
 
-              {/* Synced 3-Attempt Verification Flow (5m -> 5m -> 2m) + Legacy DB Rounds */}
+              {/* DB Code Verification Rounds (5 + 5 + 2 = 12) */}
               <div className="space-y-3 pt-2 border-t border-black/[0.06]">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#111827]">
-                      {td('shpVerifSeqTitle')}
-                    </p>
-                    <p className="text-[11px] font-semibold text-[#374151] tabular-nums">
-                      {currentWindowDisplay}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] tabular-nums">
-                    {verifFlow.stages.map((stg) => (
-                      <div
-                        key={stg.attempt}
-                        className={`rounded-xl border px-3 py-2 ${
-                          stg.state === 'verified'
-                            ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900'
-                            : stg.state === 'active_pending'
-                              ? 'border-blue-300 bg-blue-50/70 text-blue-900'
-                              : stg.state === 'active_waiting'
-                                ? 'border-[#D90429] bg-red-50/40 text-[#111827]'
-                                : stg.state === 'done_failed'
-                                  ? 'border-red-200 bg-red-50/60 text-[#B91C1C]'
-                                  : 'border-black/[0.06] bg-white text-[#6B7280]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold">
-                            {td('shpAttemptLabel', { num: stg.attempt })}
-                          </span>
-                          <span dir="ltr" className="font-mono font-bold">
-                            {stg.durationLabel}
-                          </span>
-                        </div>
-                        <p className="text-[10.5px] mt-0.5">
-                          {stg.state === 'verified'
-                            ? td('legBtnVerifiedSuccess')
-                            : stg.state === 'active_pending'
-                              ? td('shpStagePendingReview')
-                              : stg.state === 'active_waiting'
-                                ? td('shpStageCurrentActive')
-                                : stg.state === 'done_failed'
-                                  ? td('legBtnNotVerified')
-                                  : td('shpStageUpcoming')}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-
-                  {verifFlow.isThreeAttemptsExhausted && (
-                    <p className="text-xs font-bold text-[#B91C1C]">
-                      {td('shpVerifExhaustedBanner')}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/[0.05]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[#111827]">
                     {td('shpLiveDbRoundsTitle')}
                   </p>
@@ -2295,9 +2233,9 @@ export function ShippingOrdersPanel({
                         </>
                       )}
 
-                    {/* Code Attempt Verification (UI guarded to max 3 attempts) */}
+                    {/* Code Attempt Verification (DB 5 + 5 + 2 rounds) */}
                     {caps.canVerifyCode &&
-                      verifFlow.canReviewPendingCode &&
+                      canReviewPendingCode &&
                       !timerState.isLateActionBlocked &&
                       (isAdmin || !isLockedByOther) && (
                         <>
@@ -2342,15 +2280,6 @@ export function ShippingOrdersPanel({
                             <span>{td('shpBtnCodeNotVerified')}</span>
                           </button>
                         </>
-                      )}
-
-                    {caps.canVerifyCode &&
-                      row.queue_bucket === 'active' &&
-                      row.status === 'verifying_code' &&
-                      !verifFlow.canReviewPendingCode && (
-                        <span className="text-xs font-bold text-[#B91C1C]">
-                          {td('shpBlocked3AttemptLimit')}
-                        </span>
                       )}
 
                     {/* Open Next Code Round (5 + 5 + 2 — explicit employee decision only) */}
@@ -2943,13 +2872,10 @@ export function ShippingOrdersPanel({
               const needsStaff = isShippingItemNeedsStaffAction(row, nowMs);
 
               const timerState = computeCorrectionTimerState(row, nowMs);
-              const verifFlow = computeStaffVerificationFlowSummary(row);
-              const rowWindowLabel = `${td('shpAttemptLabel', {
-                num: verifFlow.activeAttempt,
-              })} · ${
-                verifFlow.stages.find((s) => s.attempt === verifFlow.activeAttempt)
-                  ?.durationLabel ?? '5:00'
-              }`;
+              const codeSummary = computeCodeRoundsSummary(row);
+              const isRowCodeVerified =
+                row.status === 'topup_in_progress' ||
+                row.status === 'completed';
 
               return (
                 <button
@@ -3037,15 +2963,19 @@ export function ShippingOrdersPanel({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">
-                        {verifFlow.isThreeAttemptsExhausted
-                          ? td('shipListCode3Failed')
-                          : verifFlow.isCodeVerified
+                        {codeSummary.all12AttemptsExhausted
+                          ? td('shpExhaustedCount', {
+                              used: codeSummary.totalAttemptsUsed,
+                              max: TOTAL_MAX_CODE_ATTEMPTS,
+                            })
+                          : isRowCodeVerified
                             ? td('shipListCodeVerified')
-                            : td('shipCodeAttemptLabel', {
-                                attempt: verifFlow.activeAttempt,
-                                max: STAFF_MAX_CODE_ATTEMPTS,
-                                window: rowWindowLabel,
-                              })}
+                            : codeSummary.activeRound >= 1
+                              ? `${td('shpRoundNum', { rnd: codeSummary.activeRound })} · ${codeSummary.roundAttemptsUsed}/${codeSummary.roundMaxAttempts} (${codeSummary.totalAttemptsUsed}/${TOTAL_MAX_CODE_ATTEMPTS})`
+                              : td('shpDbRoundSummary', {
+                                  round: codeSummary.activeRound,
+                                  used: codeSummary.totalAttemptsUsed,
+                                })}
                       </span>
                       {timerState.isWaitingForCustomer &&
                         timerState.isExpired && (

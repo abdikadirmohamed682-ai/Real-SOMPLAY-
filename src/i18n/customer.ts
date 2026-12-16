@@ -634,11 +634,23 @@ export const CUSTOMER_MESSAGES = {
     orderRefundRejectedFallbackDesc:
       'Your refund request could not be approved. Please contact customer support if you need further assistance.',
     orderExhaustedCodeAttemptsDesc:
-      'All 3 verification code attempts did not succeed.',
+      'All 12 verification code attempts (5 + 5 + 2) did not succeed.',
     orderExhaustedFinalWindowDesc:
       'The final 2-minute verification code window expired.',
     orderExhaustedAccountAttemptsDesc:
       'All 3 account details submission attempts have been used.',
+    orderEmailWaitingModalBody:
+      'Your account email and Player ID have been submitted and are waiting for staff verification. The verification code step will open automatically once verified.',
+    orderCodeRoundSubtitle:
+      'Round {round} of 3 · {used} of {max} used ({remaining} left) · Total {totalUsed} of {totalMax}',
+    orderCodeRoundPendingReviewBody:
+      'Checking submitted code for Round {round} of 3 (total attempts used: {totalUsed} of {totalMax}).',
+    orderCodeRoundExhaustedWaitBody:
+      'All {max} attempts in Round {round} of 3 have been used. Please wait for staff to open Round {nextRound} ({nextMax} attempts), or request a refund below.',
+    orderCodeRoundMismatch:
+      'That verification code did not match. Enter a new code below ({remaining} of {max} left in Round {round}).',
+    orderWindowExpiredRecoveryNote:
+      'This correction window has expired. Wait for staff to reopen a window, request a refund if eligible, or contact support.',
     orderCodeBlockedPendingReview:
       'Your latest verification code is currently being reviewed by staff.',
     orderCodeBlockedWindowExpired:
@@ -1307,11 +1319,23 @@ export const CUSTOMER_MESSAGES = {
     orderRefundRejectedFallbackDesc:
       'Codsigaaga lacag-celinta lama ansixin karin. Fadlan la xiriir taageerada macaamiisha haddii aad caawimaad u baahan tahay.',
     orderExhaustedCodeAttemptsDesc:
-      'Dhammaan 3-dii isku-day ee koodhka xaqiijinta ma guulaysan.',
+      'Dhammaan 12-kii isku-day ee koodhka xaqiijinta (5 + 5 + 2) ma guulaysan.',
     orderExhaustedFinalWindowDesc:
       'Waqtigii u dambeeyay ee koodhka xaqiijinta (2 daqiiqo) wuu dhacay.',
     orderExhaustedAccountAttemptsDesc:
       'Dhammaan 3-dii isku-day ee dirista xogta akoonka waa la isticmaalay.',
+    orderEmailWaitingModalBody:
+      'Email-ka akoonkaaga iyo Player ID-ga waa la diray waxayna sugayaan hubinta shaqaalaha. Tallaabada koodhka xaqiijintu si toos ah ayay u furmi doontaa marka la xaqiijiyo.',
+    orderCodeRoundSubtitle:
+      'Wareegga {round} ee 3 · {used} / {max} la isticmaalay ({remaining} haray) · Wadarta {totalUsed} / {totalMax}',
+    orderCodeRoundPendingReviewBody:
+      'Waxaa la hubinayaa koodhka la diray ee Wareegga {round} ee 3 (wadarta isku-dayada: {totalUsed} / {totalMax}).',
+    orderCodeRoundExhaustedWaitBody:
+      'Dhammaan {max} isku-day ee Wareegga {round} ee 3 waa la isticmaalay. Sug inta shaqaaluhu furayaan Wareegga {nextRound} ({nextMax} isku-day), ama codso celin lacag hoos.',
+    orderCodeRoundMismatch:
+      'Koodhkaas xaqiijintu ma shaqayn. Hoos geli koodh cusub ({remaining} / {max} ayaa ku haray Wareegga {round}).',
+    orderWindowExpiredRecoveryNote:
+      'Waqtigii sixitaanku wuu dhammaaday. Sug inta shaqaaluhu furayaan daaqad cusub, codso celin lacag haddii aad xaq u leedahay, ama la xiriir taageerada.',
     orderCodeBlockedPendingReview:
       'Koodhkaagii xaqiijinta ee ugu dambeeyay waxaa hadda hubinaya shaqaalaha.',
     orderCodeBlockedWindowExpired:

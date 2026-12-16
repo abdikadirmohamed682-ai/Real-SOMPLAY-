@@ -20,7 +20,9 @@ import {
   getCustomerOrderBundle,
   getSavedCustomerOrder,
   subscribeCustomerOrderLiveSync,
+  type CodeBlockedReasonCode,
   type CustomerCodeRound,
+  type CustomerCorrectionTimerState,
   type CustomerOrderBundle,
   type CustomerRefundRequest,
   type CustomerShippingOrder,
@@ -28,6 +30,7 @@ import {
 } from '../../services/customerOrders';
 import { CUSTOMER_HELP_WHATSAPP_URL } from '../../services/storeManagement';
 import { STORE_WALLETS, type WalletId } from '../../services/storeOrders';
+import { TOTAL_MAX_CODE_ATTEMPTS } from '../../services/shippingOrders';
 import type {
   CheckoutFormConfig,
   StoreSettingsBundle,
@@ -37,11 +40,6 @@ import {
   getCheckoutFieldPlaceholder,
   normalizeCheckoutFormConfig,
 } from '../../lib/checkoutForm';
-import {
-  MAX_ACCOUNT_DETAIL_SUBMISSIONS,
-  MAX_CODE_ATTEMPTS,
-  type ActiveVerificationTimerSnapshot,
-} from '../../services/verificationFlow';
 import {
   focusFieldAndScroll,
   handleSequentialFieldKeyDown,
@@ -542,10 +540,8 @@ interface AccountDetailsModalProps {
   onChangeEmail: (val: string) => void;
   onChangePlayerId: (val: string) => void;
   shippingOrder: CustomerShippingOrder | null;
+  timerState?: CustomerCorrectionTimerState;
   checkoutFormConfig?: CheckoutFormConfig;
-  attemptsUsed?: number;
-  attemptsRemaining?: number;
-  hasCodeFailure?: boolean;
   submitting: boolean;
   error: string | null;
   canRequestRefund?: boolean;
@@ -561,10 +557,8 @@ export function AccountDetailsModal({
   onChangeEmail,
   onChangePlayerId,
   shippingOrder,
+  timerState,
   checkoutFormConfig,
-  attemptsUsed = 0,
-  attemptsRemaining = MAX_ACCOUNT_DETAIL_SUBMISSIONS,
-  hasCodeFailure = false,
   submitting,
   error,
   canRequestRefund = false,
@@ -573,7 +567,7 @@ export function AccountDetailsModal({
   onSubmit,
 }: AccountDetailsModalProps) {
   const { tc: t } = useCustomerI18n();
-  const isLimitReached = attemptsRemaining <= 0;
+  const isTimerExpired = Boolean(timerState?.isExpired);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const playerIdInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -611,21 +605,15 @@ export function AccountDetailsModal({
           Enter Your Details
         </h3>
 
-        <p className="mt-1 text-xs text-[#6B7280] text-center tabular-nums">
-          {t('orderAccountAttemptsRemaining', {
-            remaining: attemptsRemaining,
-            max: MAX_ACCOUNT_DETAIL_SUBMISSIONS,
-          })}
-        </p>
-
         <CorrectionTimerBadge
           shippingOrder={shippingOrder}
-          className="mt-1 text-xs"
+          showExpired
+          className="mt-1.5 text-xs"
         />
 
-        {hasCodeFailure && !isLimitReached && (
-          <p className="mt-2.5 w-full rounded-xl bg-[#F8F9FA] border border-black/[0.06] px-3 py-2 text-[11px] text-[#4B5563] text-center leading-relaxed">
-            {t('orderPostEditWaitHint')}
+        {isTimerExpired && (
+          <p className="mt-2.5 w-full rounded-xl bg-[#FEF2F2] border border-[#DC2626]/25 px-3 py-2 text-[11px] text-[#B91C1C] text-center leading-relaxed">
+            {t('orderWindowExpiredRecoveryNote')}
           </p>
         )}
 
@@ -663,7 +651,7 @@ export function AccountDetailsModal({
                     autoComplete={isEmail ? 'email' : undefined}
                     enterKeyHint={nextRef ? 'next' : 'done'}
                     required
-                    disabled={submitting || isLimitReached}
+                    disabled={submitting || isTimerExpired}
                     value={isEmail ? accountEmail : accountPlayerId}
                     onChange={(e) =>
                       isEmail
@@ -686,23 +674,18 @@ export function AccountDetailsModal({
           })}
         </div>
 
-        {(error || isLimitReached) && (
+        {error && (
           <p
             role="alert"
             className="w-full mt-2.5 text-xs text-[#B91C1C] font-medium text-center"
           >
-            {isLimitReached
-              ? t('orderAccountLimitReached', {
-                  used: attemptsUsed,
-                  max: MAX_ACCOUNT_DETAIL_SUBMISSIONS,
-                })
-              : error}
+            {error}
           </p>
         )}
 
         <button
           type="submit"
-          disabled={submitting || isLimitReached}
+          disabled={submitting || isTimerExpired}
           className="w-full min-h-[44px] mt-4 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-50 text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -733,16 +716,29 @@ export function AccountDetailsModal({
 
 interface InvalidEmailModalProps {
   open: boolean;
+  shippingOrder?: CustomerShippingOrder | null;
+  customerStatusNote?: string | null;
+  timerExpired?: boolean;
+  canRetry?: boolean;
+  canRequestRefund?: boolean;
+  onRequestRefund?: () => void;
   onClose: () => void;
   onTryAgain: () => void;
 }
 
 export function InvalidEmailModal({
   open,
+  shippingOrder = null,
+  customerStatusNote,
+  timerExpired = false,
+  canRetry = true,
+  canRequestRefund = false,
+  onRequestRefund,
   onClose,
   onTryAgain,
 }: InvalidEmailModalProps) {
   const { tc: t } = useCustomerI18n();
+  const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
   return (
     <CenteredOrderModal
       open={open}
@@ -763,17 +759,57 @@ export function InvalidEmailModal({
         <h3 className="font-display text-[19px] font-bold text-[#111827] leading-snug">
           Invalid Email
         </h3>
+
+        {shippingOrder && (
+          <CorrectionTimerBadge
+            shippingOrder={shippingOrder}
+            showExpired
+            className="mt-1.5 text-xs"
+          />
+        )}
+
         <p className="mt-1.5 mb-5 text-sm text-[#4B5563] leading-relaxed">
-          {t('orderInvalidEmailBody')}
+          {timerExpired
+            ? t('orderWindowExpiredRecoveryNote')
+            : customerStatusNote?.trim() || t('orderInvalidEmailBody')}
         </p>
 
-        <button
-          type="button"
-          onClick={onTryAgain}
-          className="w-full min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm transition-colors"
-        >
-          Try Again
-        </button>
+        <div className="w-full space-y-2.5">
+          {canRetry && !timerExpired && (
+            <button
+              type="button"
+              onClick={onTryAgain}
+              className="w-full min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] text-white font-display font-bold text-sm transition-colors"
+            >
+              Try Again
+            </button>
+          )}
+
+          {canRequestRefund && onRequestRefund && (
+            <button
+              type="button"
+              onClick={onRequestRefund}
+              className={`w-full min-h-[44px] rounded-full font-display text-sm transition-colors ${
+                !canRetry || timerExpired
+                  ? 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
+                  : 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
+              }`}
+            >
+              Request a Refund
+            </button>
+          )}
+
+          {(!canRetry || timerExpired) && (
+            <a
+              href={supportHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[42px] px-4 rounded-full border border-black/[0.08] bg-[#F8F9FA] hover:bg-[#F3F4F6] text-sm font-semibold text-[#374151] inline-flex items-center justify-center transition-colors"
+            >
+              Help / Contact Support
+            </a>
+          )}
+        </div>
       </div>
     </CenteredOrderModal>
   );
@@ -1056,22 +1092,18 @@ export function RefundStatusModal({
 
 interface VerificationWaitingModalProps {
   open: boolean;
-  timer: ActiveVerificationTimerSnapshot | null;
   customerEmail?: string | null;
-  onBackToDetails?: () => void;
+  playerId?: string | null;
   onClose: () => void;
 }
 
 export function VerificationWaitingModal({
   open,
-  timer,
   customerEmail,
-  onBackToDetails,
+  playerId,
   onClose,
 }: VerificationWaitingModalProps) {
   const { tc: t } = useCustomerI18n();
-  const remaining = timer?.remainingSeconds ?? 300;
-  const isDone = timer ? timer.isExpired : false;
 
   return (
     <CenteredOrderModal
@@ -1081,7 +1113,7 @@ export function VerificationWaitingModal({
       maxWidthClass="max-w-[360px]"
       backdropClassName="bg-black/50"
       panelClassName="bg-white overflow-hidden"
-      ariaLabel="Please Wait"
+      ariaLabel="Verifying Account Details"
     >
       <MinimalCloseHeader onClose={onClose} />
 
@@ -1091,33 +1123,23 @@ export function VerificationWaitingModal({
         </div>
 
         <h3 className="font-display text-[19px] font-bold text-[#111827] leading-snug">
-          Please Wait
+          Verifying Account Details
         </h3>
         <p className="mt-1.5 text-xs sm:text-sm text-[#4B5563] leading-relaxed">
-          {t('orderPostEditWaitingModalBody')}
+          {t('orderEmailWaitingModalBody')}
         </p>
 
-        {customerEmail && (
-          <p className="mt-2 text-xs font-medium text-[#111827] break-all">
-            {customerEmail}
-          </p>
-        )}
-
-        <div className="mt-4 w-full rounded-xl bg-[#F8F9FA] border border-black/[0.07] px-4 py-3 flex items-center justify-center gap-2">
-          <Clock className="w-4 h-4 text-[#D90429] shrink-0" />
-          <span className="font-mono text-lg font-extrabold text-[#D90429] tabular-nums">
-            {isDone ? '00:00' : formatCountdown(remaining)}
-          </span>
-        </div>
-
-        {onBackToDetails && (
-          <button
-            type="button"
-            onClick={onBackToDetails}
-            className="w-full mt-4 min-h-[42px] rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-xs sm:text-sm font-semibold text-[#111827] transition-colors"
-          >
-            Back to Details
-          </button>
+        {(customerEmail || playerId) && (
+          <div className="mt-4 w-full rounded-xl bg-[#F8F9FA] border border-black/[0.07] px-3.5 py-2.5 text-xs text-[#111827] space-y-1">
+            {customerEmail && (
+              <p className="font-medium break-all">{customerEmail}</p>
+            )}
+            {playerId && (
+              <p className="font-mono text-[11px] text-[#4B5563] break-all">
+                {playerId}
+              </p>
+            )}
+          </div>
         )}
       </div>
     </CenteredOrderModal>
@@ -1128,16 +1150,16 @@ interface VerificationCodeModalProps {
   open: boolean;
   codeInput: string;
   onChangeCode: (val: string) => void;
-  activeAttempt: 1 | 2 | 3;
-  stageTimer: ActiveVerificationTimerSnapshot | null;
-  isPendingStaffReview?: boolean;
-  isPostEditTwoMin?: boolean;
-  backendRequiresEmailApproval?: boolean;
-  activeCodeRound: CustomerCodeRound | null;
   shippingOrder: CustomerShippingOrder | null;
+  activeCodeRound: CustomerCodeRound | null;
+  timerState: CustomerCorrectionTimerState;
+  canSubmit: boolean;
+  blockedReasonCode?: CodeBlockedReasonCode | null;
+  blockedReason?: string | null;
+  canRequestRefund?: boolean;
+  onRequestRefund?: () => void;
   submitting: boolean;
   error: string | null;
-  onBack: () => void;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }
@@ -1146,37 +1168,70 @@ export function VerificationCodeModal({
   open,
   codeInput,
   onChangeCode,
-  activeAttempt,
-  stageTimer,
-  isPendingStaffReview = false,
-  isPostEditTwoMin = false,
-  backendRequiresEmailApproval = false,
+  shippingOrder,
+  activeCodeRound,
+  timerState,
+  canSubmit,
+  blockedReasonCode = null,
+  blockedReason = null,
+  canRequestRefund = false,
+  onRequestRefund,
   submitting,
   error,
-  onBack,
   onClose,
   onSubmit,
 }: VerificationCodeModalProps) {
   const { tc: t } = useCustomerI18n();
   const [localError, setLocalError] = useState<string | null>(null);
+  const supportHref = CUSTOMER_HELP_WHATSAPP_URL;
+
+  const roundNumber =
+    activeCodeRound?.round_number ?? shippingOrder?.active_code_round ?? 1;
+  const roundMax = activeCodeRound?.max_attempts ?? (roundNumber === 3 ? 2 : 5);
+  const roundUsed = activeCodeRound?.attempts_used ?? 0;
+  const roundRemaining =
+    activeCodeRound?.remaining_attempts ?? Math.max(0, roundMax - roundUsed);
+  const totalUsed = shippingOrder?.total_code_attempts_used ?? 0;
 
   useEffect(() => {
     if (open) {
       setLocalError(null);
     }
-  }, [open, activeAttempt]);
+  }, [open, roundNumber, roundUsed]);
 
-  const isStageTimerExpired = Boolean(stageTimer?.isExpired);
-  const fallbackDurationSec =
-    isPostEditTwoMin || activeAttempt === 3 ? 120 : 300;
-  const remainingSec = stageTimer?.remainingSeconds ?? fallbackDurationSec;
-  const isUrgent = remainingSec > 0 && remainingSec <= 30;
+  const isPendingStaffReview =
+    blockedReasonCode === 'pending_review' ||
+    shippingOrder?.status === 'verifying_code' ||
+    Boolean(activeCodeRound?.has_pending_attempt);
+
+  const isRoundAwaitingNext =
+    !isPendingStaffReview &&
+    roundNumber < 3 &&
+    totalUsed < TOTAL_MAX_CODE_ATTEMPTS &&
+    (blockedReasonCode === 'round_closed' ||
+      blockedReasonCode === 'round_max_reached' ||
+      activeCodeRound?.status === 'exhausted' ||
+      roundRemaining <= 0);
+
+  const isAllExhausted =
+    !isPendingStaffReview && blockedReasonCode === 'all_attempts_used';
+
+  const isTimerExpired = timerState.isExpired;
+  const isVisibleWindow = timerState.isVisibleWindow;
+  const remainingSec = timerState.remainingSeconds;
+  const isUrgent =
+    isVisibleWindow && remainingSec !== null && remainingSec > 0 && remainingSec <= 30;
+  const formDisabled = submitting || !canSubmit || isTimerExpired;
 
   const handleSubmitCodeForm = (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    if (isStageTimerExpired) {
+    if (isTimerExpired) {
       setLocalError(t('orderCodeExpiredError'));
+      return;
+    }
+    if (!canSubmit) {
+      setLocalError(blockedReason || t('orderCodeRequiresBackendApproval'));
       return;
     }
     const digits = codeInput.trim();
@@ -1189,15 +1244,17 @@ export function VerificationCodeModal({
   };
 
   const displayError = localError || error;
-  const stageSubtitle = isPostEditTwoMin
-    ? t('orderCodeUpdatedAttemptSubtitle', {
-        attempt: activeAttempt,
-        max: MAX_CODE_ATTEMPTS,
-      })
-    : t('orderCodeAttemptSubtitle', {
-        attempt: activeAttempt,
-        max: MAX_CODE_ATTEMPTS,
-      });
+  const stageSubtitle = t('orderCodeRoundSubtitle', {
+    round: roundNumber,
+    used: roundUsed,
+    max: roundMax,
+    remaining: roundRemaining,
+    totalUsed,
+    totalMax: TOTAL_MAX_CODE_ATTEMPTS,
+  });
+
+  const nextRoundNumber = roundNumber < 3 ? roundNumber + 1 : 3;
+  const nextRoundMax = nextRoundNumber === 3 ? 2 : 5;
 
   return (
     <CenteredOrderModal
@@ -1232,49 +1289,80 @@ export function VerificationCodeModal({
           </p>
         </div>
 
-        <div
-          className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs ${
-            isStageTimerExpired
-              ? 'bg-[#FEF2F2] border-[#DC2626]/30 text-[#B91C1C]'
-              : isUrgent
-                ? 'bg-[#FEF2F2] border-[#D90429]/30 text-[#D90429]'
-                : 'bg-[#F8F9FA] border-black/[0.06] text-[#111827]'
-          }`}
-        >
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Clock
-              className={`w-3.5 h-3.5 shrink-0 ${
-                isStageTimerExpired || isUrgent
-                  ? 'text-[#D90429]'
-                  : 'text-[#6B7280]'
-              }`}
-            />
-            <span>
-              {isStageTimerExpired
-                ? 'Time Expired'
-                : isPostEditTwoMin
-                  ? 'Post-edit window (2m)'
-                  : activeAttempt === 3
-                    ? 'Final attempt timer (2m)'
-                    : `Stage ${activeAttempt} timer (5m)`}
-            </span>
-          </span>
-          <span
-            className={`font-mono text-sm font-extrabold tabular-nums ${
-              isStageTimerExpired || isUrgent
-                ? 'text-[#D90429]'
-                : 'text-[#111827]'
+        {(isVisibleWindow || isTimerExpired) && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs ${
+              isTimerExpired
+                ? 'bg-[#FEF2F2] border-[#DC2626]/30 text-[#B91C1C]'
+                : isUrgent
+                  ? 'bg-[#FEF2F2] border-[#D90429]/30 text-[#D90429]'
+                  : 'bg-[#F8F9FA] border-black/[0.06] text-[#111827]'
             }`}
           >
-            {isStageTimerExpired ? '00:00' : formatCountdown(remainingSec)}
-          </span>
-        </div>
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Clock
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  isTimerExpired || isUrgent
+                    ? 'text-[#D90429]'
+                    : 'text-[#6B7280]'
+                }`}
+              />
+              <span>
+                {isTimerExpired
+                  ? 'Window Expired'
+                  : timerState.visiblePhaseLabel || 'Correction Window'}
+              </span>
+            </span>
+            <span
+              className={`font-mono text-sm font-extrabold tabular-nums ${
+                isTimerExpired || isUrgent
+                  ? 'text-[#D90429]'
+                  : 'text-[#111827]'
+              }`}
+            >
+              {isTimerExpired ? '00:00' : formatCountdown(remainingSec)}
+            </span>
+          </div>
+        )}
 
         {isPendingStaffReview && (
           <div className="rounded-xl border border-black/[0.08] bg-[#F8F9FA] px-3.5 py-2.5 flex items-center gap-2.5 text-left">
             <Loader2 className="w-4 h-4 animate-spin text-[#D90429] shrink-0" />
             <p className="text-xs text-[#374151] leading-snug">
-              {t('orderCodePendingReviewBody', { attempt: activeAttempt })}
+              {t('orderCodeRoundPendingReviewBody', {
+                round: roundNumber,
+                totalUsed,
+                totalMax: TOTAL_MAX_CODE_ATTEMPTS,
+              })}
+            </p>
+          </div>
+        )}
+
+        {isRoundAwaitingNext && (
+          <div className="rounded-xl border border-[#D97706]/25 bg-[#FFFBEB] px-3.5 py-2.5 text-left">
+            <p className="text-xs text-[#92400E] leading-relaxed">
+              {t('orderCodeRoundExhaustedWaitBody', {
+                round: roundNumber,
+                max: roundMax,
+                nextRound: nextRoundNumber,
+                nextMax: nextRoundMax,
+              })}
+            </p>
+          </div>
+        )}
+
+        {isAllExhausted && !isRoundAwaitingNext && (
+          <div className="rounded-xl border border-[#DC2626]/25 bg-[#FEF2F2] px-3.5 py-2.5 text-left">
+            <p className="text-xs text-[#B91C1C] leading-relaxed">
+              {t('orderCodeBlockedAllAttemptsUsed')}
+            </p>
+          </div>
+        )}
+
+        {isTimerExpired && !isPendingStaffReview && (
+          <div className="rounded-xl border border-[#DC2626]/25 bg-[#FEF2F2] px-3.5 py-2.5 text-left">
+            <p className="text-xs text-[#B91C1C] leading-relaxed">
+              {t('orderWindowExpiredRecoveryNote')}
             </p>
           </div>
         )}
@@ -1289,8 +1377,8 @@ export function VerificationCodeModal({
               autoComplete="one-time-code"
               enterKeyHint="done"
               required
-              autoFocus
-              disabled={submitting || isStageTimerExpired}
+              autoFocus={!formDisabled}
+              disabled={formDisabled}
               value={codeInput}
               onChange={(e) => {
                 const digitsOnly = e.target.value
@@ -1305,12 +1393,6 @@ export function VerificationCodeModal({
             />
           </label>
 
-          {backendRequiresEmailApproval && !displayError && !isPendingStaffReview && (
-            <p className="text-[11px] text-[#4B5563] text-center leading-relaxed">
-              {t('orderCodeBackendApprovalNote')}
-            </p>
-          )}
-
           {displayError && (
             <p
               role="alert"
@@ -1320,24 +1402,39 @@ export function VerificationCodeModal({
             </p>
           )}
 
-          <div className="flex items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={onBack}
-              className="flex-1 min-h-[44px] rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] disabled:opacity-50 transition-colors"
-            >
-              Back
-            </button>
-            <button
-              type="submit"
-              disabled={submitting || isStageTimerExpired}
-              className="flex-[1.4] min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-50 text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
-            >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Submit</span>
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={formDisabled}
+            className="w-full min-h-[44px] rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-50 text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+          >
+            {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>Submit</span>
+          </button>
+
+          {(isRoundAwaitingNext || isTimerExpired || canRequestRefund) && (
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-1 text-xs">
+              {canRequestRefund && onRequestRefund && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={onRequestRefund}
+                  className="font-semibold text-[#D90429] hover:underline disabled:opacity-50"
+                >
+                  Request a Refund
+                </button>
+              )}
+              {(isRoundAwaitingNext || isTimerExpired) && (
+                <a
+                  href={supportHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-[#374151] hover:underline"
+                >
+                  Help / Contact Support
+                </a>
+              )}
+            </div>
+          )}
         </form>
       </div>
     </CenteredOrderModal>
@@ -1345,12 +1442,14 @@ export function VerificationCodeModal({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Standalone 3-Option Verification Failed Modal                              */
+/* Standalone Verification Failed Modal                                       */
 /* -------------------------------------------------------------------------- */
 
 interface VerificationFailedModalProps {
   open: boolean;
   reason?: string | null;
+  canRequestNewQueue?: boolean;
+  canRequestRefund?: boolean;
   submitting: boolean;
   error: string | null;
   onRequestNewQueue: () => void;
@@ -1361,6 +1460,8 @@ interface VerificationFailedModalProps {
 export function VerificationFailedModal({
   open,
   reason,
+  canRequestNewQueue = false,
+  canRequestRefund = true,
   submitting,
   error,
   onRequestNewQueue,
@@ -1408,24 +1509,32 @@ export function VerificationFailedModal({
         )}
 
         <div className="w-full space-y-2.5">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onRequestNewQueue}
-            className="w-full min-h-[44px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
-          >
-            {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>Get a New Queue Number</span>
-          </button>
+          {canRequestNewQueue && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onRequestNewQueue}
+              className="w-full min-h-[44px] px-4 rounded-full bg-[#D90429] hover:bg-[#B80322] disabled:opacity-60 text-white font-display font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>Get a New Queue Number</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onRequestRefund}
-            className="w-full min-h-[44px] px-4 rounded-full border border-black/[0.15] bg-white hover:bg-[#F3F4F6] text-sm font-semibold text-[#111827] disabled:opacity-50 transition-colors"
-          >
-            Request a Refund
-          </button>
+          {canRequestRefund && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onRequestRefund}
+              className={`w-full min-h-[44px] px-4 rounded-full font-display text-sm disabled:opacity-50 transition-colors ${
+                !canRequestNewQueue
+                  ? 'bg-[#D90429] hover:bg-[#B80322] font-bold text-white'
+                  : 'border border-black/[0.15] bg-white hover:bg-[#F3F4F6] font-semibold text-[#111827]'
+              }`}
+            >
+              Request a Refund
+            </button>
+          )}
 
           <a
             href={supportHref}
