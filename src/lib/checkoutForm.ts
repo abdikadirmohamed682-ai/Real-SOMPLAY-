@@ -44,27 +44,44 @@ export function normalizeCheckoutFormConfig(
   const rawFields = Array.isArray(rawForm?.fields) ? rawForm.fields : [];
   const hasSavedCheckoutForm = rawFields.length > 0;
 
-  const legacyEmailLabel =
-    !hasSavedCheckoutForm &&
+  const customEmailFallback =
     typeof websiteContent?.email_field_label === 'string' &&
     websiteContent.email_field_label.trim() &&
-    websiteContent.email_field_label.trim() !== 'Email'
+    websiteContent.email_field_label.trim() !== 'Email' &&
+    websiteContent.email_field_label.trim() !== 'Email Address'
       ? websiteContent.email_field_label.trim()
       : undefined;
 
-  const legacyPlayerIdLabel =
-    !hasSavedCheckoutForm &&
+  const customPlayerIdFallback =
     typeof websiteContent?.player_id_field_label === 'string' &&
     websiteContent.player_id_field_label.trim() &&
     websiteContent.player_id_field_label.trim() !== 'Player ID'
       ? websiteContent.player_id_field_label.trim()
       : undefined;
 
+  const customEmailPlaceholderFallback =
+    typeof websiteContent?.email_field_placeholder === 'string' &&
+    websiteContent.email_field_placeholder.trim() &&
+    websiteContent.email_field_placeholder.trim() !== 'Email Address'
+      ? websiteContent.email_field_placeholder.trim()
+      : undefined;
+
+  const customPlayerIdPlaceholderFallback =
+    typeof websiteContent?.player_id_field_placeholder === 'string' &&
+    websiteContent.player_id_field_placeholder.trim() &&
+    websiteContent.player_id_field_placeholder.trim() !== 'Player ID'
+      ? websiteContent.player_id_field_placeholder.trim()
+      : undefined;
+
   const normalizedFields: CheckoutFormFieldConfig[] =
     DEFAULT_CHECKOUT_FORM_CONFIG.fields.map((def) => {
       const matched = rawFields.find((f) => f && f.key === def.key);
-      const legacyOverride =
-        def.key === 'customer_email' ? legacyEmailLabel : legacyPlayerIdLabel;
+      const customOverride =
+        def.key === 'customer_email' ? customEmailFallback : customPlayerIdFallback;
+      const customPlaceholderOverride =
+        def.key === 'customer_email'
+          ? customEmailPlaceholderFallback
+          : customPlayerIdPlaceholderFallback;
 
       const rawLabel =
         typeof matched?.label === 'string'
@@ -80,10 +97,24 @@ export function normalizeCheckoutFormConfig(
             ? matched.placeholders.en.trim()
             : '';
 
+      const effectiveLabel =
+        !rawLabel
+          ? customOverride || def.label
+          : !hasSavedCheckoutForm || rawLabel === def.label
+            ? customOverride || rawLabel
+            : rawLabel;
+
+      const effectivePlaceholder =
+        !rawPlaceholder
+          ? customPlaceholderOverride || def.placeholder
+          : !hasSavedCheckoutForm || rawPlaceholder === def.placeholder
+            ? customPlaceholderOverride || rawPlaceholder
+            : rawPlaceholder;
+
       return {
         key: def.key,
-        label: rawLabel || legacyOverride || def.label,
-        placeholder: rawPlaceholder || def.placeholder,
+        label: effectiveLabel,
+        placeholder: effectivePlaceholder,
         order:
           typeof matched?.order === 'number' && Number.isFinite(matched.order)
             ? matched.order
@@ -125,4 +156,34 @@ export function getCheckoutFieldByKey(
     config.fields.find((f) => f.key === key) ??
     DEFAULT_CHECKOUT_FORM_CONFIG.fields.find((f) => f.key === key)!
   );
+}
+
+export function getVerificationCodeTextConfig(
+  websiteContent?: Partial<WebsiteContentSettings> | null
+): {
+  codeLabel: string;
+  codePlaceholder: string;
+  verifyButtonLabel: string;
+} {
+  const codeLabel =
+    typeof websiteContent?.code_field_label === 'string' &&
+    websiteContent.code_field_label.trim()
+      ? websiteContent.code_field_label.trim()
+      : 'Enter verification code';
+  const codePlaceholder =
+    typeof websiteContent?.code_field_placeholder === 'string' &&
+    websiteContent.code_field_placeholder.trim()
+      ? websiteContent.code_field_placeholder.trim()
+      : '123456 or 12345678';
+  const verifyButtonLabel =
+    typeof websiteContent?.verify_button_label === 'string' &&
+    websiteContent.verify_button_label.trim()
+      ? websiteContent.verify_button_label.trim()
+      : 'Verify';
+
+  return {
+    codeLabel,
+    codePlaceholder,
+    verifyButtonLabel,
+  };
 }

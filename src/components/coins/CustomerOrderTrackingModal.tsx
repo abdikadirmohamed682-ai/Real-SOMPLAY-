@@ -41,7 +41,6 @@ import {
   canCustomerResubmitPayment,
   canCustomerSubmitAccount,
   canCustomerSubmitCode,
-  computeCustomerCorrectionTimer,
   getCustomerOrderBundle,
   getCustomerRefundEligibility,
   getCustomerSupportTicket,
@@ -61,6 +60,7 @@ import {
   submitCustomerVerificationCode,
   subscribeCustomerOrderLiveSync,
   toReadableCustomerOrderError,
+  validateShippingAccountInputs,
   type CustomerOrderBundle,
   type CustomerOrderSummary,
   type CustomerSupportTicket,
@@ -82,6 +82,7 @@ import {
 import {
   getCheckoutFieldByKey,
   getCheckoutFieldLabel,
+  getVerificationCodeTextConfig,
   normalizeCheckoutFormConfig,
 } from '../../lib/checkoutForm';
 import { STORE_WALLETS, type WalletId } from '../../services/storeOrders';
@@ -131,10 +132,6 @@ function isValidPhone(value: string): boolean {
   return digits.length >= 7 && digits.length <= 15;
 }
 
-function isValidEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
-}
-
 function formatShortTime(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -149,9 +146,12 @@ function formatShortTime(iso: string | null): string {
 
 function getStageSummary(
   bundle: CustomerOrderBundle,
-  isTimerExpired: boolean,
   tc: (key: CustomerMessageKey, vars?: MessageVars) => string,
-  customLabels?: { emailLabel?: string; playerIdLabel?: string }
+  customLabels?: {
+    emailLabel?: string;
+    playerIdLabel?: string;
+    codeLabel?: string;
+  }
 ): {
   title: string;
   description: string;
@@ -255,17 +255,6 @@ function getStageSummary(
     };
   }
 
-  if (
-    isTimerExpired &&
-    (shp.status === 'email_not_verified' || shp.status === 'code_not_verified')
-  ) {
-    return {
-      title: 'Correction Window Expired',
-      description: tc('orderStageCorrectionExpiredDesc'),
-      tone: 'danger',
-    };
-  }
-
   switch (shp.status) {
     case 'queued_for_shipping':
     case 'awaiting_account_email':
@@ -302,7 +291,7 @@ function getStageSummary(
       };
     case 'awaiting_verification_code':
       return {
-        title: 'Enter Verification Code',
+        title: customLabels?.codeLabel || 'Enter Verification Code',
         description:
           shp.customer_status_note || tc('orderStageAwaitingCodeDesc'),
         tone: 'action',
@@ -592,9 +581,6 @@ export function CustomerOrderTrackingModal({
   const [actionError, setActionError] = useState<string | null>(null);
   const [submittingAction, setSubmittingAction] = useState(false);
 
-  // Live clock for correction timers
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
   // Dedicated screen & modal visibility state (Inbox and manual-only Order Details are strictly separate)
   const [inboxOpen, setInboxOpen] = useState(false);
   const [detailsWindowOpen, setDetailsWindowOpen] = useState(false);
@@ -674,6 +660,10 @@ export function CustomerOrderTrackingModal({
   );
   const resolvedEmailLabel = getCheckoutFieldLabel(emailFieldConfig);
   const resolvedPlayerIdLabel = getCheckoutFieldLabel(playerFieldConfig);
+  const verificationCodeText = useMemo(
+    () => getVerificationCodeTextConfig(resolvedSettings.website_content),
+    [resolvedSettings.website_content]
+  );
 
   const availableWallets = useMemo(
     () =>
@@ -829,11 +819,7 @@ export function CustomerOrderTrackingModal({
               ? 'queue'
               : rawDesiredStep;
 
-          const liveTimer = computeCustomerCorrectionTimer(
-            fetched.shipping_order ?? null,
-            Date.now()
-          );
-          const liveFlow = computeVerificationFlowState(fetched, Date.now());
+          const liveFlow = computeVerificationFlowState(fetched);
           const liveHasRefund = Boolean(
             fetched.refund_requests.length > 0 ||
               fetched.shipping_order?.status === 'refund_pending' ||
@@ -873,7 +859,7 @@ export function CustomerOrderTrackingModal({
           } else if (
             desiredStep === 'account' &&
             !liveHasRefund &&
-            canCustomerSubmitAccount(fetched, liveTimer)
+            canCustomerSubmitAccount(fetched)
           ) {
             validatedStep = 'account';
             setAccountModalOpen(true);
@@ -930,7 +916,7 @@ export function CustomerOrderTrackingModal({
               shownQueueForShpRef.current.add(fetched.shipping_order.id);
             }
             const canContinueStep =
-              canCustomerSubmitAccount(fetched, liveTimer) ||
+              canCustomerSubmitAccount(fetched) ||
               liveFlow.isWaitingForEmailVerification ||
               liveFlow.canShowCodeModal;
             const isFrontAndReady =
@@ -1108,9 +1094,7 @@ export function CustomerOrderTrackingModal({
           setAccountPlayerId(shp.player_id);
         }
 
-        const now = Date.now();
-        const liveTimer = computeCustomerCorrectionTimer(shp ?? null, now);
-        const liveFlow = computeVerificationFlowState(initialBundle, now);
+        const liveFlow = computeVerificationFlowState(initialBundle);
         const isActiveEligible = Boolean(
           shp &&
             shp.queue_bucket === 'active' &&
@@ -1125,7 +1109,7 @@ export function CustomerOrderTrackingModal({
           markOrderSelectedInUi(userId, resolvedRef, 'resubmit');
         } else if (isActiveEligible && shp) {
           const canContinueStep =
-            canCustomerSubmitAccount(initialBundle, liveTimer) ||
+            canCustomerSubmitAccount(initialBundle) ||
             liveFlow.isWaitingForEmailVerification ||
             liveFlow.canShowCodeModal;
           setQueueModalMode(
@@ -1253,11 +1237,10 @@ export function CustomerOrderTrackingModal({
       return;
     }
 
-    if (shp.queue_bucket !== 'active') return;
-
-    // Close code modal and show VerificationFailedModal only when all 12 DB attempts (5+5+2) are exhausted
+    // Close account/code modal and show VerificationFailedModal whenever Stage 1 or Stage 2 is exhausted (including after escalation to support)
     if (liveFlow.isVerificationExhausted && !prevExhausted) {
       setAccountModalOpen(false);
+      setInvalidEmailModalOpen(false);
       setVerificationWaitingOpen(false);
       setCodeModalOpen(false);
       setQueueModalOpen(false);
@@ -1267,6 +1250,8 @@ export function CustomerOrderTrackingModal({
       markOrderSelectedInUi(userId, shp.id, 'verification_failed');
       return;
     }
+
+    if (shp.queue_bucket !== 'active') return;
 
     // Open VerificationCodeModal ONLY after DB confirms email verification succeeded
     const emailJustVerified =
@@ -1307,26 +1292,7 @@ export function CustomerOrderTrackingModal({
       return;
     }
 
-    // Staff opened Round 2 or Round 3 in DB
-    const roundJustOpened =
-      prevShpId === shp.id &&
-      prevActiveRound > 0 &&
-      shp.active_code_round > prevActiveRound &&
-      shp.status === 'awaiting_verification_code';
-
-    if (roundJustOpened) {
-      setActionError(null);
-      setCodeInput('');
-      setAccountModalOpen(false);
-      setVerificationWaitingOpen(false);
-      setQueueModalOpen(false);
-      setDetailsWindowOpen(false);
-      setCodeModalOpen(true);
-      markOrderSelectedInUi(userId, shp.id, 'code');
-      return;
-    }
-
-    // If staff rejected the pending code attempt while attempts or rounds remain, keep VerificationCodeModal open
+    // If staff rejected the pending code attempt while code attempts remain, keep VerificationCodeModal open
     const codeJustRejectedWhileOrderActive =
       prevShpId === shp.id &&
       prevCodePending &&
@@ -1336,17 +1302,11 @@ export function CustomerOrderTrackingModal({
 
     if (codeJustRejectedWhileOrderActive) {
       setCodeInput('');
-      const round = liveFlow.activeRound;
-      if (
-        round &&
-        !liveFlow.isCurrentRoundExhausted &&
-        round.remaining_attempts > 0
-      ) {
+      if (liveFlow.codeAttemptsRemaining > 0) {
         setActionError(
           tc('orderCodeRoundMismatch', {
-            remaining: round.remaining_attempts,
-            max: round.max_attempts,
-            round: round.round_number,
+            remaining: liveFlow.codeAttemptsRemaining,
+            max: liveFlow.codeAttemptsMax,
           })
         );
       } else {
@@ -1426,7 +1386,7 @@ export function CustomerOrderTrackingModal({
     }
     let cancelled = false;
     const loadLatest = () => {
-      void getStoreSettings()
+      void getStoreSettings({ force: true })
         .then((loaded) => {
           if (!cancelled) setFallbackSettings(loaded);
         })
@@ -1470,72 +1430,8 @@ export function CustomerOrderTrackingModal({
     }
   }, [paymentWaitingOpen, bundle, userId]);
 
-  // Exact-deadline expiry refresh + 1s live countdown tick for verification & waiting modals
   const isTerminal = isCustomerOrderTerminal(bundle);
   const hasShippingOrder = Boolean(bundle?.shipping_order);
-  const correctionExpiresAt =
-    bundle?.shipping_order?.correction_phase_expires_at ?? null;
-  const correctionPhase = bundle?.shipping_order?.correction_phase ?? 'none';
-  const timerExpiredFlag = Boolean(bundle?.shipping_order?.timer_expired_flag);
-
-  useEffect(() => {
-    if (!open || !hasShippingOrder) return;
-    const now = Date.now();
-    setNowMs(now);
-
-    const hasActiveDbCorrectionTimer =
-      correctionPhase !== 'none' &&
-      correctionPhase !== 'expired_awaiting_staff' &&
-      !timerExpiredFlag &&
-      Boolean(correctionExpiresAt);
-    const shouldLiveTick =
-      hasActiveDbCorrectionTimer &&
-      (codeModalOpen || accountModalOpen || invalidEmailModalOpen);
-    if (!shouldLiveTick) return;
-
-    const intervalId = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(intervalId);
-  }, [
-    open,
-    hasShippingOrder,
-    correctionPhase,
-    correctionExpiresAt,
-    timerExpiredFlag,
-    codeModalOpen,
-    accountModalOpen,
-    invalidEmailModalOpen,
-  ]);
-
-  useEffect(() => {
-    if (!open || !hasShippingOrder) return;
-    const now = Date.now();
-    setNowMs(now);
-
-    if (correctionPhase === 'none' || !correctionExpiresAt) return;
-    const expiresMs = new Date(correctionExpiresAt).getTime();
-    if (!Number.isFinite(expiresMs)) return;
-
-    const delayMs = expiresMs - now;
-    if (delayMs <= 0) return;
-
-    const timerId = window.setTimeout(() => {
-      setNowMs(Date.now());
-    }, Math.min(delayMs + 50, 2_147_483_647));
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && Date.now() >= expiresMs) {
-        setNowMs(Date.now());
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      window.clearTimeout(timerId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [open, hasShippingOrder, correctionPhase, correctionExpiresAt]);
 
   // Live synchronization for active order
   const isWaitingInQueue = Boolean(
@@ -1737,19 +1633,16 @@ export function CustomerOrderTrackingModal({
     saveOrdersUiState(userId, { inboxFilter: filter });
   };
 
-  const timerState = computeCustomerCorrectionTimer(
-    bundle?.shipping_order ?? null,
-    nowMs
-  );
   const verificationFlow = useMemo(
-    () => computeVerificationFlowState(bundle, nowMs),
-    [bundle, nowMs]
+    () => computeVerificationFlowState(bundle),
+    [bundle]
   );
 
   const stage = bundle
-    ? getStageSummary(bundle, timerState.isExpired, tc, {
+    ? getStageSummary(bundle, tc, {
         emailLabel: resolvedEmailLabel,
         playerIdLabel: resolvedPlayerIdLabel,
+        codeLabel: verificationCodeText.codeLabel,
       })
     : null;
   const hasRefundHistory = Boolean(
@@ -1762,8 +1655,8 @@ export function CustomerOrderTrackingModal({
   const canResubmitPayment =
     !hasRefundHistory && canCustomerResubmitPayment(bundle);
   const canSubmitAccount =
-    !hasRefundHistory && canCustomerSubmitAccount(bundle, timerState);
-  const codeEligibility = canCustomerSubmitCode(bundle, timerState);
+    !hasRefundHistory && canCustomerSubmitAccount(bundle);
+  const codeEligibility = canCustomerSubmitCode(bundle);
   const canShowCodeModal = verificationFlow.canShowCodeModal;
   const canContinueFromQueue = Boolean(
     canSubmitAccount ||
@@ -1932,28 +1825,30 @@ export function CustomerOrderTrackingModal({
     setAccountFormError(null);
     setActionSuccess(null);
 
-    const trimmedEmail = accountEmail.trim();
-    const trimmedPlayerId = accountPlayerId.trim();
-
-    if (!isValidEmail(trimmedEmail)) {
-      setAccountModalOpen(false);
-      setInvalidEmailModalOpen(true);
-      return;
-    }
-
-    if (!trimmedPlayerId) {
-      setAccountFormError(
-        tc('orderEnterPlayerIdRequired', { label: resolvedPlayerIdLabel })
-      );
+    const validation = validateShippingAccountInputs({
+      customerEmail: accountEmail,
+      playerId: accountPlayerId,
+    });
+    if (!validation.ok) {
+      if (validation.reason === 'missing_email') {
+        setAccountFormError(
+          tc('orderEnterEmailRequired', { label: resolvedEmailLabel })
+        );
+      } else if (validation.reason === 'invalid_email') {
+        setAccountFormError(tc('orderInvalidEmailBody'));
+      } else {
+        setAccountFormError(
+          tc('orderEnterPlayerIdRequired', { label: resolvedPlayerIdLabel })
+        );
+      }
       return;
     }
 
     const shp = bundle.shipping_order;
-    const currentTimer = computeCustomerCorrectionTimer(shp, Date.now());
-    if (!canCustomerSubmitAccount(bundle, currentTimer)) {
+    if (!canCustomerSubmitAccount(bundle)) {
       setAccountFormError(
-        currentTimer.isExpired
-          ? tc('orderWindowExpiredRecoveryNote')
+        verificationFlow.isAccountVerificationExhausted
+          ? tc('orderMaxAccountAttemptsReached')
           : tc('orderAccountSubmitFailed')
       );
       return;
@@ -1966,8 +1861,8 @@ export function CustomerOrderTrackingModal({
         latestBundle = await submitCustomerShippingAccount({
           shippingOrderId: shp.id,
           accessToken: activeToken,
-          customerEmail: trimmedEmail,
-          playerId: trimmedPlayerId,
+          customerEmail: validation.cleanEmail,
+          playerId: validation.cleanPlayerId,
         });
       } catch (err) {
         const readable = toReadableCustomerOrderError(
@@ -1985,6 +1880,7 @@ export function CustomerOrderTrackingModal({
       setInvalidEmailModalOpen(false);
       setDetailsWindowOpen(false);
       setCodeModalOpen(false);
+      setActionSuccess(tc('orderAccountSubmittedSuccess'));
       setVerificationWaitingOpen(true);
       markOrderSelectedInUi(userId, nextRef, 'waiting');
       refreshSavedList();
@@ -2000,12 +1896,7 @@ export function CustomerOrderTrackingModal({
     setActionSuccess(null);
 
     const shp = bundle.shipping_order;
-    const currentTimer = computeCustomerCorrectionTimer(shp, Date.now());
-    const currentEligibility = canCustomerSubmitCode(bundle, currentTimer);
-    if (currentTimer.isExpired) {
-      setActionError(tc('orderCodeExpiredTrackingError'));
-      return;
-    }
+    const currentEligibility = canCustomerSubmitCode(bundle);
 
     const trimmedCode = codeInput.trim();
     if (!/^\d{6}$|^\d{8}$/.test(trimmedCode)) {
@@ -2017,16 +1908,10 @@ export function CustomerOrderTrackingModal({
       const blockedMessage =
         currentEligibility.blockedReasonCode === 'pending_review'
           ? tc('orderCodeBlockedPendingReview')
-          : currentEligibility.blockedReasonCode === 'window_expired'
-            ? tc('orderCodeBlockedWindowExpired')
-            : currentEligibility.blockedReasonCode === 'all_attempts_used'
-              ? tc('orderCodeBlockedAllAttemptsUsed')
-              : currentEligibility.blockedReasonCode === 'round_closed'
-                ? tc('orderCodeBlockedRoundClosed')
-                : currentEligibility.blockedReasonCode === 'round_max_reached'
-                  ? tc('orderCodeBlockedRoundMaxReached')
-                  : currentEligibility.blockedReason ||
-                    tc('orderCodeRequiresBackendApproval');
+          : currentEligibility.blockedReasonCode === 'all_attempts_used'
+            ? tc('orderCodeBlockedAllAttemptsUsed')
+            : currentEligibility.blockedReason ||
+              tc('orderCodeRequiresBackendApproval');
       setActionError(blockedMessage);
       return;
     }
@@ -2086,12 +1971,8 @@ export function CustomerOrderTrackingModal({
           : tc('orderNewQueuePlacedBack')
       );
       if (assignedPos) {
-        const updatedTimer = computeCustomerCorrectionTimer(
-          updated.shipping_order ?? null,
-          Date.now()
-        );
         setQueueModalMode(
-          assignedPos === 1 && canCustomerSubmitAccount(updated, updatedTimer)
+          assignedPos === 1 && canCustomerSubmitAccount(updated)
             ? 'your_turn'
             : 'verified'
         );
@@ -2345,22 +2226,6 @@ export function CustomerOrderTrackingModal({
         },
       };
     }
-    if (
-      timerState.isExpired &&
-      canRefund &&
-      bundle.shipping_order?.status === 'email_not_verified'
-    ) {
-      return {
-        label: 'Request a Refund',
-        action: () => {
-          setQueueModalOpen(false);
-          setRefundModalError(null);
-          setRefundReturnToAccount(false);
-          setRefundReturnToFailed(false);
-          setRefundConfirmOpen(true);
-        },
-      };
-    }
     return null;
   }, [
     bundle,
@@ -2368,8 +2233,6 @@ export function CustomerOrderTrackingModal({
     canResubmitPayment,
     verificationFlow.isQueueMissed,
     verificationFlow.isVerificationExhausted,
-    timerState.isExpired,
-    canRefund,
     activeRef,
     userId,
   ]);
@@ -3139,7 +3002,8 @@ export function CustomerOrderTrackingModal({
           accountModalOpen &&
           (canSubmitAccount ||
             (!hasRefundHistory &&
-              bundle?.shipping_order?.status === 'email_not_verified'))
+              (bundle?.shipping_order?.status === 'email_not_verified' ||
+                verificationFlow.isAccountVerificationExhausted)))
         }
         accountEmail={accountEmail}
         accountPlayerId={accountPlayerId}
@@ -3151,9 +3015,11 @@ export function CustomerOrderTrackingModal({
           setAccountPlayerId(val);
           setAccountFormError(null);
         }}
-        shippingOrder={bundle?.shipping_order ?? null}
-        timerState={timerState}
         checkoutFormConfig={checkoutFormConfig}
+        attemptsUsed={verificationFlow.accountAttemptsUsed}
+        attemptsMax={verificationFlow.accountAttemptsMax}
+        attemptsRemaining={verificationFlow.accountAttemptsRemaining}
+        attemptsExhausted={verificationFlow.isAccountVerificationExhausted}
         submitting={submittingAction}
         error={accountFormError}
         canRequestRefund={canRefund}
@@ -3180,10 +3046,10 @@ export function CustomerOrderTrackingModal({
 
       <InvalidEmailModal
         open={open && invalidEmailModalOpen}
-        shippingOrder={bundle?.shipping_order ?? null}
         customerStatusNote={bundle?.shipping_order?.customer_status_note}
-        timerExpired={timerState.isExpired}
         canRetry={canSubmitAccount}
+        attemptsRemaining={verificationFlow.accountAttemptsRemaining}
+        maxAttempts={verificationFlow.accountAttemptsMax}
         canRequestRefund={canRefund}
         onRequestRefund={() => {
           if (!canRefund || submittingAction) return;
@@ -3233,9 +3099,16 @@ export function CustomerOrderTrackingModal({
         open={open && codeModalOpen && canShowCodeModal}
         codeInput={codeInput}
         onChangeCode={setCodeInput}
+        codeLabel={verificationCodeText.codeLabel}
+        codePlaceholder={verificationCodeText.codePlaceholder}
+        verifyButtonLabel={verificationCodeText.verifyButtonLabel}
+        attemptsUsed={verificationFlow.codeAttemptsUsed}
+        attemptsMax={verificationFlow.codeAttemptsMax}
+        attemptsRemaining={verificationFlow.codeAttemptsRemaining}
+        canEditAccountDetails={verificationFlow.canEditAccountDetailsFromCodeStage}
+        onEditAccountDetails={openAccountModal}
         shippingOrder={bundle?.shipping_order ?? null}
         activeCodeRound={verificationFlow.activeRound}
-        timerState={timerState}
         canSubmit={codeEligibility.allowed}
         blockedReasonCode={codeEligibility.blockedReasonCode}
         blockedReason={codeEligibility.blockedReason}
@@ -3270,7 +3143,11 @@ export function CustomerOrderTrackingModal({
           !hasRefundHistory &&
           !verificationFlow.isCodeVerified
         }
-        reason={tc('orderExhaustedCodeAttemptsDesc')}
+        reason={
+          verificationFlow.isAccountVerificationExhausted
+            ? tc('orderExhaustedAccountAttemptsDesc')
+            : tc('orderExhaustedCodeAttemptsDesc')
+        }
         canRequestNewQueue={canRequestNewQueue}
         canRequestRefund={canRefund}
         submitting={submittingAction}

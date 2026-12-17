@@ -204,10 +204,10 @@ export function toReadableOrderError(err: unknown, fallback: string): string {
       code === '42P01' ||
       code === 'PGRST205' ||
       code === 'PGRST202' ||
-      message.includes('store_orders') &&
-        (message.includes('does not exist') || message.includes('schema cache'))
+      (message.includes('store_orders') &&
+        (message.includes('does not exist') || message.includes('schema cache')))
     ) {
-      return 'Persistent orders database setup is required. Please run migration 010_somplay_admin_staff_orders_system.sql in Supabase SQL Editor.';
+      return 'Order storage is temporarily unavailable. Please try again shortly or contact support.';
     }
 
     if (message.trim()) {

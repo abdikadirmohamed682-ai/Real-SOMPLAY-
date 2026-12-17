@@ -27,6 +27,7 @@ import {
   uploadStoreProductImage,
 } from '../../services/storage';
 import {
+  DEFAULT_WEBSITE_CONTENT,
   DEFAULT_WHATSAPP_SUPPORT_URL,
   buildWhatsAppSupportHref,
   getAdminStoreSettings,
@@ -443,17 +444,29 @@ export function AdminWebsiteEditorPanel({
   ) => {
     setDraft((prev) => {
       const nextWebsite = { ...prev.website_content, [key]: value };
-      if (key === 'email_field_label' || key === 'player_id_field_label') {
+      if (
+        key === 'email_field_label' ||
+        key === 'email_field_placeholder' ||
+        key === 'player_id_field_label' ||
+        key === 'player_id_field_placeholder'
+      ) {
         const normalizedForm = normalizeCheckoutFormConfig(prev.website_content);
         const targetFieldKey =
-          key === 'email_field_label' ? 'customer_email' : 'player_id';
+          key === 'email_field_label' || key === 'email_field_placeholder'
+            ? 'customer_email'
+            : 'player_id';
+        const isPlaceholderKey =
+          key === 'email_field_placeholder' ||
+          key === 'player_id_field_placeholder';
         nextWebsite.checkout_form = {
           ...normalizedForm,
           fields: normalizedForm.fields.map((f) =>
             f.key === targetFieldKey
               ? {
                   ...f,
-                  label: value,
+                  ...(isPlaceholderKey
+                    ? { placeholder: value }
+                    : { label: value }),
                 }
               : f
           ),
@@ -911,12 +924,12 @@ export function AdminWebsiteEditorPanel({
               </div>
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Email Label (field key: customer_email)
+                  Email Field Label (key: email_field_label)
                 </label>
                 <input
                   type="text"
                   enterKeyHint="next"
-                  value={draft.website_content.email_field_label}
+                  value={draft.website_content.email_field_label ?? ''}
                   onChange={(e) =>
                     updateWeb('email_field_label', e.target.value)
                   }
@@ -925,17 +938,38 @@ export function AdminWebsiteEditorPanel({
                       scopeEl: e.currentTarget.form,
                     })
                   }
+                  placeholder={DEFAULT_WEBSITE_CONTENT.email_field_label}
                   className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Player ID Label (field key: player_id)
+                  Email Field Placeholder (key: email_field_placeholder)
                 </label>
                 <input
                   type="text"
                   enterKeyHint="next"
-                  value={draft.website_content.player_id_field_label}
+                  value={draft.website_content.email_field_placeholder ?? ''}
+                  onChange={(e) =>
+                    updateWeb('email_field_placeholder', e.target.value)
+                  }
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  placeholder={DEFAULT_WEBSITE_CONTENT.email_field_placeholder}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Player ID Field Label (key: player_id_field_label)
+                </label>
+                <input
+                  type="text"
+                  enterKeyHint="next"
+                  value={draft.website_content.player_id_field_label ?? ''}
                   onChange={(e) =>
                     updateWeb('player_id_field_label', e.target.value)
                   }
@@ -944,17 +978,40 @@ export function AdminWebsiteEditorPanel({
                       scopeEl: e.currentTarget.form,
                     })
                   }
+                  placeholder={DEFAULT_WEBSITE_CONTENT.player_id_field_label}
                   className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Verification Code Label (field key: submitted_code)
+                  Player ID Field Placeholder (key: player_id_field_placeholder)
                 </label>
                 <input
                   type="text"
                   enterKeyHint="next"
-                  value={draft.website_content.code_field_label}
+                  value={draft.website_content.player_id_field_placeholder ?? ''}
+                  onChange={(e) =>
+                    updateWeb('player_id_field_placeholder', e.target.value)
+                  }
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  placeholder={
+                    DEFAULT_WEBSITE_CONTENT.player_id_field_placeholder
+                  }
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Verification Code Field Label (key: code_field_label)
+                </label>
+                <input
+                  type="text"
+                  enterKeyHint="next"
+                  value={draft.website_content.code_field_label ?? ''}
                   onChange={(e) =>
                     updateWeb('code_field_label', e.target.value)
                   }
@@ -963,17 +1020,38 @@ export function AdminWebsiteEditorPanel({
                       scopeEl: e.currentTarget.form,
                     })
                   }
+                  placeholder={DEFAULT_WEBSITE_CONTENT.code_field_label}
                   className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>
               <div className="space-y-1">
                 <label className="font-semibold text-[#374151]">
-                  Verify Button Label
+                  Verification Code Field Placeholder (key: code_field_placeholder)
                 </label>
                 <input
                   type="text"
                   enterKeyHint="next"
-                  value={draft.website_content.verify_button_label}
+                  value={draft.website_content.code_field_placeholder ?? ''}
+                  onChange={(e) =>
+                    updateWeb('code_field_placeholder', e.target.value)
+                  }
+                  onKeyDown={(e) =>
+                    handleSequentialFieldKeyDown(e, {
+                      scopeEl: e.currentTarget.form,
+                    })
+                  }
+                  placeholder={DEFAULT_WEBSITE_CONTENT.code_field_placeholder}
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[#374151]">
+                  Verify Button Label (key: verify_button_label)
+                </label>
+                <input
+                  type="text"
+                  enterKeyHint="next"
+                  value={draft.website_content.verify_button_label ?? ''}
                   onChange={(e) =>
                     updateWeb('verify_button_label', e.target.value)
                   }
@@ -982,6 +1060,7 @@ export function AdminWebsiteEditorPanel({
                       scopeEl: e.currentTarget.form,
                     })
                   }
+                  placeholder={DEFAULT_WEBSITE_CONTENT.verify_button_label}
                   className="w-full min-h-[38px] px-3 rounded-xl border border-black/[0.1] text-base sm:text-xs"
                 />
               </div>

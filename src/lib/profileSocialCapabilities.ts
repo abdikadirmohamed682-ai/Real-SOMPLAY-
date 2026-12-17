@@ -21,7 +21,7 @@ export function validateRepostAttempt(params: {
   }
   if (!REPOST_BACKEND_AVAILABLE) {
     throw new MissingBackendFeatureError(
-      'Repost cannot be saved yet: database table `post_reposts` and RLS policies (Migration 016) are required.'
+      'Reposts are currently unavailable.'
     );
   }
   return !params.currentlyReposted;

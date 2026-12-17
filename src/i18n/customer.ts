@@ -207,7 +207,7 @@ export const CUSTOMER_MESSAGES = {
       'Provide at least 2 poll answer options.',
     createPostImageInvalid:
       'Only image files (JPEG, PNG, WebP, GIF) are allowed.',
-    createPostImageTooLarge: 'Selected image must be 20 MB or smaller.',
+    createPostImageTooLarge: 'Selected image must be 5 MB or smaller.',
     createPostPublishFailed: 'Unable to publish post. Try again.',
     postImageUnavailable: 'Image unavailable',
     postPollLoginHint: 'Log in to vote',
@@ -286,7 +286,7 @@ export const CUSTOMER_MESSAGES = {
     supabaseBannerDesc:
       'Authentication, posts, media uploads, friendships, and real-time messaging require a connected Supabase project. Set these environment variables before signing in:',
     supabaseBannerMigrationHint:
-      'Apply SQL migrations in supabase/migrations/001–003 to provision tables, storage buckets, RLS policies, and Realtime.',
+      'Connect your configured Supabase database project and refresh to continue.',
     profileLoadFailed: 'Unable to load profile.',
     profileGuestDesc:
       'Log in or create an account to manage your profile, publish posts, and track your followers.',
@@ -295,8 +295,7 @@ export const CUSTOMER_MESSAGES = {
     profileRepostsEmpty: 'No reposts yet.',
     profileLikesEmpty: 'No liked posts yet.',
     profileSavedEmpty: 'No saved posts yet.',
-    profileRepostMigrationHint:
-      "Reposting other players' posts appears here once database support (`post_reposts`, Migration 016) is enabled.",
+    profileRepostMigrationHint: 'Reposts are currently unavailable.',
     profileEndOfPosts: 'End of posts',
     profileFriendRequestSent: 'Friend request sent',
     profileRepostFailed: 'Unable to update repost right now.',
@@ -369,23 +368,23 @@ export const CUSTOMER_MESSAGES = {
     orderEmailVerifyingDesc:
       'Staff are checking your submitted account details now. Please keep this page open.',
     orderEmailRejectedDesc:
-      'The account details could not be verified. Please double-check and re-submit within the timer window.',
+      'The account details could not be verified. Please double-check and re-submit your details.',
     orderCodePromptDesc:
       'Enter the latest security verification code sent to your account email/authenticator.',
     orderCodeVerifyingDesc:
       'Staff are checking the verification code you submitted. Wait a moment for the result.',
     orderCodeRejectedDesc:
-      'That verification code was not accepted. Submit a fresh code before the active round or timer closes.',
+      'That verification code was not accepted. Submit a fresh code if attempts remain in the active round.',
     orderTopupInProgressDesc:
       'Verification succeeded! Our team is completing the top-up on your account now.',
     orderCompletedDesc:
       'Your order is completed! Thank you for choosing SOMPLAY.',
     orderTimerHiddenDesc:
-      'Correction check active. Staff are waiting for your updated details.',
+      'Staff are waiting for your updated account details.',
     orderTimerVisibleDesc:
-      'Time remaining in the current correction window before staff decide the next action.',
+      'Please submit your updated details or verification code so staff can continue.',
     orderTimerExpiredDesc:
-      'The correction timer has expired. Wait for staff action or contact support for assistance.',
+      'Please wait for staff action or contact support for assistance.',
     orderRefundFeeNotice:
       'Note: Approved refunds are sent back to the original verified sender phone number (mobile transfer fees may apply).',
     orderRefundEligibilityHint:
@@ -409,7 +408,7 @@ export const CUSTOMER_MESSAGES = {
     tournamentNoActiveDbError:
       'Resolve the database error above and click Retry.',
     tournamentNoActiveSetupHint:
-      'Run supabase/migrations/007_tournament_system.sql in Supabase SQL Editor to initialize the tournament schema.',
+      'No active tournament has been created yet.',
     tournamentRuleKnockoutDesc:
       'Round of 32 → Round of 16 → Quarter-Finals → Semi-Finals → Final. Left and right bracket sides meet in one Final.',
     tournamentRuleTwoLegDesc:
@@ -508,9 +507,9 @@ export const CUSTOMER_MESSAGES = {
     orderAccountAttemptsRemaining:
       'Details attempts remaining: {remaining} of {max}',
     orderPostEditWaitHint:
-      'Updating your details starts a 5-minute processing wait before your next 2-minute verification code step.',
+      'Updating your details sends them back for staff verification before your next verification code step.',
     orderAccountLimitReached:
-      'All {used} of {max} account details submissions have been used.',
+      'Account details have been updated. Please wait for staff verification.',
     orderInvalidEmailBody: 'Please enter a valid email address',
     orderRefundConfirmBody:
       'Are you sure you want to request a refund? Your payment provider or wallet may deduct a transfer fee when the money is returned. SOMPLAY cannot determine the exact fee in advance.',
@@ -521,9 +520,9 @@ export const CUSTOMER_MESSAGES = {
       'There was an issue processing this refund. Please contact our support team.',
     orderRefundPendingBody: 'Your refund is under review by our team.',
     orderPostEditWaitingModalBody:
-      'We’re processing your updated account details before your 2-minute verification code window opens.',
+      'We’re reviewing your updated account details before your verification code step opens.',
     orderCodeExpiredError:
-      'This verification code window has expired. Please use the available recovery options.',
+      'Please use the available recovery options or wait for staff action.',
     orderCodeFormatError:
       'Please enter a valid 6-digit or 8-digit numeric verification code.',
     orderCodeEntryInstruction:
@@ -534,7 +533,7 @@ export const CUSTOMER_MESSAGES = {
       'Checking submitted code for Attempt {attempt}. If another code is requested, enter it below.',
     orderCodePlaceholder: '123456 or 12345678',
     orderCodeBackendApprovalNote:
-      'Account details saved. Live code submission requires backend email approval (Migration 016).',
+      'Account details saved. Waiting for staff email approval before code submission opens.',
     orderVerificationFailedDefault:
       'Verification attempts did not succeed. Your verified payment and order details remain safely saved. Choose how you would like to continue:',
     orderQueueMissedBody:
@@ -569,14 +568,18 @@ export const CUSTOMER_MESSAGES = {
     orderResubmitSuccess:
       'Updated payment claim submitted for staff verification.',
     orderResubmitFailed: 'Could not update payment claim.',
+    orderEnterEmailRequired: 'Please enter {label}.',
     orderEnterPlayerIdRequired: 'Please enter {label}.',
     orderMaxAccountAttemptsReached:
-      'Maximum of 3 account details submission attempts reached.',
+      'All 5 account details attempts have been used. Please contact support or request a refund.',
+    orderEditAccountDetailsBtn: 'Edit Email & Player ID',
+    orderAccountStageSubtitle: 'Stage 1 · {used} of {max} used ({remaining} left)',
+    orderAccountSubmittedSuccess: 'Account details submitted for review.',
     orderAccountSubmitFailed: 'Could not submit account email.',
     orderCodeExpiredTrackingError:
-      'This verification code window has expired. Please use the recovery options.',
+      'Verification code submission is not currently open. Please wait for staff action or use the available recovery options.',
     orderCodeRequiresBackendApproval:
-      'Account details are saved, but live code submission requires backend verification readiness (Migration 016 / staff email approval).',
+      'Account details are saved. Waiting for staff email approval before code submission opens.',
     orderCodeSubmittedSuccess: 'Verification code submitted for review.',
     orderCodeSubmitFailed: 'Could not submit verification code.',
     orderNewQueueAssigned:
@@ -584,7 +587,7 @@ export const CUSTOMER_MESSAGES = {
     orderNewQueuePlacedBack: 'You have been placed back in the active queue.',
     orderNewQueueFailed: 'Could not request a new queue number.',
     orderNewQueueNeedsMigration:
-      'Reassigning a new queue number after verification failure requires the database update (Migration 016). Your payment and order data remain safely preserved.',
+      'Reassigning a new queue number is unavailable right now. Your payment and order data remain safely preserved.',
     orderRefundSubmitFailed: 'Could not submit refund request.',
     orderTicketLoadFailed: 'Could not load support ticket details.',
     orderReplySentSuccess: 'Reply sent to support.',
@@ -613,54 +616,54 @@ export const CUSTOMER_MESSAGES = {
     orderStageSupportDesc:
       'Your order has been forwarded to customer support for review.',
     orderStageCorrectionExpiredDesc:
-      'The correction time window has expired. Wait for staff to reopen a window, request a refund if eligible, or contact support.',
+      'Wait for staff to open the next step, request a refund if eligible, or contact support.',
     orderStageQueueWaitingDesc:
       'Please wait until your number is called. Your position will update automatically as previous sessions are completed.',
     orderStageSubmitDetailsDesc:
-      'Enter your {emailLabel} (and {playerIdLabel} if applicable) so staff can verify the destination account.',
+      'Enter your {emailLabel} and {playerIdLabel} (up to 5 attempts) so staff can verify your destination account.',
     orderStageEmailRejectedDesc:
-      'The submitted email could not be verified. You can correct your email or request a refund below.',
+      'The submitted email could not be verified. You can correct your details or request a refund below.',
     orderStageVerifyingEmailDesc:
-      'Your account email has been submitted and is waiting for manual employee verification.',
+      'Your account email and Player ID have been submitted and are waiting for manual employee verification.',
     orderStageAwaitingCodeDesc:
-      'Your email is verified. Enter the 6-digit or 8-digit verification code requested for your account.',
+      'Your email is verified. Enter the 6-digit or 8-digit verification code requested for your account (up to 5 attempts).',
     orderStageVerifyingCodeDesc:
       'Your verification code is awaiting manual staff check.',
     orderStageCodeRejectedDesc:
-      'That verification code did not work. Submit a fresh 6- or 8-digit code if attempts remain, or request a refund below.',
+      'That verification code did not work. Submit a fresh 6- or 8-digit code if attempts remain, go back to edit your account details, or request a refund below.',
     orderStageTopupDesc:
       'Your code has been verified and staff is completing the delivery.',
     orderStageFallbackDesc: 'Tracking your order updates.',
     orderRefundRejectedFallbackDesc:
       'Your refund request could not be approved. Please contact customer support if you need further assistance.',
     orderExhaustedCodeAttemptsDesc:
-      'All 12 verification code attempts (5 + 5 + 2) did not succeed.',
+      'All 5 verification code attempts have been used. Your order has been moved to support review. You can request a refund or contact support below.',
     orderExhaustedFinalWindowDesc:
-      'The final 2-minute verification code window expired.',
+      'All 5 verification code attempts have been completed.',
     orderExhaustedAccountAttemptsDesc:
-      'All 3 account details submission attempts have been used.',
+      'All 5 account details attempts have been used. Please request a refund or contact support below.',
     orderEmailWaitingModalBody:
       'Your account email and Player ID have been submitted and are waiting for staff verification. The verification code step will open automatically once verified.',
     orderCodeRoundSubtitle:
-      'Round {round} of 3 · {used} of {max} used ({remaining} left) · Total {totalUsed} of {totalMax}',
+      'Stage 2 · {used} of {max} used ({remaining} left)',
     orderCodeRoundPendingReviewBody:
-      'Checking submitted code for Round {round} of 3 (total attempts used: {totalUsed} of {totalMax}).',
+      'Checking your submitted verification code ({used} of {max} attempts used).',
     orderCodeRoundExhaustedWaitBody:
-      'All {max} attempts in Round {round} of 3 have been used. Please wait for staff to open Round {nextRound} ({nextMax} attempts), or request a refund below.',
+      'All {max} verification code attempts have been used. Your order has been moved to support review. You can request a refund or contact support below.',
     orderCodeRoundMismatch:
-      'That verification code did not match. Enter a new code below ({remaining} of {max} left in Round {round}).',
+      'That verification code did not match. Enter a new code below ({remaining} of {max} attempts left).',
     orderWindowExpiredRecoveryNote:
-      'This correction window has expired. Wait for staff to reopen a window, request a refund if eligible, or contact support.',
+      'Please wait for staff action, request a refund if eligible, or contact support.',
     orderCodeBlockedPendingReview:
       'Your latest verification code is currently being reviewed by staff.',
     orderCodeBlockedWindowExpired:
-      'The code entry window has expired. Please wait for staff to reopen a window or request support.',
+      'Please wait for staff action or contact support.',
     orderCodeBlockedAllAttemptsUsed:
-      'All 12 verification code attempts (5 + 5 + 2) have been used.',
+      'All 5 verification code attempts have been used. This order has been moved to support review.',
     orderCodeBlockedRoundClosed:
-      'This code round is closed. Please wait for staff to allow the next round.',
+      'Verification code submission is currently closed.',
     orderCodeBlockedRoundMaxReached:
-      'Maximum attempts for the current round have been reached. Please wait for staff action.',
+      'All 5 verification code attempts have been used. This order has been moved to support review.',
     postRepostedBy: 'Reposted by {name}',
   },
 
@@ -883,7 +886,7 @@ export const CUSTOMER_MESSAGES = {
     createPostImageInvalid:
       'Faylasha sawirrada (JPEG, PNG, WebP, GIF) oo keliya ayaa la oggol yahay.',
     createPostImageTooLarge:
-      'Sawirka la doortay waa inuu ahaadaa 20 MB ama ka yar.',
+      'Sawirka la doortay waa inuu ahaadaa 5 MB ama ka yar.',
     createPostPublishFailed: 'Qoraalka lama daabici karin. Isku day mar kale.',
     postImageUnavailable: 'Sawirka lama heli karo',
     postPollLoginHint: 'Soo gal si aad u codeyso',
@@ -963,7 +966,7 @@ export const CUSTOMER_MESSAGES = {
     supabaseBannerDesc:
       'Gelitaanka, qoraallada, soo gelinta sawirrada, saaxiibtinimada, iyo farriimaha tooska ah waxay u baahan yihiin mashruuc Supabase ah oo ku xiran. Deji doorsoomayaashan deegaanka kahor intaadan soo gelin:',
     supabaseBannerMigrationHint:
-      'Hirgeli SQL migrations-ka ku jira supabase/migrations/001–003 si loo diyaariyo miisaska, kaydinta sawirrada, xeerarka RLS, iyo Realtime.',
+      'Ku xir mashruucaaga kaydka xogta ee Supabase oo dib u cusboonaysii bogga si aad u sii wadato.',
     profileLoadFailed: 'Lama soo rari karin profile-ka.',
     profileGuestDesc:
       'Soo gal ama akoon samee si aad u maamusho profile-kaaga, u daabacdo qoraallo, oo aad ula socoto dadka ku raaca.',
@@ -972,8 +975,7 @@ export const CUSTOMER_MESSAGES = {
     profileRepostsEmpty: 'Weli wax dib loo wadaagay ma jiraan.',
     profileLikesEmpty: 'Weli wax qoraallo la jecel yahay ma jiraan.',
     profileSavedEmpty: 'Weli wax qoraallo la kaydiyay ma jiraan.',
-    profileRepostMigrationHint:
-      'Dib-u-wadaagista qoraallada ciyaartoyda kale waxay halkan ka soo muuqan doontaa marka taageerada xogta (`post_reposts`, Migration 016) la hawlgeliyo.',
+    profileRepostMigrationHint: 'Dib-u-wadaagista hadda lama heli karo.',
     profileEndOfPosts: 'Dhammaadka qoraallada',
     profileFriendRequestSent: 'Codsiga saaxiibtinimada waa la diray',
     profileRepostFailed: 'Dib-u-wadaagista hadda lama cusboonaysiin karin.',
@@ -1049,23 +1051,23 @@ export const CUSTOMER_MESSAGES = {
     orderEmailVerifyingDesc:
       'Shaqaaluhu waxay hadda hubinayaan xogta akoonka aad soo dirtay. Fadlan boggan ha xirin.',
     orderEmailRejectedDesc:
-      'Xogta akoonka lama xaqiijin karin. Fadlan dib u hubi oo mar kale dir inta uusan dhamaan waqtiga sixitaanku.',
+      'Xogta akoonka lama xaqiijin karin. Fadlan dib u hubi oo mar kale dir xogtaada.',
     orderCodePromptDesc:
       'Geli koodhka xaqiijinta amniga ee ugu dambeeyay ee lagu soo diray email-kaaga ama authenticator-kaaga.',
     orderCodeVerifyingDesc:
       'Shaqaaluhu waxay hubinayaan koodhka aad dirtay. Sug wax yar natiijada.',
     orderCodeRejectedDesc:
-      'Koodhkaas xaqiijinta lama aqbalin. Dir koodh cusub kahor inta uusan wareegga ama saacadda hadda xirmin.',
+      'Koodhkaas xaqiijinta lama aqbalin. Dir koodh cusub haddii isku-dayo ka hareen wareegga hadda.',
     orderTopupInProgressDesc:
       'Xaqiijintu way guulaysatay! Kooxdayadu waxay hadda ku dhammaystiraysaa ku shubista akoonkaaga.',
     orderCompletedDesc:
       'Dalabkaagu wuu dhammaystirmay! Waad ku mahadsan tahay doorashada SOMPLAY.',
     orderTimerHiddenDesc:
-      'Hubinta sixitaanka ayaa furan. Shaqaaluhu waxay sugayaan xogtaada cusub.',
+      'Shaqaaluhu waxay sugayaan xogtaada cusub ee akoonka.',
     orderTimerVisibleDesc:
-      'Waqtiga ka haray daaqadda sixitaanka kahor inta aysan shaqaaluhu go’aan qaadan.',
+      'Fadlan soo dir xogtaada cusub ama koodhka xaqiijinta si shaqaaluhu u sii wadaan.',
     orderTimerExpiredDesc:
-      'Waqtigii sixitaanku wuu dhammaaday. Sug go’aanka shaqaalaha ama la xiriir taageerada.',
+      'Sug go’aanka shaqaalaha ama la xiriir taageerada.',
     orderRefundFeeNotice:
       'Ogeysiis: Lacag-celinta la ansixiyo waxaa dib loogu diraa lambarkii asalka ahaa ee la xaqiijiyay (kharashka xawaaladda taleefanku waa uu jiri karaa).',
     orderRefundEligibilityHint:
@@ -1089,7 +1091,7 @@ export const CUSTOMER_MESSAGES = {
     tournamentNoActiveDbError:
       'Xalli khaladka kaydka xogta ee kore kadibna guji Retry.',
     tournamentNoActiveSetupHint:
-      'Ku orod supabase/migrations/007_tournament_system.sql gudaha Supabase SQL Editor si loo diyaariyo qaabka tartanka.',
+      'Weli lama abuurin tartan firfircoon.',
     tournamentRuleKnockoutDesc:
       'Wareegga 32 → Wareegga 16 → Quarter-Finals → Semi-Finals → Final. Labada dhinac ee shaxda waxay ku kulmaan hal Final.',
     tournamentRuleTwoLegDesc:
@@ -1189,9 +1191,9 @@ export const CUSTOMER_MESSAGES = {
     orderAccountAttemptsRemaining:
       'Isku-dayada xogta akoonka ee haray: {remaining} / {max}',
     orderPostEditWaitHint:
-      'Cusboonaysiinta xogtaadu waxay bilaabaysaa sugitaan 5 daqiiqo ah kahor tallaabadada xigta ee koodhka 2-da daqiiqo ah.',
+      'Cusboonaysiinta xogtaadu waxay dib ugu diraysaa hubinta shaqaalaha kahor tallaabadada xigta ee koodhka.',
     orderAccountLimitReached:
-      'Dhammaan {used} / {max} isku-day ee dirista xogta akoonka waa la isticmaalay.',
+      'Xogta akoonka waa la cusboonaysiiyay. Fadlan sug hubinta shaqaalaha.',
     orderInvalidEmailBody: 'Fadlan geli ciwaan email oo sax ah',
     orderRefundConfirmBody:
       'Ma hubtaa inaad rabto inaad codsato celin lacag? Adeegga lacag-diristaada waxaa laga yaabaa inuu jaro khidmad marka lacagta la soo celinayo. SOMPLAY hore uma go’aamin karto khidmadda saxda ah.',
@@ -1202,9 +1204,9 @@ export const CUSTOMER_MESSAGES = {
       'Waxaa dhacay khalad intii la habaynayay lacag-celintan. Fadlan la xiriir kooxdayada taageerada.',
     orderRefundPendingBody: 'Lacag-celintaada waxaa dib u eegaya kooxdayada.',
     orderPostEditWaitingModalBody:
-      'Waxaan habaynaynaa xogtaada cusub kahor inta uusan furmin waqtiga koodhka xaqiijinta ee 2-da daqiiqo ah.',
+      'Waxaan dib u eegaynaa xogtaada cusub kahor inta uusan furmin tallaabadada koodhka xaqiijinta.',
     orderCodeExpiredError:
-      'Waqtigii koodhkan xaqiijintu wuu dhammaaday. Fadlan isticmaal ikhtiyaarada soo kabashada ee diyaarka ah.',
+      'Fadlan isticmaal ikhtiyaarada soo kabashada ee diyaarka ah ama sug go’aanka shaqaalaha.',
     orderCodeFormatError:
       'Fadlan geli koodh xaqiijin oo sax ah oo ka kooban 6 ama 8 lambar.',
     orderCodeEntryInstruction:
@@ -1216,7 +1218,7 @@ export const CUSTOMER_MESSAGES = {
       'Waxaa la hubinayaa koodhka la diray ee isku-dayga {attempt}aad. Haddii koodh kale la codsado, hoos geli.',
     orderCodePlaceholder: '123456 ama 12345678',
     orderCodeBackendApprovalNote:
-      'Xogta akoonka waa la kaydiyay. Dirista koodhka tooska ah waxay u baahan tahay oggolaansho email oo backend ah (Migration 016).',
+      'Xogta akoonka waa la kaydiyay. Waxaa la sugayaa oggolaanshaha email-ka ee shaqaalaha kahor inta uusan furmin dirista koodhku.',
     orderVerificationFailedDefault:
       'Isku-dayadii xaqiijintu ma guulaysan. Lacag-bixintaada la xaqiijiyay iyo xogta dalabku si ammaan ah ayay u kaydsan yihiin. Dooro sida aad rabto inaad u sii wadato:',
     orderQueueMissedBody:
@@ -1254,14 +1256,19 @@ export const CUSTOMER_MESSAGES = {
     orderResubmitSuccess:
       'Xogta cusub ee lacag-bixinta waxaa loo diray shaqaalaha si ay u hubiyaan.',
     orderResubmitFailed: 'Lama cusboonaysiin karin sheegashada lacag-bixinta.',
+    orderEnterEmailRequired: 'Fadlan geli {label}.',
     orderEnterPlayerIdRequired: 'Fadlan geli {label}.',
     orderMaxAccountAttemptsReached:
-      'Waxaa la gaaray ugu badnaan 3 isku-day oo dirista xogta akoonka ah.',
+      'Dhammaan 5-tii isku-day ee xogta akoonka waa la isticmaalay. Fadlan la xiriir taageerada ama codso celin lacag.',
+    orderEditAccountDetailsBtn: 'Wax ka beddel Email & Player ID',
+    orderAccountStageSubtitle:
+      'Marxaladda 1 · {used} / {max} la isticmaalay ({remaining} haray)',
+    orderAccountSubmittedSuccess: 'Xogta akoonka waxaa loo diray hubin.',
     orderAccountSubmitFailed: 'Lama diri karin email-ka akoonka.',
     orderCodeExpiredTrackingError:
-      'Waqtigii koodhkan xaqiijintu wuu dhammaaday. Fadlan isticmaal ikhtiyaarada soo kabashada.',
+      'Dirista koodhka xaqiijintu hadda ma furna. Fadlan sug go’aanka shaqaalaha ama isticmaal ikhtiyaarada soo kabashada.',
     orderCodeRequiresBackendApproval:
-      'Xogta akoonka waa la kaydiyay, balse dirista koodhka tooska ah waxay u baahan tahay diyaargarowga backend-ka (Migration 016 / oggolaanshaha shaqaalaha).',
+      'Xogta akoonka waa la kaydiyay. Waxaa la sugayaa oggolaanshaha email-ka ee shaqaalaha kahor inta uusan furmin dirista koodhku.',
     orderCodeSubmittedSuccess: 'Koodhka xaqiijinta waxaa loo diray hubin.',
     orderCodeSubmitFailed: 'Lama diri karin koodhka xaqiijinta.',
     orderNewQueueAssigned:
@@ -1269,7 +1276,7 @@ export const CUSTOMER_MESSAGES = {
     orderNewQueuePlacedBack: 'Dib ayaa laguu dhigay safka firfircoon.',
     orderNewQueueFailed: 'Lama codsan karin lambar saf oo cusub.',
     orderNewQueueNeedsMigration:
-      'Dib u qoondeynta lambar saf oo cusub kadib fashil xaqiijin waxay u baahan tahay cusboonaysiinta kaydka (Migration 016). Lacag-bixintaada iyo xogta dalabku waa kaydsan yihiin.',
+      'Dib u qoondeynta lambar saf oo cusub hadda lama heli karo. Lacag-bixintaada iyo xogta dalabku waa kaydsan yihiin.',
     orderRefundSubmitFailed: 'Lama gudbin karin codsiga lacag-celinta.',
     orderTicketLoadFailed: 'Lama soo rari karin faahfaahinta tigidhka taageerada.',
     orderReplySentSuccess: 'Jawaabta waxaa loo diray taageerada.',
@@ -1298,54 +1305,54 @@ export const CUSTOMER_MESSAGES = {
     orderStageSupportDesc:
       'Dalabkaaga waxaa loo gudbiyay kooxda taageerada macaamiisha si ay u eegaan.',
     orderStageCorrectionExpiredDesc:
-      'Waqtigii sixitaanku wuu dhammaaday. Sug inta shaqaaluhu furayaan daaqad cusub, codso celin lacag haddii aad xaq u leedahay, ama la xiriir taageerada.',
+      'Sug inta shaqaaluhu furayaan tallaabada xigta, codso celin lacag haddii aad xaq u leedahay, ama la xiriir taageerada.',
     orderStageQueueWaitingDesc:
       'Fadlan sug inta lambarkaaga laga yeerayo. Booskaagu si toos ah ayuu isu cusboonaysiinayaa marka dadka kaa horreeya dhammeeyaan.',
     orderStageSubmitDetailsDesc:
-      'Geli {emailLabel} (iyo {playerIdLabel} haddii loo baahdo) si shaqaaluhu u xaqiijiyaan akoonka.',
+      'Geli {emailLabel} iyo {playerIdLabel} (ugu badnaan 5 isku-day) si shaqaaluhu u xaqiijiyaan akoonka.',
     orderStageEmailRejectedDesc:
-      'Email-ka la diray lama xaqiijin karin. Waad sixi kartaa email-kaaga ama waxaad codsan kartaa celin lacag hoos.',
+      'Email-ka la diray lama xaqiijin karin. Waad sixi kartaa xogtaada ama waxaad codsan kartaa celin lacag hoos.',
     orderStageVerifyingEmailDesc:
-      'Email-ka akoonkaaga waa la diray wuxuuna sugayaa hubinta shaqaalaha.',
+      'Email-ka akoonkaaga iyo Player ID-ga waa la diray waxayna sugayaan hubinta shaqaalaha.',
     orderStageAwaitingCodeDesc:
-      'Email-kaaga waa la xaqiijiyay. Geli koodhka xaqiijinta ee 6-da ama 8-da lambar ah ee laga codsaday akoonkaaga.',
+      'Email-kaaga waa la xaqiijiyay. Geli koodhka xaqiijinta ee 6-da ama 8-da lambar ah ee laga codsaday akoonkaaga (ugu badnaan 5 isku-day).',
     orderStageVerifyingCodeDesc:
       'Koodhkaaga xaqiijintu wuxuu sugayaa hubinta shaqaalaha.',
     orderStageCodeRejectedDesc:
-      'Koodhkaas xaqiijintu ma shaqayn. Dir koodh cusub oo 6 ama 8 lambar ah haddii isku-dayo hareen, ama codso celin lacag hoos.',
+      'Koodhkaas xaqiijintu ma shaqayn. Dir koodh cusub oo 6 ama 8 lambar ah haddii isku-dayo hareen, dib u sax xogta akoonka, ama codso celin lacag hoos.',
     orderStageTopupDesc:
       'Koodhkaaga waa la xaqiijiyay shaqaaluhuna waxay dhammaystirayaan dirista.',
     orderStageFallbackDesc: 'Waxaa lala socdaa cusboonaysiinta dalabkaaga.',
     orderRefundRejectedFallbackDesc:
       'Codsigaaga lacag-celinta lama ansixin karin. Fadlan la xiriir taageerada macaamiisha haddii aad caawimaad u baahan tahay.',
     orderExhaustedCodeAttemptsDesc:
-      'Dhammaan 12-kii isku-day ee koodhka xaqiijinta (5 + 5 + 2) ma guulaysan.',
+      'Dhammaan 5-tii isku-day ee koodhka xaqiijinta waa la isticmaalay. Dalabkaaga waxaa loo wareejiyay kooxda taageerada. Hoos ka codso celin lacag ama la xiriir taageerada.',
     orderExhaustedFinalWindowDesc:
-      'Waqtigii u dambeeyay ee koodhka xaqiijinta (2 daqiiqo) wuu dhacay.',
+      'Dhammaan 5-tii isku-day ee koodhka xaqiijinta way dhammaadeen.',
     orderExhaustedAccountAttemptsDesc:
-      'Dhammaan 3-dii isku-day ee dirista xogta akoonka waa la isticmaalay.',
+      'Dhammaan 5-tii isku-day ee xogta akoonka waa la isticmaalay. Fadlan codso celin lacag ama la xiriir taageerada hoos.',
     orderEmailWaitingModalBody:
       'Email-ka akoonkaaga iyo Player ID-ga waa la diray waxayna sugayaan hubinta shaqaalaha. Tallaabada koodhka xaqiijintu si toos ah ayay u furmi doontaa marka la xaqiijiyo.',
     orderCodeRoundSubtitle:
-      'Wareegga {round} ee 3 · {used} / {max} la isticmaalay ({remaining} haray) · Wadarta {totalUsed} / {totalMax}',
+      'Marxaladda 2 · {used} / {max} la isticmaalay ({remaining} haray)',
     orderCodeRoundPendingReviewBody:
-      'Waxaa la hubinayaa koodhka la diray ee Wareegga {round} ee 3 (wadarta isku-dayada: {totalUsed} / {totalMax}).',
+      'Waxaa la hubinayaa koodhka xaqiijinta ee la diray ({used} / {max} isku-day la isticmaalay).',
     orderCodeRoundExhaustedWaitBody:
-      'Dhammaan {max} isku-day ee Wareegga {round} ee 3 waa la isticmaalay. Sug inta shaqaaluhu furayaan Wareegga {nextRound} ({nextMax} isku-day), ama codso celin lacag hoos.',
+      'Dhammaan {max} isku-day ee koodhka xaqiijinta waa la isticmaalay. Dalabkaaga waxaa loo wareejiyay taageerada. Hoos ka codso celin lacag ama la xiriir taageerada.',
     orderCodeRoundMismatch:
-      'Koodhkaas xaqiijintu ma shaqayn. Hoos geli koodh cusub ({remaining} / {max} ayaa ku haray Wareegga {round}).',
+      'Koodhkaas xaqiijintu ma shaqayn. Hoos geli koodh cusub ({remaining} / {max} isku-day ayaa haray).',
     orderWindowExpiredRecoveryNote:
-      'Waqtigii sixitaanku wuu dhammaaday. Sug inta shaqaaluhu furayaan daaqad cusub, codso celin lacag haddii aad xaq u leedahay, ama la xiriir taageerada.',
+      'Fadlan sug go’aanka shaqaalaha, codso celin lacag haddii aad xaq u leedahay, ama la xiriir taageerada.',
     orderCodeBlockedPendingReview:
       'Koodhkaagii xaqiijinta ee ugu dambeeyay waxaa hadda hubinaya shaqaalaha.',
     orderCodeBlockedWindowExpired:
-      'Waqtigii gelinta koodhka wuu dhammaaday. Sug inta shaqaaluhu furayaan daaqad cusub ama la xiriir taageerada.',
+      'Fadlan sug go’aanka shaqaalaha ama la xiriir taageerada.',
     orderCodeBlockedAllAttemptsUsed:
-      'Dhammaan 12-kii isku-day ee koodhka xaqiijinta (5 + 5 + 2) waa la isticmaalay.',
+      'Dhammaan 5-tii isku-day ee koodhka xaqiijinta waa la isticmaalay. Dalabkan waxaa loo wareejiyay kooxda taageerada.',
     orderCodeBlockedRoundClosed:
-      'Wareeggan koodhka waa la xiray. Sug inta shaqaaluhu oggolaanayaan wareegga xiga.',
+      'Dirista koodhka xaqiijintu hadda way xiran tahay.',
     orderCodeBlockedRoundMaxReached:
-      'Waxaa la gaaray tirada ugu badan ee isku-dayada wareeggan. Fadlan sug go’aanka shaqaalaha.',
+      'Dhammaan 5-tii isku-day ee koodhka xaqiijinta waa la isticmaalay. Dalabkan waxaa loo wareejiyay kooxda taageerada.',
     postRepostedBy: 'Waxaa dib u wadaagay {name}',
   },
 } as const satisfies Record<CustomerLanguage, Record<string, string>>;

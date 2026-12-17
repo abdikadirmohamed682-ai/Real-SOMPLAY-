@@ -1,5 +1,5 @@
 import {
-  computeCorrectionTimerState,
+  computeCodeRoundsSummary,
   getShippingCapabilities,
   type ShippingQueueBucket,
   type ShippingQueueItem,
@@ -177,18 +177,23 @@ export function isLegacyOrderActionRequired(status: StoreOrderStatus): boolean {
 }
 
 export function isShippingItemNeedsStaffAction(
-  item: ShippingQueueItem,
-  nowMs = Date.now()
+  item: ShippingQueueItem
 ): boolean {
   if (item.queue_bucket === 'closed' || item.status === 'refund_pending') {
     return false;
   }
-  const timer = computeCorrectionTimerState(item, nowMs);
-  const waitingPassivelyOnCustomer =
+  if (
     item.status === 'awaiting_account_email' ||
-    item.status === 'awaiting_verification_code' ||
-    (timer.isWaitingForCustomer && !timer.isExpired);
-  return !waitingPassivelyOnCustomer;
+    item.status === 'email_not_verified' ||
+    item.status === 'awaiting_verification_code'
+  ) {
+    return false;
+  }
+  if (item.status === 'code_not_verified') {
+    const codeSummary = computeCodeRoundsSummary(item);
+    return codeSummary.all12AttemptsExhausted;
+  }
+  return true;
 }
 
 export interface StaffAccessScope {
@@ -225,10 +230,7 @@ export function resolveStaffDomainAccess(scope: StaffAccessScope): {
   const canRefund = refundCaps.canViewRefunds;
   const canSupport = supportCaps.canHandleSupport;
   const canLegacy = Boolean(
-    scope.isAdmin ||
-      canPayment ||
-      canShipping ||
-      scope.permissions?.can_handle_refund === true
+    scope.isAdmin || canPayment || canShipping
   );
 
   return {
@@ -295,7 +297,7 @@ export function computeSectionBadgeCounts(params: {
           ord.status === 'refund_requested' ||
           ord.status === 'refund_not_completed'
         ) {
-          return Boolean(params.scope.permissions?.can_handle_refund === true);
+          return false;
         }
         return access.canShipping;
       }).length
@@ -317,7 +319,6 @@ export function buildStaffNotifications(params: {
   refundRequests?: StaffRefundRequest[];
   supportTickets?: StaffSupportTicketSummary[];
   legacyOrders?: StoreOrder[];
-  nowMs?: number;
 }): StaffNotificationItem[] {
   const access = resolveStaffDomainAccess(params.scope);
   const paymentRequests = params.paymentRequests ?? [];
@@ -325,7 +326,6 @@ export function buildStaffNotifications(params: {
   const refundRequests = params.refundRequests ?? [];
   const supportTickets = params.supportTickets ?? [];
   const legacyOrders = params.legacyOrders ?? [];
-  const nowMs = params.nowMs ?? Date.now();
 
   const items: StaffNotificationItem[] = [];
 
@@ -361,14 +361,17 @@ export function buildStaffNotifications(params: {
         continue;
       }
 
-      const timer = computeCorrectionTimerState(shp, nowMs);
+      const codeSummary = computeCodeRoundsSummary(shp);
+      const isCodeExhaustedAction =
+        shp.status === 'code_not_verified' && codeSummary.all12AttemptsExhausted;
+
       const isActionableShipping =
         shp.status === 'queued_for_shipping' ||
         shp.status === 'verifying_account_email' ||
         shp.status === 'verifying_code' ||
         shp.status === 'topup_in_progress' ||
         shp.status === 'escalated_to_support' ||
-        (timer.isWaitingForCustomer && timer.isExpired);
+        isCodeExhaustedAction;
 
       if (!isActionableShipping) continue;
 
@@ -376,10 +379,10 @@ export function buildStaffNotifications(params: {
       let titleKey: DashboardMessageKey = 'notifTitleShipAction';
       let priority: StaffNotificationItem['priority'] = 'normal';
 
-      if (timer.isWaitingForCustomer && timer.isExpired) {
-        title = 'Correction timer expired';
-        titleKey = 'notifTitleShipTimerExpired';
-        priority = 'urgent';
+      if (isCodeExhaustedAction) {
+        title = 'All 5 verification code attempts exhausted';
+        titleKey = 'notifTitleShipAction';
+        priority = 'high';
       } else if (shp.status === 'verifying_code') {
         title = 'Verification code submitted';
         titleKey = 'notifTitleShipCodeSubmittedAlert';
@@ -400,13 +403,8 @@ export function buildStaffNotifications(params: {
         priority = 'high';
       }
 
-      const eventPhaseKey =
-        timer.isWaitingForCustomer && timer.isExpired
-          ? 'expired'
-          : shp.correction_phase;
-
       items.push({
-        id: `shipping:${shp.id}:${shp.status}:${shp.email_verification_status}:${shp.active_code_round}:${shp.total_code_attempts_used}:${eventPhaseKey}`,
+        id: `shipping:${shp.id}:${shp.status}:${shp.email_verification_status}:${shp.account_info_attempts}:${shp.verification_code_attempts}`,
         domain: 'shipping',
         sectionLabel: 'Shipping Queue',
         sectionKey: 'notifSectionShipping',
@@ -489,9 +487,6 @@ export function buildStaffNotifications(params: {
       const allowedForRow =
         params.scope.isAdmin ||
         (ord.status === 'verifying_payment' && access.canPayment) ||
-        ((ord.status === 'refund_requested' ||
-          ord.status === 'refund_not_completed') &&
-          Boolean(params.scope.permissions?.can_handle_refund === true)) ||
         (ord.status !== 'verifying_payment' &&
           ord.status !== 'refund_requested' &&
           ord.status !== 'refund_not_completed' &&

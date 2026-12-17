@@ -2,18 +2,28 @@ import {
   canCustomerSubmitAccount,
   canCustomerSubmitCode,
   computeCustomerCorrectionTimer,
+  getAccountInfoAttemptsState,
   getActiveCustomerCodeRound,
+  getVerificationCodeAttemptsState,
   type CustomerCodeRound,
   type CustomerCorrectionTimerState,
   type CustomerOrderBundle,
 } from './customerOrders';
-import { TOTAL_MAX_CODE_ATTEMPTS } from './shippingOrders';
+import { MAX_VERIFICATION_CODE_ATTEMPTS } from './shippingOrders';
 
 export interface ComputedVerificationFlowState {
   canSubmitAccountDetails: boolean;
+  canEditAccountDetailsFromCodeStage: boolean;
   isWaitingForEmailVerification: boolean;
+  accountAttemptsUsed: number;
+  accountAttemptsMax: number;
+  accountAttemptsRemaining: number;
+  isAccountVerificationExhausted: boolean;
   activeRound: CustomerCodeRound | null;
   activeRoundNumber: number;
+  codeAttemptsUsed: number;
+  codeAttemptsMax: number;
+  codeAttemptsRemaining: number;
   totalCodeAttemptsUsed: number;
   totalMaxCodeAttempts: number;
   pendingCodeAttempt: boolean;
@@ -66,10 +76,11 @@ export function computeVerificationFlowState(
       shp.status === 'verifying_account_email'
   );
 
+  const accountState = getAccountInfoAttemptsState(shp);
+  const codeState = getVerificationCodeAttemptsState(shp);
   const activeRound = getActiveCustomerCodeRound(shp);
   const activeRoundNumber =
     activeRound?.round_number ?? shp?.active_code_round ?? 0;
-  const totalCodeAttemptsUsed = shp?.total_code_attempts_used ?? 0;
 
   const pendingCodeAttempt = Boolean(
     shp &&
@@ -78,34 +89,33 @@ export function computeVerificationFlowState(
         shp.code_rounds.some((r) => r.has_pending_attempt))
   );
 
-  const isCurrentRoundExhausted = Boolean(
+  const isAccountVerificationExhausted = Boolean(
     shp &&
       !hasRefundHistory &&
       !isCodeVerified &&
       !isQueueMissed &&
-      !pendingCodeAttempt &&
-      shp.queue_bucket === 'active' &&
-      shp.email_verification_status === 'verified_successfully' &&
-      activeRound &&
-      activeRound.round_number < 3 &&
-      totalCodeAttemptsUsed < TOTAL_MAX_CODE_ATTEMPTS &&
-      (activeRound.status === 'exhausted' ||
-        activeRound.attempts_used >= activeRound.max_attempts ||
-        activeRound.remaining_attempts <= 0)
+      shp.queue_bucket !== 'closed' &&
+      shp.email_verification_status !== 'verified_successfully' &&
+      shp.status !== 'verifying_account_email' &&
+      accountState.exhausted
   );
 
-  const isVerificationExhausted = Boolean(
+  const isCodeVerificationExhausted = Boolean(
     shp &&
       !hasRefundHistory &&
       !isCodeVerified &&
       !isQueueMissed &&
       !pendingCodeAttempt &&
-      shp.queue_bucket === 'active' &&
+      shp.queue_bucket !== 'closed' &&
       shp.email_verification_status === 'verified_successfully' &&
-      shp.status === 'code_not_verified' &&
-      (totalCodeAttemptsUsed >= TOTAL_MAX_CODE_ATTEMPTS ||
-        (activeRoundNumber >= 3 && activeRound?.status === 'exhausted'))
+      codeState.exhausted &&
+      (shp.status === 'code_not_verified' ||
+        shp.status === 'escalated_to_support' ||
+        shp.status === 'awaiting_verification_code')
   );
+
+  const isVerificationExhausted =
+    isCodeVerificationExhausted || isAccountVerificationExhausted;
 
   const codeEligibility = canCustomerSubmitCode(bundle, correctionTimer);
   const canShowCodeModal = Boolean(
@@ -127,15 +137,37 @@ export function computeVerificationFlowState(
     !hasRefundHistory && canCustomerSubmitAccount(bundle, correctionTimer)
   );
 
+  const canEditAccountDetailsFromCodeStage = Boolean(
+    shp &&
+      !hasRefundHistory &&
+      !isCodeVerified &&
+      !isQueueMissed &&
+      !pendingCodeAttempt &&
+      !codeState.exhausted &&
+      !accountState.exhausted &&
+      shp.queue_bucket === 'active' &&
+      shp.email_verification_status === 'verified_successfully' &&
+      (shp.status === 'awaiting_verification_code' ||
+        shp.status === 'code_not_verified')
+  );
+
   return {
     canSubmitAccountDetails,
+    canEditAccountDetailsFromCodeStage,
     isWaitingForEmailVerification,
+    accountAttemptsUsed: accountState.used,
+    accountAttemptsMax: accountState.max,
+    accountAttemptsRemaining: accountState.remaining,
+    isAccountVerificationExhausted,
     activeRound,
     activeRoundNumber,
-    totalCodeAttemptsUsed,
-    totalMaxCodeAttempts: TOTAL_MAX_CODE_ATTEMPTS,
+    codeAttemptsUsed: codeState.used,
+    codeAttemptsMax: codeState.max,
+    codeAttemptsRemaining: codeState.remaining,
+    totalCodeAttemptsUsed: codeState.used,
+    totalMaxCodeAttempts: MAX_VERIFICATION_CODE_ATTEMPTS,
     pendingCodeAttempt,
-    isCurrentRoundExhausted,
+    isCurrentRoundExhausted: false,
     isVerificationExhausted,
     isQueueMissed,
     isCodeVerified,

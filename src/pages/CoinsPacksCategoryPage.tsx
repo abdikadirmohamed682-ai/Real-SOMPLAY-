@@ -160,8 +160,7 @@ export function CoinsPacksCategoryPage({
 
   const handleResumeActiveOrder = useCallback(() => {
     if (!activeOrder) return;
-    const nextRef =
-      activeOrder.kind === 'queue' ? activeOrder.orderRef : activeOrder.order.id;
+    const nextRef = activeOrder.orderRef;
     const nextStep: PersistedOrderStep = 'queue';
     markOrderSelectedInUi(user?.id ?? null, nextRef, nextStep);
     setOrdersModalOpenSession(user?.id ?? null, true);

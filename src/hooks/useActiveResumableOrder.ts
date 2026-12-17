@@ -9,28 +9,12 @@ import {
   type CustomerOrderBundle,
   type CustomerOrderSummary,
 } from '../services/customerOrders';
-import {
-  clearSavedCustomerOrderToken,
-  fetchCustomerStoreOrder,
-  listSavedStoreOrderTokens,
-  type StoreOrder,
-  type StoreOrderStatus,
-} from '../services/storeOrders';
-
-export type ActiveResumableOrder =
-  | {
-      kind: 'queue';
-      orderRef: string;
-      statusLabel: string;
-      updatedAt: string;
-    }
-  | {
-      kind: 'store';
-      productId: string;
-      order: StoreOrder;
-      statusLabel: string;
-      updatedAt: string;
-    };
+export type ActiveResumableOrder = {
+  kind: 'queue';
+  orderRef: string;
+  statusLabel: string;
+  updatedAt: string;
+};
 
 function formatQueueSummaryResumeLabel(ord: CustomerOrderSummary): string {
   const s = ord.shipping_status;
@@ -133,34 +117,8 @@ function formatQueueBundleResumeLabel(bundle: CustomerOrderBundle): string {
   }
 }
 
-function formatStoreOrderResumeLabel(status: StoreOrderStatus): string {
-  switch (status) {
-    case 'verifying_payment':
-      return 'Verifying payment';
-    case 'payment_not_verified':
-      return 'Retry payment';
-    case 'payment_confirmed':
-      return 'Submit account details';
-    case 'awaiting_code':
-      return 'Enter code';
-    case 'code_not_verified':
-      return 'Retry code';
-    case 'verifying_code':
-      return 'Checking code';
-    case 'processing':
-      return 'Processing';
-    case 'refund_requested':
-      return 'Refund requested';
-    case 'refund_not_completed':
-      return 'Update refund';
-    default:
-      return 'In progress';
-  }
-}
-
 const RELEVANT_ORDER_STORAGE_KEYS = new Set([
   'somplay_v2_customer_orders_v1',
-  'somplay_active_customer_orders_v1',
 ]);
 
 export function useActiveResumableOrder(params: {
@@ -220,7 +178,7 @@ export function useActiveResumableOrder(params: {
           const nextTrackedIds = new Set<string>();
           let hasWaitingQueue = false;
 
-          // 1. Signed-in customer's queue orders (Migration 011/012)
+          // 1. Signed-in customer's queue orders
           if (userId) {
             const myOrders = await listMyCustomerOrders(20).catch(
               () => [] as CustomerOrderSummary[]
@@ -302,38 +260,6 @@ export function useActiveResumableOrder(params: {
             }
           }
 
-          // 3. StorePurchaseModal active orders (verified live via get_customer_store_order)
-          const savedStoreTokens = listSavedStoreOrderTokens().slice(0, 4);
-          if (savedStoreTokens.length > 0) {
-            const storeResults = await Promise.all(
-              savedStoreTokens.map(async (tok) => {
-                const found = await fetchCustomerStoreOrder(
-                  tok.orderId,
-                  tok.accessToken
-                ).catch(() => null);
-                return { tok, found };
-              })
-            );
-            for (const { tok, found } of storeResults) {
-              if (!found) continue;
-              if (
-                found.status === 'completed' ||
-                found.status === 'refund_completed'
-              ) {
-                clearSavedCustomerOrderToken(tok.productId);
-                continue;
-              }
-              nextTrackedIds.add(found.id);
-              candidates.push({
-                kind: 'store',
-                productId: found.product_id || tok.productId,
-                order: { ...found, access_token: tok.accessToken },
-                statusLabel: formatStoreOrderResumeLabel(found.status),
-                updatedAt: found.updated_at || tok.updatedAt,
-              });
-            }
-          }
-
           trackedEntityIdsRef.current = nextTrackedIds;
           hasWaitingQueueOrderRef.current = hasWaitingQueue;
 
@@ -347,24 +273,11 @@ export function useActiveResumableOrder(params: {
           setActiveOrder((prev) => {
             if (
               prev &&
-              prev.kind === next.kind &&
+              prev.orderRef === next.orderRef &&
               prev.statusLabel === next.statusLabel &&
               prev.updatedAt === next.updatedAt
             ) {
-              if (
-                prev.kind === 'queue' &&
-                next.kind === 'queue' &&
-                prev.orderRef === next.orderRef
-              ) {
-                return prev;
-              }
-              if (
-                prev.kind === 'store' &&
-                next.kind === 'store' &&
-                prev.order.id === next.order.id
-              ) {
-                return prev;
-              }
+              return prev;
             }
             return next;
           });

@@ -19,7 +19,6 @@ import {
   type PaymentVerificationRequest,
 } from '../services/paymentVerification';
 import {
-  isCorrectionWaitingStatus,
   listShippingQueue,
   subscribeToShippingSyncSignals,
   type ShippingQueueItem,
@@ -221,7 +220,6 @@ export function StaffNotificationsProvider({
   const [loadingQueues, setLoadingQueues] = useState(false);
   const [realtimeState, setRealtimeState] =
     useState<RealtimeConnectionState>('connected');
-  const [notificationNowMs, setNotificationNowMs] = useState(() => Date.now());
   const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(
     () => getSessionReadNotificationIds(user?.id)
   );
@@ -541,61 +539,6 @@ export function StaffNotificationsProvider({
     refreshDomain,
   ]);
 
-  // Earliest-deadline wake-up for active shipping correction timers
-  useEffect(() => {
-    if (!domainAccess.canShipping) return;
-    const now = Date.now();
-    setNotificationNowMs(now);
-
-    let earliestNextExpiryMs: number | null = null;
-    for (const item of shippingOrders) {
-      if (
-        item.queue_bucket !== 'active' ||
-        !isCorrectionWaitingStatus(item.status) ||
-        item.timer_expired_flag ||
-        item.correction_phase === 'none' ||
-        item.correction_phase === 'expired_awaiting_staff' ||
-        !item.correction_phase_expires_at
-      ) {
-        continue;
-      }
-      const expiresMs = new Date(item.correction_phase_expires_at).getTime();
-      if (
-        Number.isFinite(expiresMs) &&
-        expiresMs > now &&
-        (earliestNextExpiryMs === null || expiresMs < earliestNextExpiryMs)
-      ) {
-        earliestNextExpiryMs = expiresMs;
-      }
-    }
-
-    if (earliestNextExpiryMs === null) return;
-
-    const delayMs = Math.min(
-      Math.max(50, earliestNextExpiryMs - now + 50),
-      2_147_483_647
-    );
-    const timerId = window.setTimeout(() => {
-      setNotificationNowMs(Date.now());
-    }, delayMs);
-
-    const handleVisibilityChange = () => {
-      if (
-        document.visibilityState === 'visible' &&
-        earliestNextExpiryMs !== null &&
-        Date.now() >= earliestNextExpiryMs
-      ) {
-        setNotificationNowMs(Date.now());
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      window.clearTimeout(timerId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [domainAccess.canShipping, shippingOrders]);
-
   const accessScope = useMemo(
     () => ({
       isAdmin,
@@ -643,7 +586,6 @@ export function StaffNotificationsProvider({
             refundRequests: domainAccess.canRefund ? refundRequests : [],
             supportTickets: domainAccess.canSupport ? supportTickets : [],
             legacyOrders: domainAccess.canLegacy ? legacyOrders : [],
-            nowMs: notificationNowMs,
           })
         : [],
     [
@@ -659,7 +601,6 @@ export function StaffNotificationsProvider({
       refundRequests,
       supportTickets,
       legacyOrders,
-      notificationNowMs,
     ]
   );
 

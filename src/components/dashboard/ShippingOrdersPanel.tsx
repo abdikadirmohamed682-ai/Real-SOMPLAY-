@@ -1,10 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   ChevronRight,
-  Clock,
   KeyRound,
   Loader2,
   Lock,
@@ -35,28 +34,16 @@ import {
 import {
   claimOrExitShippingOrder,
   completeShippingOrder,
-  computeCodeRoundsSummary,
-  computeCorrectionTimerState,
-  CORRECTION_CYCLE_STAGES,
-  flagExpiredCorrectionTimer,
-  getAvailableCorrectionWindowPhases,
-  getNextCorrectionWindowPhase,
+  computeTwoStageVerificationSummary,
   getShippingCapabilities,
   getShippingOrderDetail,
-  isCorrectionWaitingStatus,
   listShippingQueue,
   manageShippingQueue,
-  openNextCodeRound,
-  setCorrectionWindow,
   subscribeToShippingSyncSignals,
   toReadableShippingError,
-  TOTAL_CORRECTION_CYCLE_SECONDS,
-  TOTAL_MAX_CODE_ATTEMPTS,
   verifyCodeAttempt,
   verifyCustomerEmail,
   type CodeAttemptVerificationResult,
-  type CorrectionPhase,
-  type CorrectionWindowPhase,
   type EmailVerificationStatus,
   type QueuePassStatus,
   type ResumeTargetShippingStatus,
@@ -133,6 +120,8 @@ function synthesizeShippingRowFromDetail(
     email_verification_status: so.email_verification_status,
     active_code_round: so.active_code_round,
     total_code_attempts_used: so.total_code_attempts_used,
+    account_info_attempts: so.account_info_attempts,
+    verification_code_attempts: so.verification_code_attempts,
     assigned_employee_id: so.assigned_employee_id,
     correction_phase: so.correction_phase,
     correction_phase_expires_at: so.correction_phase_expires_at,
@@ -258,15 +247,6 @@ const PASS_STATUS_LABEL_KEYS: Record<QueuePassStatus, DashboardMessageKey> = {
   resolved: 'shpPassRequeuedResolved',
 };
 
-const CORRECTION_PHASE_LABEL_KEYS: Record<CorrectionPhase, DashboardMessageKey> =
-  {
-    none: 'none',
-    initial_hidden_20s: 'shpPhaseInitial20s',
-    window_1_60s: 'shpPhaseWindow1',
-    window_2_60s: 'shpPhaseWindow2',
-    final_window_30s: 'shpPhaseFinal30s',
-    expired_awaiting_staff: 'shpPhaseExpiredAwaiting',
-  };
 
 const CODE_RESULT_META: Record<
   CodeAttemptVerificationResult,
@@ -313,109 +293,6 @@ const FOCUS_FILTERS: Array<{
   { id: 'mine', labelKey: 'shpFilterMine' },
 ];
 
-interface StaffCorrectionTimerTextProps {
-  status: ShippingOrderStatus;
-  queueBucket: ShippingQueueBucket;
-  correctionPhase: CorrectionPhase;
-  correctionPhaseExpiresAt: string | null;
-  timerExpiredFlag: boolean;
-  variant: 'summary' | 'cycle';
-}
-
-const StaffCorrectionTimerText = memo(function StaffCorrectionTimerText({
-  status,
-  queueBucket,
-  correctionPhase,
-  correctionPhaseExpiresAt,
-  timerExpiredFlag,
-  variant,
-}: StaffCorrectionTimerTextProps) {
-  const { td } = useDashboardI18n();
-  const [tickNowMs, setTickNowMs] = useState(() => Date.now());
-
-  const expiresAtMs = correctionPhaseExpiresAt
-    ? new Date(correctionPhaseExpiresAt).getTime()
-    : NaN;
-  const shouldTick =
-    Number.isFinite(expiresAtMs) &&
-    queueBucket === 'active' &&
-    isCorrectionWaitingStatus(status) &&
-    correctionPhase !== 'none' &&
-    correctionPhase !== 'expired_awaiting_staff' &&
-    !timerExpiredFlag;
-
-  useEffect(() => {
-    const now = Date.now();
-    setTickNowMs(now);
-    if (!shouldTick || now >= expiresAtMs) return;
-
-    const ticker = window.setInterval(() => {
-      const current = Date.now();
-      setTickNowMs(current);
-      if (current >= expiresAtMs) {
-        window.clearInterval(ticker);
-      }
-    }, 1000);
-    return () => window.clearInterval(ticker);
-  }, [
-    shouldTick,
-    expiresAtMs,
-    correctionPhase,
-    correctionPhaseExpiresAt,
-    status,
-    queueBucket,
-    timerExpiredFlag,
-  ]);
-
-  const timerState = computeCorrectionTimerState(
-    {
-      status,
-      queue_bucket: queueBucket,
-      correction_phase: correctionPhase,
-      correction_phase_expires_at: correctionPhaseExpiresAt,
-      timer_expired_flag: timerExpiredFlag,
-    },
-    tickNowMs
-  );
-
-  if (variant === 'summary') {
-    if (!timerState.hasTimerContext) return null;
-    return (
-      <p
-        className={`text-[11px] tabular-nums ${
-          timerState.isExpired
-            ? 'text-[#B91C1C] font-bold'
-            : timerState.isWaitingForCustomer
-              ? 'text-amber-700 font-semibold'
-              : 'text-[#6B7280]'
-        }`}
-      >
-        {td(CORRECTION_PHASE_LABEL_KEYS[timerState.phase])}
-        {timerState.isWaitingForCustomer &&
-          timerState.remainingSeconds !== null &&
-          !timerState.isExpired &&
-          td('shpTimerSecLeft', { sec: timerState.remainingSeconds })}
-        {timerState.isExpired && td('shpTimerExpiredCap')}
-      </p>
-    );
-  }
-
-  return (
-    <p className="text-[11px] text-[#6B7280] tabular-nums">
-      {timerState.phase === 'none'
-        ? td('shpNoActiveTimer')
-        : td(CORRECTION_PHASE_LABEL_KEYS[timerState.phase])}
-      {timerState.isWaitingForCustomer &&
-        timerState.remainingSeconds !== null &&
-        !timerState.isExpired &&
-        td('shpTimerRemOfTotal', {
-          rem: timerState.remainingSeconds,
-          dur: timerState.phaseDurationSeconds ?? '',
-        })}
-      {timerState.isExpired && td('shpTimerSyncedExpired')}
-    </p>
-  );
-});
 
 export function ShippingOrdersPanel({
   isAdmin = false,
@@ -474,10 +351,7 @@ export function ShippingOrdersPanel({
   const [resumeTargetStatus, setResumeTargetStatus] = useState<
     '' | ResumeTargetShippingStatus
   >('');
-  const [selectedWindowPhase, setSelectedWindowPhase] =
-    useState<CorrectionWindowPhase>('window_1_60s');
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [prqMetaById, setPrqMetaById] = useState<
     Record<
       string,
@@ -494,9 +368,6 @@ export function ShippingOrdersPanel({
   >({});
 
   const inFlightOrdersRef = useRef<Set<string>>(new Set());
-  const flaggedExpiryAttemptsRef = useRef<
-    Map<string, { confirmed: boolean; lastAttemptAt: number; attempts: number }>
-  >(new Map());
   const selectedOrderIdRef = useRef<string | null>(effectiveSelectedOrderId);
   selectedOrderIdRef.current = effectiveSelectedOrderId;
   const lastLoadedOrderIdRef = useRef<string | null>(null);
@@ -843,172 +714,8 @@ export function ShippingOrdersPanel({
     isAdmin,
   ]);
 
-  // Exact-deadline wake-up so panel expiry flags/banners update once at the earliest deadline without 1s full-panel re-renders
-  useEffect(() => {
-    const now = Date.now();
-    setNowMs(now);
-
-    let earliestNextExpiryMs: number | null = null;
-    for (const item of items) {
-      if (
-        item.queue_bucket !== 'active' ||
-        !isCorrectionWaitingStatus(item.status) ||
-        item.timer_expired_flag ||
-        item.correction_phase === 'none' ||
-        item.correction_phase === 'expired_awaiting_staff' ||
-        !item.correction_phase_expires_at
-      ) {
-        continue;
-      }
-      const expiresMs = new Date(item.correction_phase_expires_at).getTime();
-      if (
-        Number.isFinite(expiresMs) &&
-        expiresMs > now &&
-        (earliestNextExpiryMs === null || expiresMs < earliestNextExpiryMs)
-      ) {
-        earliestNextExpiryMs = expiresMs;
-      }
-    }
-
-    if (earliestNextExpiryMs === null) return;
-
-    const delayMs = Math.min(
-      Math.max(50, earliestNextExpiryMs - now + 50),
-      2_147_483_647
-    );
-    const timerId = window.setTimeout(() => {
-      setNowMs(Date.now());
-    }, delayMs);
-
-    const handleVisibilityChange = () => {
-      if (
-        document.visibilityState === 'visible' &&
-        earliestNextExpiryMs !== null &&
-        Date.now() >= earliestNextExpiryMs
-      ) {
-        setNowMs(Date.now());
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      window.clearTimeout(timerId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [items]);
-
-  // Non-autonomous DB timer expiry flagging: marks timer_expired_flag ONLY without moving status/queue
-  useEffect(() => {
-    if (!caps.canViewQueue) return;
-
-    const expiredToFlag: ShippingQueueItem[] = [];
-    let earliestCooldownMs: number | null = null;
-
-    for (const item of items) {
-      const timer = computeCorrectionTimerState(item, nowMs);
-      if (!timer.needsServerExpiryFlag || !item.correction_phase_expires_at) {
-        continue;
-      }
-      const key = `${item.id}:${item.correction_phase_expires_at}`;
-      const attempt = flaggedExpiryAttemptsRef.current.get(key);
-      if (attempt?.confirmed || (attempt?.attempts ?? 0) >= 10) {
-        continue;
-      }
-      if (attempt && nowMs - attempt.lastAttemptAt < 3000) {
-        const remainingWait = 3000 - (nowMs - attempt.lastAttemptAt);
-        earliestCooldownMs =
-          earliestCooldownMs === null
-            ? remainingWait
-            : Math.min(earliestCooldownMs, remainingWait);
-        continue;
-      }
-      expiredToFlag.push(item);
-    }
-
-    let retryTimer: number | null = null;
-    if (expiredToFlag.length === 0) {
-      if (earliestCooldownMs !== null) {
-        retryTimer = window.setTimeout(() => {
-          setNowMs(Date.now());
-        }, Math.max(50, earliestCooldownMs));
-      }
-      return () => {
-        if (retryTimer !== null) window.clearTimeout(retryTimer);
-      };
-    }
-
-    let cancelled = false;
-    void (async () => {
-      let flaggedAny = false;
-      let shouldScheduleRetry = false;
-      for (const item of expiredToFlag) {
-        const key = `${item.id}:${item.correction_phase_expires_at}`;
-        const prevAttempts =
-          flaggedExpiryAttemptsRef.current.get(key)?.attempts ?? 0;
-        const nextAttempts = prevAttempts + 1;
-        flaggedExpiryAttemptsRef.current.set(key, {
-          confirmed: false,
-          lastAttemptAt: Date.now(),
-          attempts: nextAttempts,
-        });
-        try {
-          const res = await flagExpiredCorrectionTimer(item.id);
-          if (res.timer_expired_flag) {
-            flaggedExpiryAttemptsRef.current.set(key, {
-              confirmed: true,
-              lastAttemptAt: Date.now(),
-              attempts: nextAttempts,
-            });
-            flaggedAny = true;
-          } else if (nextAttempts < 10) {
-            shouldScheduleRetry = true;
-          }
-        } catch {
-          // Non-blocking: retry cooldown applies and manual Sync Expired Flag button remains available
-          if (nextAttempts < 10) {
-            shouldScheduleRetry = true;
-          }
-        }
-      }
-      if (cancelled) return;
-      if (flaggedAny) {
-        await loadQueueRef.current(true);
-        const currentOrderId = selectedOrderIdRef.current;
-        if (currentOrderId) {
-          await loadOrderDetailRef.current(currentOrderId);
-        }
-      } else if (shouldScheduleRetry) {
-        retryTimer = window.setTimeout(() => {
-          setNowMs(Date.now());
-        }, 3000);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-    };
-  }, [caps.canViewQueue, items, nowMs]);
-
-  const selectedRowPhase = useMemo(
-    () =>
-      detail?.shipping_order.id === effectiveSelectedOrderId
-        ? detail.shipping_order.correction_phase
-        : items.find((i) => i.id === effectiveSelectedOrderId)
-            ?.correction_phase ?? null,
-    [detail, effectiveSelectedOrderId, items]
-  );
-
-  useEffect(() => {
-    if (!selectedRowPhase) return;
-    const nextPhase = getNextCorrectionWindowPhase(selectedRowPhase);
-    if (nextPhase) {
-      setSelectedWindowPhase(nextPhase);
-    }
-  }, [selectedRowPhase]);
-
   const openOrderDetail = useCallback(
-    (orderId: string, rowHint?: ShippingQueueItem | null) => {
+    (orderId: string, _rowHint?: ShippingQueueItem | null) => {
       if (effectiveSelectedOrderId === null && typeof window !== 'undefined') {
         savedScrollYRef.current = window.scrollY;
       }
@@ -1016,12 +723,6 @@ export function ShippingOrdersPanel({
       setNotice(null);
       setActionNote('');
       setResumeTargetStatus('');
-      if (rowHint) {
-        setSelectedWindowPhase(
-          getNextCorrectionWindowPhase(rowHint.correction_phase) ??
-            'window_1_60s'
-        );
-      }
       if (controlledSelectedOrderId === undefined) {
         setInternalSelectedOrderId(orderId);
       }
@@ -1141,14 +842,14 @@ export function ShippingOrdersPanel({
     let waitingCustomer = 0;
     let mine = 0;
     for (const item of items) {
-      const timer = computeCorrectionTimerState(item, nowMs);
+      const needsStaffAction = isShippingItemNeedsStaffAction(item);
       const isWaiting =
-        item.status === 'awaiting_account_email' ||
-        item.status === 'awaiting_verification_code' ||
-        (timer.isWaitingForCustomer && !timer.isExpired);
+        item.queue_bucket !== 'closed' &&
+        item.status !== 'refund_pending' &&
+        !needsStaffAction;
       if (isWaiting) {
         waitingCustomer += 1;
-      } else if (item.queue_bucket !== 'closed') {
+      } else if (needsStaffAction) {
         needsStaff += 1;
       }
       if (currentUserId && item.assigned_employee_id === currentUserId) {
@@ -1161,7 +862,7 @@ export function ShippingOrdersPanel({
       waiting_customer: waitingCustomer,
       mine,
     };
-  }, [currentUserId, items, nowMs]);
+  }, [currentUserId, items]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1171,16 +872,13 @@ export function ShippingOrdersPanel({
           return false;
         }
       } else if (focusFilter !== 'all') {
-        const timer = computeCorrectionTimerState(item, nowMs);
+        const needsStaffAction = isShippingItemNeedsStaffAction(item);
         const isWaiting =
-          item.status === 'awaiting_account_email' ||
-          item.status === 'awaiting_verification_code' ||
-          (timer.isWaitingForCustomer && !timer.isExpired);
+          item.queue_bucket !== 'closed' &&
+          item.status !== 'refund_pending' &&
+          !needsStaffAction;
         if (focusFilter === 'waiting_customer' && !isWaiting) return false;
-        if (
-          focusFilter === 'needs_staff' &&
-          (isWaiting || item.queue_bucket === 'closed')
-        ) {
+        if (focusFilter === 'needs_staff' && !needsStaffAction) {
           return false;
         }
       }
@@ -1203,7 +901,6 @@ export function ShippingOrdersPanel({
     focusFilter,
     formatAssignedEmployee,
     items,
-    nowMs,
     searchQuery,
   ]);
 
@@ -1372,8 +1069,7 @@ export function ShippingOrdersPanel({
     const isAssignedToMe = Boolean(
       currentUserId && row.assigned_employee_id === currentUserId
     );
-    const timerState = computeCorrectionTimerState(row, nowMs);
-    const codeSummary = computeCodeRoundsSummary(row, detail?.code_attempts);
+    const twoStage = computeTwoStageVerificationSummary(row, detail?.code_attempts);
     const isCodeVerified =
       row.status === 'topup_in_progress' ||
       row.status === 'completed' ||
@@ -1552,32 +1248,37 @@ export function ShippingOrdersPanel({
               </p>
               <p
                 className={`font-semibold mt-0.5 tabular-nums ${
-                  codeSummary.all12AttemptsExhausted
+                  twoStage.stage2Exhausted || twoStage.stage1Exhausted
                     ? 'text-[#B91C1C]'
                     : isCodeVerified
                       ? 'text-emerald-700'
                       : 'text-[#111827]'
                 }`}
               >
-                {codeSummary.all12AttemptsExhausted
+                {twoStage.stage2Exhausted
                   ? td('shpExhaustedCount', {
-                      used: codeSummary.totalAttemptsUsed,
-                      max: TOTAL_MAX_CODE_ATTEMPTS,
+                      used: twoStage.stage2Used,
+                      max: twoStage.stage2Max,
                     })
-                  : isCodeVerified
-                    ? td('shipCodeVerifiedLabel')
-                    : codeSummary.activeRound >= 1
-                      ? `${td('shpRoundNum', { rnd: codeSummary.activeRound })} · ${td('shpRoundUsedLeft', {
-                          used: codeSummary.roundAttemptsUsed,
-                          max: codeSummary.roundMaxAttempts,
-                          left: codeSummary.roundAttemptsRemaining,
-                        })}`
-                      : td('shipNoCodeSubmitted')}
+                  : twoStage.stage1Exhausted
+                    ? td('shpExhaustedCount', {
+                        used: twoStage.stage1Used,
+                        max: twoStage.stage1Max,
+                      })
+                    : isCodeVerified
+                      ? td('shipCodeVerifiedLabel')
+                      : `${td('shpRoundUsedLeft', {
+                          used: twoStage.stage2Used,
+                          max: twoStage.stage2Max,
+                          left: twoStage.stage2Remaining,
+                        })}`}
               </p>
               <p className="text-[11px] text-[#6B7280] tabular-nums">
                 {td('shpDbRoundSummary', {
-                  round: codeSummary.activeRound,
-                  used: codeSummary.totalAttemptsUsed,
+                  stage1Used: twoStage.stage1Used,
+                  stage1Max: twoStage.stage1Max,
+                  used: twoStage.stage2Used,
+                  max: twoStage.stage2Max,
                 })}
               </p>
             </div>
@@ -1591,34 +1292,8 @@ export function ShippingOrdersPanel({
                   ? `${td(PASS_STATUS_LABEL_KEYS[row.queue_pass_status])} (${row.queue_pass_count}x)`
                   : td('shpNoQueuePass')}
               </p>
-              <StaffCorrectionTimerText
-                status={row.status}
-                queueBucket={row.queue_bucket}
-                correctionPhase={row.correction_phase}
-                correctionPhaseExpiresAt={row.correction_phase_expires_at}
-                timerExpiredFlag={row.timer_expired_flag}
-                variant="summary"
-              />
             </div>
           </div>
-
-          {/* Mobile-Visible Expiry Alert (Non-autonomous: awaits explicit employee decision) */}
-          {timerState.isWaitingForCustomer && timerState.isExpired && (
-            <div
-              role="alert"
-              className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C] flex items-start gap-2"
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
-                <p className="font-bold">
-                  {td('shipTimerExpiredHeadline', { status: statusLabel })}
-                </p>
-                <p className="text-[11px] leading-relaxed">
-                  {td('shipTimerExpiredDesc')}
-                </p>
-              </div>
-            </div>
-          )}
 
           {detailLoading ? (
             <div className="py-6 text-xs text-[#6B7280] flex items-center justify-center gap-2">
@@ -1878,63 +1553,8 @@ export function ShippingOrdersPanel({
                   </p>
                 )}
 
-              {/* Correction Timer Cycle Overview (20s Hidden + 60s + 60s + 30s = 170s) */}
-              {(timerState.hasTimerContext || row.queue_bucket === 'active') && (
-                <div className="space-y-2.5 pt-2 border-t border-black/[0.06]">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-[#111827]">
-                      {td('shpCorrectionCycleTitle', {
-                        sec: TOTAL_CORRECTION_CYCLE_SECONDS,
-                      })}
-                    </p>
-                    <StaffCorrectionTimerText
-                      status={row.status}
-                      queueBucket={row.queue_bucket}
-                      correctionPhase={row.correction_phase}
-                      correctionPhaseExpiresAt={row.correction_phase_expires_at}
-                      timerExpiredFlag={row.timer_expired_flag}
-                      variant="cycle"
-                    />
-                  </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                    {CORRECTION_CYCLE_STAGES.map((stage, idx) => {
-                      const activeStage = timerState.phase === stage.phase;
-                      const stageShortLabel =
-                        stage.phase === 'initial_hidden_20s'
-                          ? td('shpStageInitLabel')
-                          : stage.phase === 'window_1_60s'
-                            ? td('shpStageWin1Label')
-                            : stage.phase === 'window_2_60s'
-                              ? td('shpStageWin2Label')
-                              : td('shpStageFinalLabel');
-                      return (
-                        <div
-                          key={stage.phase}
-                          className={`rounded-xl border px-3 py-2 ${
-                            activeStage
-                              ? timerState.isExpired
-                                ? 'border-red-300 bg-red-50 text-[#B91C1C]'
-                                : 'border-[#D90429] bg-red-50/40 text-[#111827]'
-                              : 'border-black/[0.08] bg-[#F9FAFB] text-[#6B7280]'
-                          }`}
-                        >
-                          <p className="font-bold tabular-nums">
-                            {idx + 1}. {stageShortLabel}
-                          </p>
-                          <p className="text-[10px] mt-0.5">
-                            {stage.isHidden
-                              ? td('shpStageHidden')
-                              : td('shpStageVisible')}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* DB Code Verification Rounds (5 + 5 + 2 = 12) */}
+              {/* Two-Stage Verification (5 Account + 5 Code Attempts) */}
               <div className="space-y-3 pt-2 border-t border-black/[0.06]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[#111827]">
@@ -1942,63 +1562,63 @@ export function ShippingOrdersPanel({
                   </p>
                   <p className="text-[11px] text-[#6B7280] tabular-nums">
                     {td('shpLiveDbRoundsSummary', {
-                      round: codeSummary.activeRound,
-                      used: codeSummary.roundAttemptsUsed,
-                      max: codeSummary.roundMaxAttempts,
-                      left: codeSummary.roundAttemptsRemaining,
-                      totalUsed: codeSummary.totalAttemptsUsed,
-                      totalMax: TOTAL_MAX_CODE_ATTEMPTS,
-                      totalLeft: codeSummary.totalAttemptsRemaining,
+                      stage1Used: twoStage.stage1Used,
+                      stage1Max: twoStage.stage1Max,
+                      stage1Left: twoStage.stage1Remaining,
+                      used: twoStage.stage2Used,
+                      max: twoStage.stage2Max,
+                      left: twoStage.stage2Remaining,
                     })}
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 min-[380px]:grid-cols-3 gap-2 text-[11px] tabular-nums">
-                  {[1, 2, 3].map((rnd) => {
-                    const rndMax = rnd === 3 ? 2 : 5;
-                    const rndUsed =
-                      rnd === 1
-                        ? Math.min(5, codeSummary.totalAttemptsUsed)
-                        : rnd === 2
-                          ? Math.min(
-                              5,
-                              Math.max(0, codeSummary.totalAttemptsUsed - 5)
-                            )
-                          : Math.min(
-                              2,
-                              Math.max(0, codeSummary.totalAttemptsUsed - 10)
-                            );
-                    const isCurrent = codeSummary.activeRound === rnd;
-                    const isDone =
-                      codeSummary.activeRound > rnd ||
-                      (isCurrent && rndUsed >= rndMax);
-                    return (
-                      <div
-                        key={rnd}
-                        className={`rounded-xl border px-3 py-2 ${
-                          isCurrent
-                            ? 'border-[#D90429] bg-red-50/30 text-[#111827]'
-                            : isDone
-                              ? 'border-black/[0.08] bg-[#F9FAFB] text-[#374151]'
-                              : 'border-black/[0.06] bg-white text-[#6B7280]'
-                        }`}
-                      >
-                        <p className="font-bold">
-                          {td('shpRoundNum', { rnd })}
-                        </p>
-                        <p className="mt-0.5">
-                          {td('shpRoundUsedLeft', {
-                            used: rndUsed,
-                            max: rndMax,
-                            left: Math.max(0, rndMax - rndUsed),
-                          })}
-                        </p>
-                      </div>
-                    );
-                  })}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] tabular-nums">
+                  <div
+                    className={`rounded-xl border px-3 py-2 ${
+                      twoStage.stage1Exhausted
+                        ? 'border-red-200 bg-red-50/40 text-[#991B1B]'
+                        : row.email_verification_status !== 'verified_successfully'
+                          ? 'border-[#D90429] bg-red-50/30 text-[#111827]'
+                          : 'border-black/[0.08] bg-[#F9FAFB] text-[#374151]'
+                    }`}
+                  >
+                    <p className="font-bold">{td('shpStage1CardTitle')}</p>
+                    <p className="mt-0.5">
+                      {td('shpRoundUsedLeft', {
+                        used: twoStage.stage1Used,
+                        max: twoStage.stage1Max,
+                        left: twoStage.stage1Remaining,
+                      })}
+                    </p>
+                  </div>
+
+                  <div
+                    className={`rounded-xl border px-3 py-2 ${
+                      twoStage.stage2Exhausted
+                        ? 'border-red-200 bg-red-50/40 text-[#991B1B]'
+                        : row.email_verification_status === 'verified_successfully'
+                          ? 'border-[#D90429] bg-red-50/30 text-[#111827]'
+                          : 'border-black/[0.06] bg-white text-[#6B7280]'
+                    }`}
+                  >
+                    <p className="font-bold">{td('shpStage2CardTitle')}</p>
+                    <p className="mt-0.5">
+                      {td('shpRoundUsedLeft', {
+                        used: twoStage.stage2Used,
+                        max: twoStage.stage2Max,
+                        left: twoStage.stage2Remaining,
+                      })}
+                    </p>
+                  </div>
                 </div>
 
-                {codeSummary.all12AttemptsExhausted && (
+                {twoStage.stage1Exhausted && (
+                  <p className="text-xs font-bold text-[#B91C1C]">
+                    {td('shpStage1ExhaustedWarn')}
+                  </p>
+                )}
+
+                {twoStage.stage2Exhausted && (
                   <p className="text-xs font-bold text-[#B91C1C]">
                     {td('shpAll12Exhausted')}
                   </p>
@@ -2187,7 +1807,6 @@ export function ShippingOrdersPanel({
                     {caps.canVerifyEmail &&
                       row.queue_bucket === 'active' &&
                       row.status === 'verifying_account_email' &&
-                      !timerState.isLateActionBlocked &&
                       (isAdmin || !isLockedByOther) && (
                         <>
                           <button
@@ -2233,10 +1852,9 @@ export function ShippingOrdersPanel({
                         </>
                       )}
 
-                    {/* Code Attempt Verification (DB 5 + 5 + 2 rounds) */}
+                    {/* Code Attempt Verification (Stage 2 max 5) */}
                     {caps.canVerifyCode &&
                       canReviewPendingCode &&
-                      !timerState.isLateActionBlocked &&
                       (isAdmin || !isLockedByOther) && (
                         <>
                           <button
@@ -2282,48 +1900,6 @@ export function ShippingOrdersPanel({
                         </>
                       )}
 
-                    {/* Open Next Code Round (5 + 5 + 2 — explicit employee decision only) */}
-                    {caps.canVerifyCode &&
-                      codeSummary.canOpenNextRound &&
-                      codeSummary.nextRoundNumber !== null &&
-                      (isAdmin || !isLockedByOther) && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runOrderMutation(row.id, async () => {
-                              const res = await openNextCodeRound({
-                                shippingOrderId: row.id,
-                                note: actionNote,
-                              });
-                              const hadExpiredWindow =
-                                timerState.expiresAtMs !== null &&
-                                Date.now() >= timerState.expiresAtMs;
-                              return hadExpiredWindow
-                                ? td('shpNoticeOpenedRoundTimer', {
-                                    round: res.active_code_round,
-                                    max: res.max_attempts,
-                                    id: row.id,
-                                  })
-                                : td('shpNoticeOpenedRoundReady', {
-                                    round: res.active_code_round,
-                                    max: res.max_attempts,
-                                    id: row.id,
-                                  });
-                            })
-                          }
-                          className="min-h-[44px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-                        >
-                          <KeyRound className="w-4 h-4" />
-                          <span>
-                            {td('shpBtnOpenRound', {
-                              round: codeSummary.nextRoundNumber,
-                              max: codeSummary.nextRoundMaxAttempts,
-                            })}
-                          </span>
-                        </button>
-                      )}
-
                     {/* Complete Top-Up */}
                     {caps.canHandleShipping &&
                       row.queue_bucket === 'active' &&
@@ -2354,106 +1930,7 @@ export function ShippingOrdersPanel({
                         </button>
                       )}
 
-                    {/* Manual Flag Expired Timer Fallback */}
-                    {timerState.needsServerExpiryFlag && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() =>
-                          void runOrderMutation(row.id, async () => {
-                            await flagExpiredCorrectionTimer(row.id);
-                            return td('shpNoticeFlaggedExpired', {
-                              id: row.id,
-                            });
-                          })
-                        }
-                        className="min-h-[44px] px-4 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
-                      >
-                        <Clock className="w-4 h-4" />
-                        <span>{td('shpBtnSyncExpired')}</span>
-                      </button>
-                    )}
                   </div>
-
-                  {/* Correction Window Selector */}
-                  {caps.canHandleShipping &&
-                    row.queue_bucket === 'active' &&
-                    (isAdmin || !isLockedByOther) &&
-                    (row.status === 'email_not_verified' ||
-                      row.status === 'code_not_verified' ||
-                      row.correction_phase !== 'none') && (() => {
-                      const availablePhases =
-                        getAvailableCorrectionWindowPhases(row.correction_phase);
-                      const activePhaseRunning =
-                        row.correction_phase !== 'none' &&
-                        timerState.isWaitingForCustomer &&
-                        !timerState.isExpired;
-                      const effectiveWindowPhase = availablePhases.includes(
-                        selectedWindowPhase
-                      )
-                        ? selectedWindowPhase
-                        : availablePhases[0] ?? null;
-
-                      if (!effectiveWindowPhase) {
-                        return (
-                          <div className="pt-2 border-t border-black/[0.06] text-xs text-[#6B7280]">
-                            {row.correction_phase === 'expired_awaiting_staff'
-                              ? td('shpTimerEndedHint')
-                              : td('shpFinalWindowHint')}
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/[0.06]">
-                          <select
-                            aria-label={td('shpTimerPhaseAria')}
-                            value={effectiveWindowPhase}
-                            disabled={activePhaseRunning || isBusy}
-                            onChange={(e) =>
-                              setSelectedWindowPhase(
-                                e.target.value as CorrectionWindowPhase
-                              )
-                            }
-                            className="w-full sm:w-auto min-h-[44px] px-3 rounded-xl border border-black/[0.15] bg-white text-base sm:text-xs text-[#111827] outline-none focus:border-[#D90429] disabled:opacity-50"
-                          >
-                            {availablePhases.map((phase) => (
-                              <option key={phase} value={phase}>
-                                {td(CORRECTION_PHASE_LABEL_KEYS[phase])}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            disabled={isBusy || activePhaseRunning}
-                            onClick={() =>
-                              void runOrderMutation(row.id, async () => {
-                                await setCorrectionWindow({
-                                  shippingOrderId: row.id,
-                                  phase: effectiveWindowPhase,
-                                });
-                                return td('shpNoticeStartedPhase', {
-                                  phase: td(
-                                    CORRECTION_PHASE_LABEL_KEYS[
-                                      effectiveWindowPhase
-                                    ]
-                                  ),
-                                  id: row.id,
-                                });
-                              })
-                            }
-                            className="min-h-[44px] px-4 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
-                          >
-                            <Clock className="w-4 h-4" />
-                            <span>
-                              {activePhaseRunning
-                                ? td('shpBtnWaitTimer')
-                                : td('shpBtnStartTimer')}
-                            </span>
-                          </button>
-                        </div>
-                      );
-                    })()}
 
                   {/* Queue Transition Controls */}
                   {caps.canHandleShipping &&
@@ -2614,7 +2091,8 @@ export function ShippingOrdersPanel({
                                 return (
                                   row.email_verification_status ===
                                     'verified_successfully' &&
-                                  row.active_code_round >= 1
+                                  !twoStage.stage2Exhausted &&
+                                  !hasVerifiedCode
                                 );
                               }
                               if (opt.value === 'topup_in_progress') {
@@ -2869,10 +2347,9 @@ export function ShippingOrdersPanel({
               const displayNumber = idx + 1;
               const statusMeta = STATUS_META[row.status];
               const isHighlighted = highlightedId === row.id;
-              const needsStaff = isShippingItemNeedsStaffAction(row, nowMs);
+              const needsStaff = isShippingItemNeedsStaffAction(row);
 
-              const timerState = computeCorrectionTimerState(row, nowMs);
-              const codeSummary = computeCodeRoundsSummary(row);
+              const rowStageSummary = computeTwoStageVerificationSummary(row);
               const isRowCodeVerified =
                 row.status === 'topup_in_progress' ||
                 row.status === 'completed';
@@ -2963,29 +2440,20 @@ export function ShippingOrdersPanel({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">
-                        {codeSummary.all12AttemptsExhausted
+                        {rowStageSummary.stage2Exhausted
                           ? td('shpExhaustedCount', {
-                              used: codeSummary.totalAttemptsUsed,
-                              max: TOTAL_MAX_CODE_ATTEMPTS,
+                              used: rowStageSummary.stage2Used,
+                              max: rowStageSummary.stage2Max,
                             })
                           : isRowCodeVerified
                             ? td('shipListCodeVerified')
-                            : codeSummary.activeRound >= 1
-                              ? `${td('shpRoundNum', { rnd: codeSummary.activeRound })} · ${codeSummary.roundAttemptsUsed}/${codeSummary.roundMaxAttempts} (${codeSummary.totalAttemptsUsed}/${TOTAL_MAX_CODE_ATTEMPTS})`
-                              : td('shpDbRoundSummary', {
-                                  round: codeSummary.activeRound,
-                                  used: codeSummary.totalAttemptsUsed,
-                                })}
+                            : td('shpDbRoundSummary', {
+                                stage1Used: rowStageSummary.stage1Used,
+                                stage1Max: rowStageSummary.stage1Max,
+                                used: rowStageSummary.stage2Used,
+                                max: rowStageSummary.stage2Max,
+                              })}
                       </span>
-                      {timerState.isWaitingForCustomer &&
-                        timerState.isExpired && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-bold text-[#B91C1C]">
-                              {td('shipListTimerExpired')}
-                            </span>
-                          </>
-                        )}
                     </div>
                   </div>
 

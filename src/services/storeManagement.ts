@@ -8,6 +8,7 @@ import {
 import { createManagedRealtimeSubscription } from './dashboardRealtime';
 import {
   DEFAULT_CHECKOUT_FORM_CONFIG,
+  getCheckoutFieldByKey,
   normalizeCheckoutFormConfig,
 } from '../lib/checkoutForm';
 import type {
@@ -125,8 +126,11 @@ export const DEFAULT_WEBSITE_CONTENT: WebsiteContentSettings = {
   sender_phone_label: 'Enter Sender Phone Number',
   sender_phone_submit_label: 'Submit',
   email_field_label: 'Email',
+  email_field_placeholder: 'Email Address',
   player_id_field_label: 'Player ID',
+  player_id_field_placeholder: 'Player ID',
   code_field_label: 'Enter verification code',
+  code_field_placeholder: '123456 or 12345678',
   verify_button_label: 'Verify',
   refund_button_label: 'Refund',
   checkout_form: DEFAULT_CHECKOUT_FORM_CONFIG,
@@ -195,6 +199,152 @@ export function toReadableStoreSettingsError(
   return fallback;
 }
 
+function nonEmptyWebsiteText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+export function normalizeWebsiteContentSettings(
+  rawWebsite?: Partial<WebsiteContentSettings> | null
+): WebsiteContentSettings {
+  const rawObj =
+    rawWebsite && typeof rawWebsite === 'object' ? rawWebsite : {};
+  const baseWebsite: WebsiteContentSettings = {
+    ...DEFAULT_WEBSITE_CONTENT,
+    ...rawObj,
+    store_tab_label:
+      typeof rawObj.store_tab_label === 'string'
+        ? rawObj.store_tab_label
+        : DEFAULT_WEBSITE_CONTENT.store_tab_label,
+    discount_heading:
+      typeof rawObj.discount_heading === 'string'
+        ? rawObj.discount_heading
+        : DEFAULT_WEBSITE_CONTENT.discount_heading,
+    coins_heading:
+      typeof rawObj.coins_heading === 'string'
+        ? rawObj.coins_heading
+        : DEFAULT_WEBSITE_CONTENT.coins_heading,
+    player_heading:
+      typeof rawObj.player_heading === 'string'
+        ? rawObj.player_heading
+        : DEFAULT_WEBSITE_CONTENT.player_heading,
+    discount_empty_text:
+      typeof rawObj.discount_empty_text === 'string'
+        ? rawObj.discount_empty_text
+        : DEFAULT_WEBSITE_CONTENT.discount_empty_text,
+    coins_empty_text:
+      typeof rawObj.coins_empty_text === 'string'
+        ? rawObj.coins_empty_text
+        : DEFAULT_WEBSITE_CONTENT.coins_empty_text,
+    player_empty_text:
+      typeof rawObj.player_empty_text === 'string'
+        ? rawObj.player_empty_text
+        : DEFAULT_WEBSITE_CONTENT.player_empty_text,
+    banner_title:
+      typeof rawObj.banner_title === 'string' ? rawObj.banner_title : '',
+    banner_subtitle:
+      typeof rawObj.banner_subtitle === 'string' ? rawObj.banner_subtitle : '',
+    banner_image_url:
+      typeof rawObj.banner_image_url === 'string'
+        ? rawObj.banner_image_url
+        : '',
+    pay_button_label:
+      typeof rawObj.pay_button_label === 'string'
+        ? rawObj.pay_button_label
+        : DEFAULT_WEBSITE_CONTENT.pay_button_label,
+    paid_button_label:
+      typeof rawObj.paid_button_label === 'string'
+        ? rawObj.paid_button_label
+        : DEFAULT_WEBSITE_CONTENT.paid_button_label,
+    sender_phone_label:
+      typeof rawObj.sender_phone_label === 'string'
+        ? rawObj.sender_phone_label
+        : DEFAULT_WEBSITE_CONTENT.sender_phone_label,
+    sender_phone_submit_label:
+      typeof rawObj.sender_phone_submit_label === 'string'
+        ? rawObj.sender_phone_submit_label
+        : DEFAULT_WEBSITE_CONTENT.sender_phone_submit_label,
+    refund_button_label:
+      typeof rawObj.refund_button_label === 'string'
+        ? rawObj.refund_button_label
+        : DEFAULT_WEBSITE_CONTENT.refund_button_label,
+  };
+
+  const normalizedCheckout = normalizeCheckoutFormConfig(baseWebsite);
+  const emailField = getCheckoutFieldByKey(
+    normalizedCheckout,
+    'customer_email'
+  );
+  const playerField = getCheckoutFieldByKey(normalizedCheckout, 'player_id');
+
+  const rawEmailLabel = nonEmptyWebsiteText(rawObj.email_field_label);
+  const emailFieldLabel =
+    rawEmailLabel &&
+    !(
+      (rawEmailLabel === 'Email' || rawEmailLabel === 'Email Address') &&
+      emailField.label !== 'Email Address'
+    )
+      ? rawEmailLabel
+      : emailField.label !== 'Email Address'
+        ? emailField.label
+        : DEFAULT_WEBSITE_CONTENT.email_field_label;
+
+  const rawEmailPlaceholder = nonEmptyWebsiteText(
+    rawObj.email_field_placeholder
+  );
+  const emailFieldPlaceholder =
+    rawEmailPlaceholder &&
+    !(
+      rawEmailPlaceholder === 'Email Address' &&
+      emailField.placeholder !== 'Email Address'
+    )
+      ? rawEmailPlaceholder
+      : emailField.placeholder ||
+        DEFAULT_WEBSITE_CONTENT.email_field_placeholder ||
+        'Email Address';
+
+  const rawPlayerLabel = nonEmptyWebsiteText(rawObj.player_id_field_label);
+  const playerIdFieldLabel =
+    rawPlayerLabel &&
+    !(rawPlayerLabel === 'Player ID' && playerField.label !== 'Player ID')
+      ? rawPlayerLabel
+      : playerField.label || DEFAULT_WEBSITE_CONTENT.player_id_field_label;
+
+  const rawPlayerPlaceholder = nonEmptyWebsiteText(
+    rawObj.player_id_field_placeholder
+  );
+  const playerIdFieldPlaceholder =
+    rawPlayerPlaceholder &&
+    !(
+      rawPlayerPlaceholder === 'Player ID' &&
+      playerField.placeholder !== 'Player ID'
+    )
+      ? rawPlayerPlaceholder
+      : playerField.placeholder ||
+        DEFAULT_WEBSITE_CONTENT.player_id_field_placeholder ||
+        'Player ID';
+
+  return {
+    ...baseWebsite,
+    email_field_label: emailFieldLabel,
+    email_field_placeholder: emailFieldPlaceholder,
+    player_id_field_label: playerIdFieldLabel,
+    player_id_field_placeholder: playerIdFieldPlaceholder,
+    code_field_label:
+      nonEmptyWebsiteText(rawObj.code_field_label) ??
+      DEFAULT_WEBSITE_CONTENT.code_field_label,
+    code_field_placeholder:
+      nonEmptyWebsiteText(rawObj.code_field_placeholder) ??
+      DEFAULT_WEBSITE_CONTENT.code_field_placeholder ??
+      '123456 or 12345678',
+    verify_button_label:
+      nonEmptyWebsiteText(rawObj.verify_button_label) ??
+      DEFAULT_WEBSITE_CONTENT.verify_button_label,
+    checkout_form: normalizedCheckout,
+  };
+}
+
 function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
   if (!raw) return DEFAULT_SETTINGS_BUNDLE;
   const paymentRaw =
@@ -260,16 +410,9 @@ function mergeBundle(raw: Record<string, unknown> | null): StoreSettingsBundle {
       qr_image_path: String(paymentRaw?.qr_image_path ?? '').trim(),
       qr_enabled: Boolean(paymentRaw?.qr_enabled ?? false),
     },
-    website_content: (() => {
-      const mergedWebsite: WebsiteContentSettings = {
-        ...DEFAULT_WEBSITE_CONTENT,
-        ...((raw.website_content as Partial<WebsiteContentSettings>) ?? {}),
-      };
-      return {
-        ...mergedWebsite,
-        checkout_form: normalizeCheckoutFormConfig(mergedWebsite),
-      };
-    })(),
+    website_content: normalizeWebsiteContentSettings(
+      (raw.website_content as Partial<WebsiteContentSettings>) ?? null
+    ),
     updated_at: String(raw.updated_at ?? ''),
   };
 }
@@ -459,11 +602,8 @@ export async function saveStoreSettings(
     qr_image_path: cleanQrImageUrl ? cleanQrImagePath : '',
   };
 
-  const normalizedWebsite: WebsiteContentSettings = {
-    ...DEFAULT_WEBSITE_CONTENT,
-    ...bundle.website_content,
-    checkout_form: normalizeCheckoutFormConfig(bundle.website_content),
-  };
+  const normalizedWebsite: WebsiteContentSettings =
+    normalizeWebsiteContentSettings(bundle.website_content);
 
   const { data, error } = await client.rpc('admin_save_store_settings', {
     p_store_settings: normalizedStore,
@@ -473,7 +613,13 @@ export async function saveStoreSettings(
 
   if (error) throw error;
   invalidateStoreSettingsCache();
-  return mergeBundle((data as Record<string, unknown>) ?? null);
+  const savedBundle = mergeBundle((data as Record<string, unknown>) ?? null);
+  cachedPublicStoreSettings = savedBundle;
+  cachedPublicStoreSettingsAt = Date.now();
+  for (const listener of Array.from(storeSettingsListeners)) {
+    listener();
+  }
+  return savedBundle;
 }
 
 const storeSettingsListeners = new Set<() => void>();

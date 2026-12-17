@@ -28,7 +28,6 @@ import {
   getFeedPostsPage,
   getPostById,
   getPostsByIds,
-  getSinglePollTotals,
   subscribeToFeedUpdates,
   togglePostLike,
   toggleSavePost,
@@ -41,6 +40,7 @@ import {
   getStoreSettings,
   subscribeToStoreSettings,
 } from '../services/storeManagement';
+import { TOURNAMENT_COMING_SOON } from '../services/tournament';
 import type {
   HomeFeedTab,
   PostWithRelations,
@@ -80,6 +80,10 @@ const DEFAULT_TABS: Array<{ id: HomeFeedTab; label: string }> = [
   { id: 'player_training', label: 'Player Training' },
   { id: 'tournament', label: 'Tournament' },
 ];
+
+const VISIBLE_TABS = TOURNAMENT_COMING_SOON
+  ? DEFAULT_TABS.filter((tab) => tab.id !== 'tournament')
+  : DEFAULT_TABS;
 
 const FEED_PAGE_SIZE = 12;
 
@@ -138,13 +142,17 @@ export function HomePage({
   );
 
   useEffect(() => {
+    if (TOURNAMENT_COMING_SOON && activeTab === 'tournament') {
+      setActiveTab('community');
+      return;
+    }
     setVisitedTabs((prev) => {
       if (prev.has(activeTab)) return prev;
       const next = new Set(prev);
       next.add(activeTab);
       return next;
     });
-  }, [activeTab]);
+  }, [activeTab, setActiveTab]);
 
   const communityVisited = visitedTabs.has('community');
 
@@ -189,9 +197,6 @@ export function HomePage({
   const feedRefreshKeyRef = useRef(feedRefreshKey);
   feedRefreshKeyRef.current = feedRefreshKey;
   const dirtyUpdatedPostIdsRef = useRef<Set<string>>(new Set());
-  const recentLocalPollVotesRef = useRef<Map<string, number>>(new Map());
-  const pollRefreshTimersRef = useRef<Map<string, number>>(new Map());
-  const dirtyPollIdsRef = useRef<Set<string>>(new Set());
   const lastCommentDeltaSeqRef = useRef(0);
 
   useEffect(() => {
@@ -433,36 +438,6 @@ export function HomePage({
     [user?.id]
   );
 
-  const refreshSinglePoll = useCallback(
-    async (pollId: string) => {
-      try {
-        const totals = await getSinglePollTotals(pollId, user?.id ?? null);
-        setPosts((prev) =>
-          prev.map((p) => {
-            if (!p.poll || p.poll.id !== pollId) return p;
-            return {
-              ...p,
-              poll: {
-                ...p.poll,
-                total_votes: totals.totalVotes,
-                user_voted_option_id:
-                  totals.userVotedOptionId ?? p.poll.user_voted_option_id,
-                options: p.poll.options.map((opt) => ({
-                  ...opt,
-                  votes_count:
-                    totals.optionCounts.get(opt.id) ?? opt.votes_count,
-                })),
-              },
-            };
-          })
-        );
-      } catch {
-        // Ignore silent poll refresh error
-      }
-    },
-    [user?.id]
-  );
-
   useEffect(() => {
     if (!communityVisited) return;
     if (
@@ -476,7 +451,6 @@ export function HomePage({
     }
     skipInitialCacheLoadRef.current = false;
     feedDirtyRef.current = false;
-    dirtyPollIdsRef.current.clear();
     dirtyUpdatedPostIdsRef.current.clear();
     void loadFeed(false);
   }, [communityVisited, loadFeed, feedRefreshKey, user?.id]);
@@ -486,7 +460,6 @@ export function HomePage({
 
     if (feedDirtyRef.current) {
       feedDirtyRef.current = false;
-      dirtyPollIdsRef.current.clear();
       dirtyUpdatedPostIdsRef.current.clear();
       void loadFeed(true);
       return;
@@ -509,15 +482,7 @@ export function HomePage({
           });
       }
     }
-
-    if (dirtyPollIdsRef.current.size > 0) {
-      const pendingPollIds = Array.from(dirtyPollIdsRef.current);
-      dirtyPollIdsRef.current.clear();
-      for (const pollId of pendingPollIds) {
-        void refreshSinglePoll(pollId);
-      }
-    }
-  }, [activeTab, loadFeed, refreshSinglePoll, user?.id]);
+  }, [activeTab, loadFeed, user?.id]);
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
@@ -619,41 +584,11 @@ export function HomePage({
           }
         }
       },
-      onPollVote: ({ pollId, userId: voterId }) => {
-        if (!pollId) return;
-        if (voterId && user?.id && voterId === user.id) return;
-        const localVotedAt = recentLocalPollVotesRef.current.get(pollId);
-        if (localVotedAt && Date.now() - localVotedAt < 5000) return;
-
-        const hasVisiblePoll = postsRef.current.some(
-          (p) => p.poll?.id === pollId
-        );
-        if (!hasVisiblePoll) return;
-
-        if (activeTabRef.current !== 'community') {
-          dirtyPollIdsRef.current.add(pollId);
-          return;
-        }
-
-        const existingTimer = pollRefreshTimersRef.current.get(pollId);
-        if (existingTimer !== undefined) {
-          window.clearTimeout(existingTimer);
-        }
-        const timer = window.setTimeout(() => {
-          pollRefreshTimersRef.current.delete(pollId);
-          void refreshSinglePoll(pollId);
-        }, 350);
-        pollRefreshTimersRef.current.set(pollId, timer);
-      },
     });
     return () => {
-      for (const timer of pollRefreshTimersRef.current.values()) {
-        window.clearTimeout(timer);
-      }
-      pollRefreshTimersRef.current.clear();
       unsubscribe();
     };
-  }, [applyPendingNewPosts, refreshSinglePoll, user?.id]);
+  }, [applyPendingNewPosts, user?.id]);
 
   const handleToggleLike = useCallback(
     async (post: PostWithRelations) => {
@@ -719,19 +654,12 @@ export function HomePage({
     async (postId: string, pollId: string, optionId: string) => {
       if (!user) {
         onRequireAuth(t('authReasonVotePoll'), async (authedUserId) => {
-          recentLocalPollVotesRef.current.set(pollId, Date.now());
           await voteOnPoll(pollId, optionId, authedUserId);
           void refreshSinglePost(postId, authedUserId);
         });
         return;
       }
-      recentLocalPollVotesRef.current.set(pollId, Date.now());
-      try {
-        await voteOnPoll(pollId, optionId, user.id);
-      } catch (err) {
-        recentLocalPollVotesRef.current.delete(pollId);
-        throw err;
-      }
+      await voteOnPoll(pollId, optionId, user.id);
       setPosts((prev) =>
         prev.map((p) => {
           if (p.id !== postId || !p.poll) return p;
@@ -796,7 +724,7 @@ export function HomePage({
           aria-label="Home sections"
           className="flex items-center justify-between sm:justify-start gap-3.5 sm:gap-6 px-3 min-[360px]:px-4 overflow-x-auto no-scrollbar"
         >
-          {DEFAULT_TABS.map((tab) => {
+          {VISIBLE_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             const label =
               tab.id === 'coins_packs' ? storeTabLabel : tab.label;
@@ -1009,7 +937,7 @@ export function HomePage({
         </div>
       )}
 
-      {visitedTabs.has('tournament') && (
+      {!TOURNAMENT_COMING_SOON && visitedTabs.has('tournament') && (
         <div
           aria-hidden={activeTab !== 'tournament'}
           className={

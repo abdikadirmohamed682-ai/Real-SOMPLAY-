@@ -51,7 +51,7 @@ export function toReadableTrainingError(
       typeof maybeErr.hint === 'string' ? maybeErr.hint.trim() : '';
 
     if (code === 'PGRST205' || msg.includes('training_players')) {
-      return `Database table missing (${code || 'schema'}): ${msg || 'public.training_players not found'}. Run supabase/migrations/005_player_training.sql in Supabase SQL Editor.`;
+      return 'Training players data is currently unavailable.';
     }
     if (code === '42501' || /row-level security/i.test(msg)) {
       return `Permission denied: authorized training staff access is required.${msg ? ` (${msg})` : ''}`;

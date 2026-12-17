@@ -147,7 +147,7 @@ export function toReadableRefundError(err: unknown, fallback: string): string {
       return 'You do not have permission to access Refund Requests.';
     }
     if (code === 'PGRST202' || code === '42883') {
-      return 'Refund Requests RPC is unavailable in Supabase. Ensure Migration 015 is applied.';
+      return 'Refund Requests service is temporarily unavailable. Please refresh or contact an administrator.';
     }
     if (message.trim()) {
       return message;

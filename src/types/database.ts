@@ -182,8 +182,11 @@ export interface WebsiteContentSettings {
   sender_phone_label: string;
   sender_phone_submit_label: string;
   email_field_label: string;
+  email_field_placeholder?: string;
   player_id_field_label: string;
+  player_id_field_placeholder?: string;
   code_field_label: string;
+  code_field_placeholder?: string;
   verify_button_label: string;
   refund_button_label: string;
   checkout_form?: CheckoutFormConfig;

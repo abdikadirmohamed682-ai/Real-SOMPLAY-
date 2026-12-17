@@ -423,7 +423,7 @@ export function StoreOrdersStaffPanel({
   const canVerifyPayment = isAdmin || Boolean(permissions?.can_verify_payment);
   const canVerifyCode = isAdmin || Boolean(permissions?.can_verify_code);
   const canCompleteOrder = isAdmin || Boolean(permissions?.can_complete_order);
-  const canHandleRefund = isAdmin || Boolean(permissions?.can_handle_refund);
+  const canHandleRefund = isAdmin;
 
   const selectedOrder = useMemo(
     () =>

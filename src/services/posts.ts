@@ -682,7 +682,7 @@ export async function deletePost(
         : '';
     if (code === '42501' || /row-level security/i.test(error.message ?? '')) {
       throw new Error(
-        'Permission denied by Supabase RLS: deleting another user’s post requires the Admin delete-post policy (Migration 016).'
+        'Permission denied: administrator permission is required to delete another user’s post.'
       );
     }
     throw error;
@@ -690,7 +690,7 @@ export async function deletePost(
 
   if (!data || data.length === 0) {
     throw new Error(
-      'Post was not deleted in Supabase. Deleting another user’s post requires the Admin delete-post RLS policy (Migration 016).'
+      'Unable to delete this post. Please make sure you have permission and try again.'
     );
   }
 
@@ -698,7 +698,7 @@ export async function deletePost(
     try {
       await removePostImageByUrl(options.imageUrl);
     } catch {
-      // Best-effort storage cleanup; another user's post-images folder may also require Admin storage policy in Migration 016
+      // Best-effort storage cleanup
     }
   }
 }
@@ -900,7 +900,6 @@ export interface PostChangeEvent {
 export interface FeedSubscriptionHandlers {
   onPostsChange?: () => void;
   onPostEvents?: (events: PostChangeEvent[]) => void;
-  onPollVote?: (info: { pollId: string | null; userId: string | null }) => void;
 }
 
 export function subscribeToFeedUpdates(
@@ -925,7 +924,7 @@ export function subscribeToFeedUpdates(
     resolved.onPostsChange?.();
   };
 
-  let channel = client
+  const channel = client
     .channel(createRealtimeChannelName('public-feed-changes'))
     .on(
       'postgres_changes',
@@ -944,22 +943,6 @@ export function subscribeToFeedUpdates(
         postsTimer = window.setTimeout(flushEvents, 300);
       }
     );
-
-  if (resolved.onPollVote) {
-    channel = channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'poll_votes' },
-      (payload) => {
-        const row = (payload.new ?? payload.old ?? null) as
-          | { poll_id?: string; user_id?: string }
-          | null;
-        resolved.onPollVote?.({
-          pollId: row?.poll_id ?? null,
-          userId: row?.user_id ?? null,
-        });
-      }
-    );
-  }
 
   channel.subscribe();
 

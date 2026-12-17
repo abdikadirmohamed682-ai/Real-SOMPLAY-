@@ -224,9 +224,15 @@ export function AdminCheckoutFormSettingsPanel({
           email_field_label: emailField
             ? getCheckoutFieldLabel(emailField)
             : settings.website_content.email_field_label,
+          email_field_placeholder: emailField
+            ? getCheckoutFieldPlaceholder(emailField)
+            : settings.website_content.email_field_placeholder,
           player_id_field_label: playerField
             ? getCheckoutFieldLabel(playerField)
             : settings.website_content.player_id_field_label,
+          player_id_field_placeholder: playerField
+            ? getCheckoutFieldPlaceholder(playerField)
+            : settings.website_content.player_id_field_placeholder,
           checkout_form: normalizedConfig,
         },
       });
@@ -515,7 +521,7 @@ export function AdminCheckoutFormSettingsPanel({
                 </h4>
 
                 <p className="mt-1 text-[11px] text-[#6B7280] text-center tabular-nums">
-                  Details attempts remaining: 3 of 3
+                  Stage 1 attempts remaining: 5 of 5
                 </p>
 
                 <div className="w-full mt-4 space-y-3">

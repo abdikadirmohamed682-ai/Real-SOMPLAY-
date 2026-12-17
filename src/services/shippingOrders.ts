@@ -93,6 +93,8 @@ export interface ShippingQueueItem {
   platform: StorePlatform;
   expected_price: number | null;
   email_verification_status: EmailVerificationStatus;
+  account_info_attempts: number;
+  verification_code_attempts: number;
   active_code_round: number;
   total_code_attempts_used: number;
   assigned_employee_id: string | null;
@@ -125,6 +127,8 @@ export interface ShippingOrderDetail {
     customer_email: string | null;
     player_id: string | null;
     email_verification_status: EmailVerificationStatus;
+    account_info_attempts: number;
+    verification_code_attempts: number;
     active_code_round: number;
     total_code_attempts_used: number;
     assigned_employee_id: string | null;
@@ -227,13 +231,14 @@ export const CORRECTION_CYCLE_STAGES: Array<{
   },
 ];
 
+export const MAX_ACCOUNT_INFO_ATTEMPTS = 5;
+export const MAX_VERIFICATION_CODE_ATTEMPTS = 5;
+
 export const CODE_ROUND_LIMITS: Record<number, number> = {
-  1: 5,
-  2: 5,
-  3: 2,
+  1: MAX_VERIFICATION_CODE_ATTEMPTS,
 };
 
-export const TOTAL_MAX_CODE_ATTEMPTS = 12;
+export const TOTAL_MAX_CODE_ATTEMPTS = MAX_VERIFICATION_CODE_ATTEMPTS;
 
 export function isCorrectionWaitingStatus(status: ShippingOrderStatus): boolean {
   return status === 'email_not_verified' || status === 'code_not_verified';
@@ -286,55 +291,21 @@ export function computeCorrectionTimerState(
     | 'correction_phase_expires_at'
     | 'timer_expired_flag'
   >,
-  nowMs: number
+  _nowMs?: number
 ): CorrectionTimerState {
   const isWaitingForCustomer =
     item.queue_bucket === 'active' && isCorrectionWaitingStatus(item.status);
-  const stageMeta = CORRECTION_CYCLE_STAGES.find(
-    (s) => s.phase === item.correction_phase
-  );
-  const expiresAtMs = item.correction_phase_expires_at
-    ? new Date(item.correction_phase_expires_at).getTime()
-    : null;
-  const validExpiresAtMs =
-    expiresAtMs !== null && Number.isFinite(expiresAtMs) ? expiresAtMs : null;
-
-  const remainingSeconds =
-    validExpiresAtMs !== null
-      ? Math.max(0, Math.ceil((validExpiresAtMs - nowMs) / 1000))
-      : null;
-
-  const pastDeadline =
-    validExpiresAtMs !== null && nowMs >= validExpiresAtMs;
-
-  const isExpired =
-    item.timer_expired_flag ||
-    item.correction_phase === 'expired_awaiting_staff' ||
-    (isWaitingForCustomer && pastDeadline);
-
-  const hasTimerContext =
-    item.correction_phase !== 'none' ||
-    validExpiresAtMs !== null ||
-    item.timer_expired_flag ||
-    isWaitingForCustomer;
-
-  const needsServerExpiryFlag =
-    isWaitingForCustomer && pastDeadline && !item.timer_expired_flag;
-
-  // Prevent late verification/window-bypass actions after a correction deadline expires
-  const isLateActionBlocked = isWaitingForCustomer && isExpired;
-
   return {
-    phase: item.correction_phase,
-    hasTimerContext,
+    phase: 'none',
+    hasTimerContext: false,
     isWaitingForCustomer,
-    isHiddenPhase: item.correction_phase === 'initial_hidden_20s',
-    phaseDurationSeconds: stageMeta?.durationSeconds ?? null,
-    expiresAtMs: validExpiresAtMs,
-    remainingSeconds,
-    isExpired,
-    needsServerExpiryFlag,
-    isLateActionBlocked,
+    isHiddenPhase: false,
+    phaseDurationSeconds: null,
+    expiresAtMs: null,
+    remainingSeconds: null,
+    isExpired: false,
+    needsServerExpiryFlag: false,
+    isLateActionBlocked: false,
   };
 }
 
@@ -352,78 +323,102 @@ export interface CodeRoundsSummary {
   all12AttemptsExhausted: boolean;
 }
 
+export interface TwoStageVerificationSummary {
+  stage1Max: number;
+  stage1Used: number;
+  stage1Remaining: number;
+  stage1Exhausted: boolean;
+  stage2Max: number;
+  stage2Used: number;
+  stage2Remaining: number;
+  stage2Exhausted: boolean;
+  hasPendingCodeAttempt: boolean;
+}
+
+export function computeTwoStageVerificationSummary(
+  item: Pick<
+    ShippingQueueItem,
+    | 'queue_bucket'
+    | 'status'
+    | 'email_verification_status'
+    | 'account_info_attempts'
+    | 'verification_code_attempts'
+    | 'total_code_attempts_used'
+  >,
+  attempts?: ShippingCodeAttemptItem[]
+): TwoStageVerificationSummary {
+  const stage1Used = Math.max(
+    0,
+    Math.min(MAX_ACCOUNT_INFO_ATTEMPTS, Number(item.account_info_attempts ?? 0))
+  );
+  const stage1Remaining = Math.max(0, MAX_ACCOUNT_INFO_ATTEMPTS - stage1Used);
+  const stage1Exhausted =
+    stage1Used >= MAX_ACCOUNT_INFO_ATTEMPTS &&
+    item.email_verification_status !== 'verified_successfully' &&
+    item.status !== 'verifying_account_email';
+
+  const rawStage2 =
+    typeof item.verification_code_attempts === 'number' &&
+    Number.isFinite(item.verification_code_attempts)
+      ? item.verification_code_attempts
+      : Number(item.total_code_attempts_used ?? 0);
+  const stage2Used = Math.max(
+    0,
+    Math.min(MAX_VERIFICATION_CODE_ATTEMPTS, rawStage2)
+  );
+  const stage2Remaining = Math.max(0, MAX_VERIFICATION_CODE_ATTEMPTS - stage2Used);
+  const hasPendingCodeAttempt = Boolean(
+    item.status === 'verifying_code' ||
+      attempts?.some((a) => a.verification_result === 'pending_employee_review')
+  );
+  const stage2Exhausted =
+    stage2Used >= MAX_VERIFICATION_CODE_ATTEMPTS &&
+    !hasPendingCodeAttempt &&
+    item.email_verification_status === 'verified_successfully' &&
+    item.status !== 'topup_in_progress' &&
+    item.status !== 'completed';
+
+  return {
+    stage1Max: MAX_ACCOUNT_INFO_ATTEMPTS,
+    stage1Used,
+    stage1Remaining,
+    stage1Exhausted,
+    stage2Max: MAX_VERIFICATION_CODE_ATTEMPTS,
+    stage2Used,
+    stage2Remaining,
+    stage2Exhausted,
+    hasPendingCodeAttempt,
+  };
+}
+
 export function computeCodeRoundsSummary(
   item: Pick<
     ShippingQueueItem,
     | 'queue_bucket'
     | 'status'
     | 'email_verification_status'
+    | 'account_info_attempts'
+    | 'verification_code_attempts'
     | 'active_code_round'
     | 'total_code_attempts_used'
   >,
   attempts?: ShippingCodeAttemptItem[]
 ): CodeRoundsSummary {
+  const twoStage = computeTwoStageVerificationSummary(item, attempts);
   const activeRound = item.active_code_round;
-  const totalUsed = item.total_code_attempts_used;
-  const totalRemaining = Math.max(0, TOTAL_MAX_CODE_ATTEMPTS - totalUsed);
-  const roundMaxAttempts = CODE_ROUND_LIMITS[activeRound] ?? 0;
-
-  let roundAttemptsUsed = 0;
-  if (activeRound === 1) {
-    roundAttemptsUsed = Math.min(5, totalUsed);
-  } else if (activeRound === 2) {
-    roundAttemptsUsed = Math.min(5, Math.max(0, totalUsed - 5));
-  } else if (activeRound === 3) {
-    roundAttemptsUsed = Math.min(2, Math.max(0, totalUsed - 10));
-  }
-
-  // If detailed code attempts are loaded, verify there is no pending review in the round
-  const hasPendingAttempt = Boolean(
-    attempts?.some((a) => a.verification_result === 'pending_employee_review')
-  );
-
-  const roundAttemptsRemaining = Math.max(
-    0,
-    roundMaxAttempts - roundAttemptsUsed
-  );
-
-  const isCurrentRoundExhausted =
-    activeRound >= 1 &&
-    roundMaxAttempts > 0 &&
-    roundAttemptsUsed >= roundMaxAttempts &&
-    !hasPendingAttempt &&
-    item.status === 'code_not_verified';
-
-  const canOpenNextRound =
-    item.queue_bucket === 'active' &&
-    item.email_verification_status === 'verified_successfully' &&
-    activeRound >= 1 &&
-    activeRound < 3 &&
-    isCurrentRoundExhausted;
-
-  const nextRoundNumber =
-    activeRound >= 1 && activeRound < 3 ? activeRound + 1 : null;
-  const nextRoundMaxAttempts =
-    nextRoundNumber !== null ? CODE_ROUND_LIMITS[nextRoundNumber] ?? null : null;
-
-  const all12AttemptsExhausted =
-    activeRound >= 3 &&
-    totalUsed >= TOTAL_MAX_CODE_ATTEMPTS &&
-    !hasPendingAttempt &&
-    item.status === 'code_not_verified';
 
   return {
     activeRound,
-    roundMaxAttempts,
-    roundAttemptsUsed,
-    roundAttemptsRemaining,
-    totalAttemptsUsed: totalUsed,
-    totalAttemptsRemaining: totalRemaining,
-    isCurrentRoundExhausted,
-    canOpenNextRound,
-    nextRoundNumber,
-    nextRoundMaxAttempts,
-    all12AttemptsExhausted,
+    roundMaxAttempts: MAX_VERIFICATION_CODE_ATTEMPTS,
+    roundAttemptsUsed: twoStage.stage2Used,
+    roundAttemptsRemaining: twoStage.stage2Remaining,
+    totalAttemptsUsed: twoStage.stage2Used,
+    totalAttemptsRemaining: twoStage.stage2Remaining,
+    isCurrentRoundExhausted: twoStage.stage2Exhausted,
+    canOpenNextRound: false,
+    nextRoundNumber: null,
+    nextRoundMaxAttempts: null,
+    all12AttemptsExhausted: twoStage.stage2Exhausted,
   };
 }
 
@@ -455,6 +450,20 @@ function normalizeQueueItem(raw: Record<string, unknown>): ShippingQueueItem {
     email_verification_status:
       (raw.email_verification_status as EmailVerificationStatus) ??
       'not_submitted',
+    account_info_attempts: Number(
+      raw.account_info_attempts ??
+        (raw.email_verification_status &&
+        raw.email_verification_status !== 'not_submitted'
+          ? 1
+          : 0)
+    ),
+    verification_code_attempts: Number(
+      raw.verification_code_attempts ??
+        Math.min(
+          MAX_VERIFICATION_CODE_ATTEMPTS,
+          Number(raw.total_code_attempts_used ?? 0)
+        )
+    ),
     active_code_round: Number(raw.active_code_round ?? 0),
     total_code_attempts_used: Number(raw.total_code_attempts_used ?? 0),
     assigned_employee_id: raw.assigned_employee_id
@@ -494,6 +503,20 @@ function normalizeOrderDetail(
       email_verification_status:
         (shp.email_verification_status as EmailVerificationStatus) ??
         'not_submitted',
+      account_info_attempts: Number(
+        shp.account_info_attempts ??
+          (shp.email_verification_status &&
+          shp.email_verification_status !== 'not_submitted'
+            ? 1
+            : 0)
+      ),
+      verification_code_attempts: Number(
+        shp.verification_code_attempts ??
+          Math.min(
+            MAX_VERIFICATION_CODE_ATTEMPTS,
+            Number(shp.total_code_attempts_used ?? 0)
+          )
+      ),
       active_code_round: Number(shp.active_code_round ?? 0),
       total_code_attempts_used: Number(shp.total_code_attempts_used ?? 0),
       assigned_employee_id: shp.assigned_employee_id
@@ -568,7 +591,7 @@ export function toReadableShippingError(
       return 'You do not have permission to access this Shipping Queue action or order.';
     }
     if (code === 'PGRST202' || code === '42883') {
-      return 'Shipping RPC is unavailable in Supabase. Ensure Migration 011 and the 5-function repair script are applied.';
+      return 'Shipping service is temporarily unavailable. Please refresh or contact an administrator.';
     }
     if (message.trim()) {
       return message;

@@ -5,9 +5,8 @@ import {
 } from '../lib/supabase';
 import type { StorePlatform } from '../types/database';
 import {
-  CORRECTION_CYCLE_STAGES,
-  TOTAL_MAX_CODE_ATTEMPTS,
-  isCorrectionWaitingStatus,
+  MAX_ACCOUNT_INFO_ATTEMPTS,
+  MAX_VERIFICATION_CODE_ATTEMPTS,
   type CorrectionPhase,
   type EmailVerificationStatus,
   type QueuePassStatus,
@@ -98,6 +97,8 @@ export interface CustomerShippingOrder {
   customer_email: string | null;
   player_id: string | null;
   email_verification_status: EmailVerificationStatus;
+  account_info_attempts: number;
+  verification_code_attempts: number;
   active_code_round: number;
   total_code_attempts_used: number;
   correction_phase: CorrectionPhase;
@@ -387,6 +388,20 @@ function normalizeShippingOrder(
     email_verification_status:
       (raw.email_verification_status as EmailVerificationStatus) ??
       'not_submitted',
+    account_info_attempts: Number(
+      raw.account_info_attempts ??
+        (raw.email_verification_status &&
+        raw.email_verification_status !== 'not_submitted'
+          ? 1
+          : 0)
+    ),
+    verification_code_attempts: Number(
+      raw.verification_code_attempts ??
+        Math.min(
+          MAX_VERIFICATION_CODE_ATTEMPTS,
+          Number(raw.total_code_attempts_used ?? 0)
+        )
+    ),
     active_code_round: Number(raw.active_code_round ?? 0),
     total_code_attempts_used: Number(raw.total_code_attempts_used ?? 0),
     correction_phase: (raw.correction_phase as CorrectionPhase) ?? 'none',
@@ -519,7 +534,7 @@ function normalizeCustomerOrderSummary(
   };
 }
 
-function normalizeCustomerOrderBundle(
+export function normalizeCustomerOrderBundle(
   raw: unknown
 ): CustomerOrderBundle | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -943,62 +958,17 @@ export interface CustomerCorrectionTimerState {
 }
 
 export function computeCustomerCorrectionTimer(
-  shp: CustomerShippingOrder | null,
-  nowMs: number
+  _shp: CustomerShippingOrder | null,
+  _nowMs?: number
 ): CustomerCorrectionTimerState {
-  if (!shp) {
-    return {
-      phase: 'none',
-      isHiddenPhase: false,
-      isVisibleWindow: false,
-      visiblePhaseLabel: null,
-      expiresAtMs: null,
-      remainingSeconds: null,
-      isExpired: false,
-    };
-  }
-
-  const isWaiting =
-    shp.queue_bucket === 'active' && isCorrectionWaitingStatus(shp.status);
-  const expiresAtMs = shp.correction_phase_expires_at
-    ? new Date(shp.correction_phase_expires_at).getTime()
-    : null;
-  const validExpiresAtMs =
-    expiresAtMs !== null && Number.isFinite(expiresAtMs) ? expiresAtMs : null;
-
-  const remainingSeconds =
-    validExpiresAtMs !== null
-      ? Math.max(0, Math.ceil((validExpiresAtMs - nowMs) / 1000))
-      : null;
-
-  const pastDeadline =
-    validExpiresAtMs !== null && nowMs >= validExpiresAtMs;
-
-  const isExpired =
-    shp.timer_expired_flag ||
-    shp.correction_phase === 'expired_awaiting_staff' ||
-    (isWaiting && pastDeadline);
-
-  const isHiddenPhase =
-    shp.correction_phase === 'initial_hidden_20s' && !isExpired;
-  const isVisibleWindow =
-    (shp.correction_phase === 'window_1_60s' ||
-      shp.correction_phase === 'window_2_60s' ||
-      shp.correction_phase === 'final_window_30s') &&
-    !isExpired;
-
-  const stageMeta = CORRECTION_CYCLE_STAGES.find(
-    (s) => s.phase === shp.correction_phase
-  );
-
   return {
-    phase: shp.correction_phase,
-    isHiddenPhase,
-    isVisibleWindow,
-    visiblePhaseLabel: isVisibleWindow ? stageMeta?.label ?? null : null,
-    expiresAtMs: validExpiresAtMs,
-    remainingSeconds,
-    isExpired,
+    phase: 'none',
+    isHiddenPhase: false,
+    isVisibleWindow: false,
+    visiblePhaseLabel: null,
+    expiresAtMs: null,
+    remainingSeconds: null,
+    isExpired: false,
   };
 }
 
@@ -1020,41 +990,168 @@ export function canCustomerResubmitPayment(
   return s === 'pending_verification' || s === 'rejected' || s === 'resubmitted';
 }
 
+export interface StageAttemptsState {
+  used: number;
+  max: number;
+  remaining: number;
+  exhausted: boolean;
+}
+
+export function getAccountInfoAttemptsState(
+  shp: Pick<
+    CustomerShippingOrder,
+    'account_info_attempts' | 'email_verification_status'
+  > | null
+): StageAttemptsState {
+  if (!shp) {
+    return {
+      used: 0,
+      max: MAX_ACCOUNT_INFO_ATTEMPTS,
+      remaining: MAX_ACCOUNT_INFO_ATTEMPTS,
+      exhausted: false,
+    };
+  }
+  const used = Math.max(
+    0,
+    Math.min(
+      MAX_ACCOUNT_INFO_ATTEMPTS,
+      Number(
+        shp.account_info_attempts ??
+          (shp.email_verification_status !== 'not_submitted' ? 1 : 0)
+      )
+    )
+  );
+  const remaining = Math.max(0, MAX_ACCOUNT_INFO_ATTEMPTS - used);
+  return {
+    used,
+    max: MAX_ACCOUNT_INFO_ATTEMPTS,
+    remaining,
+    exhausted: used >= MAX_ACCOUNT_INFO_ATTEMPTS,
+  };
+}
+
+export function getVerificationCodeAttemptsState(
+  shp: Pick<
+    CustomerShippingOrder,
+    'verification_code_attempts' | 'total_code_attempts_used'
+  > | null
+): StageAttemptsState {
+  if (!shp) {
+    return {
+      used: 0,
+      max: MAX_VERIFICATION_CODE_ATTEMPTS,
+      remaining: MAX_VERIFICATION_CODE_ATTEMPTS,
+      exhausted: false,
+    };
+  }
+  const rawUsed =
+    typeof shp.verification_code_attempts === 'number' &&
+    Number.isFinite(shp.verification_code_attempts)
+      ? shp.verification_code_attempts
+      : Number(shp.total_code_attempts_used ?? 0);
+  const used = Math.max(0, Math.min(MAX_VERIFICATION_CODE_ATTEMPTS, rawUsed));
+  const remaining = Math.max(0, MAX_VERIFICATION_CODE_ATTEMPTS - used);
+  return {
+    used,
+    max: MAX_VERIFICATION_CODE_ATTEMPTS,
+    remaining,
+    exhausted: used >= MAX_VERIFICATION_CODE_ATTEMPTS,
+  };
+}
+
+export function validateShippingAccountInputs(input: {
+  customerEmail: string;
+  playerId: string | null | undefined;
+}): {
+  ok: boolean;
+  reason: 'missing_email' | 'invalid_email' | 'missing_player_id' | 'player_id_too_long' | null;
+  cleanEmail: string;
+  cleanPlayerId: string;
+} {
+  const cleanEmail = (input.customerEmail ?? '').trim();
+  const cleanPlayerId = (input.playerId ?? '').trim();
+
+  if (!cleanEmail) {
+    return { ok: false, reason: 'missing_email', cleanEmail, cleanPlayerId };
+  }
+  if (
+    cleanEmail.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)
+  ) {
+    return { ok: false, reason: 'invalid_email', cleanEmail, cleanPlayerId };
+  }
+  if (!cleanPlayerId) {
+    return { ok: false, reason: 'missing_player_id', cleanEmail, cleanPlayerId };
+  }
+  if (cleanPlayerId.length > 120) {
+    return {
+      ok: false,
+      reason: 'player_id_too_long',
+      cleanEmail,
+      cleanPlayerId,
+    };
+  }
+  return { ok: true, reason: null, cleanEmail, cleanPlayerId };
+}
+
 export function canCustomerSubmitAccount(
   bundle: CustomerOrderBundle | null,
-  timer: CustomerCorrectionTimerState
+  _timer?: CustomerCorrectionTimerState
 ): boolean {
   const shp = bundle?.shipping_order;
   if (!shp) return false;
   if (shp.queue_bucket !== 'active') return false;
-  if (
-    shp.status !== 'queued_for_shipping' &&
-    shp.status !== 'awaiting_account_email' &&
-    shp.status !== 'email_not_verified'
-  ) {
+  if (getAccountInfoAttemptsState(shp).exhausted) return false;
+
+  const hasVerifiedCode =
+    shp.status === 'topup_in_progress' ||
+    shp.status === 'completed' ||
+    shp.code_rounds.some((r) => r.status === 'verified_success');
+  if (hasVerifiedCode) return false;
+
+  const hasPendingCode =
+    shp.status === 'verifying_code' ||
+    shp.code_rounds.some((r) => r.has_pending_attempt);
+  if (hasPendingCode || shp.status === 'verifying_account_email') {
     return false;
   }
+
+  const stage1Statuses =
+    shp.status === 'queued_for_shipping' ||
+    shp.status === 'awaiting_account_email' ||
+    shp.status === 'email_not_verified';
+
+  const canGoBackFromCodeStage =
+    (shp.status === 'awaiting_verification_code' ||
+      shp.status === 'code_not_verified') &&
+    !getVerificationCodeAttemptsState(shp).exhausted;
+
+  if (!stage1Statuses && !canGoBackFromCodeStage) {
+    return false;
+  }
+
   if (
-    shp.status !== 'email_not_verified' &&
+    (shp.status === 'queued_for_shipping' ||
+      shp.status === 'awaiting_account_email') &&
+    shp.email_verification_status === 'not_submitted' &&
     shp.queue_position !== null &&
     shp.queue_position > 1
   ) {
     return false;
   }
-  if (timer.isExpired) return false;
+
   return true;
 }
 
 export type CodeBlockedReasonCode =
   | 'pending_review'
-  | 'window_expired'
   | 'all_attempts_used'
   | 'round_closed'
   | 'round_max_reached';
 
 export function canCustomerSubmitCode(
   bundle: CustomerOrderBundle | null,
-  timer: CustomerCorrectionTimerState
+  _timer?: CustomerCorrectionTimerState
 ): {
   allowed: boolean;
   blockedReason: string | null;
@@ -1072,14 +1169,7 @@ export function canCustomerSubmitCode(
   }
 
   const round = getActiveCustomerCodeRound(shp);
-  if (shp.queue_bucket !== 'active') {
-    return {
-      allowed: false,
-      blockedReason: null,
-      blockedReasonCode: null,
-      round,
-    };
-  }
+  const codeAttempts = getVerificationCodeAttemptsState(shp);
 
   if (shp.email_verification_status !== 'verified_successfully') {
     return {
@@ -1100,6 +1190,25 @@ export function canCustomerSubmitCode(
     };
   }
 
+  if (codeAttempts.exhausted) {
+    return {
+      allowed: false,
+      blockedReason:
+        'All 5 verification code attempts have been used. Please contact support or request a refund.',
+      blockedReasonCode: 'all_attempts_used',
+      round,
+    };
+  }
+
+  if (shp.queue_bucket !== 'active') {
+    return {
+      allowed: false,
+      blockedReason: null,
+      blockedReasonCode: null,
+      round,
+    };
+  }
+
   if (
     shp.status !== 'awaiting_verification_code' &&
     shp.status !== 'code_not_verified'
@@ -1112,38 +1221,12 @@ export function canCustomerSubmitCode(
     };
   }
 
-  if (timer.isExpired) {
+  if (round && round.status !== 'open') {
     return {
       allowed: false,
       blockedReason:
-        'The code entry window has expired. Please wait for staff to reopen a window or request support.',
-      blockedReasonCode: 'window_expired',
-      round,
-    };
-  }
-
-  if (!round || round.status !== 'open') {
-    const allUsed = shp.total_code_attempts_used >= TOTAL_MAX_CODE_ATTEMPTS;
-    return {
-      allowed: false,
-      blockedReason: allUsed
-        ? 'All 12 verification code attempts (5 + 5 + 2) have been used.'
-        : 'This code round is closed. Please wait for staff to allow the next round.',
-      blockedReasonCode: allUsed ? 'all_attempts_used' : 'round_closed',
-      round,
-    };
-  }
-
-  if (
-    round.attempts_used >= round.max_attempts ||
-    round.remaining_attempts <= 0 ||
-    shp.total_code_attempts_used >= TOTAL_MAX_CODE_ATTEMPTS
-  ) {
-    return {
-      allowed: false,
-      blockedReason:
-        'Maximum attempts for the current round have been reached. Please wait for staff action.',
-      blockedReasonCode: 'round_max_reached',
+        'All 5 verification code attempts have been used. Please contact support or request a refund.',
+      blockedReasonCode: 'all_attempts_used',
       round,
     };
   }
@@ -1222,18 +1305,30 @@ export function getCustomerRefundEligibility(
       ? [...shp.code_rounds].sort((a, b) => b.round_number - a.round_number)[0]
       : null;
 
+  const stage1Exhausted =
+    getAccountInfoAttemptsState(shp).exhausted &&
+    shp.email_verification_status !== 'verified_successfully' &&
+    shp.status !== 'verifying_account_email';
+
+  const stage2Exhausted =
+    shp.email_verification_status === 'verified_successfully' &&
+    getVerificationCodeAttemptsState(shp).exhausted &&
+    shp.status !== 'verifying_code';
+
   const latestRoundFailed =
     shp.email_verification_status === 'verified_successfully' &&
-    (latestCodeRound
-      ? latestCodeRound.status === 'exhausted' ||
-        (!latestCodeRound.has_pending_attempt &&
-          Boolean(latestCodeRound.has_failed_attempt)) ||
-        shp.status === 'code_not_verified'
-      : shp.status === 'code_not_verified');
+    (stage2Exhausted ||
+      (latestCodeRound
+        ? latestCodeRound.status === 'exhausted' ||
+          (!latestCodeRound.has_pending_attempt &&
+            Boolean(latestCodeRound.has_failed_attempt)) ||
+          shp.status === 'code_not_verified'
+        : shp.status === 'code_not_verified'));
 
   const verificationFailed =
     shp.status === 'email_not_verified' ||
     shp.email_verification_status === 'not_verified' ||
+    stage1Exhausted ||
     latestRoundFailed;
 
   if (verificationFailed) {

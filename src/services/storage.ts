@@ -213,7 +213,7 @@ export async function uploadTrainingPlayerImage(
     const msg = error.message ?? '';
     if (/bucket not found/i.test(msg)) {
       throw new Error(
-        'Player images storage bucket (player-images) is not set up in Supabase yet. Run migration 005_player_training.sql first.'
+        'Player images storage is currently unavailable. Please contact an administrator.'
       );
     }
     throw error;
@@ -254,7 +254,7 @@ export async function uploadStoreProductImage(
     const msg = error.message ?? '';
     if (/bucket not found/i.test(msg)) {
       throw new Error(
-        'Store product images storage bucket (store-product-images) is not set up in Supabase yet. Run migration 009_coins_packs_store.sql first.'
+        'Store product images storage is currently unavailable. Please contact an administrator.'
       );
     }
     throw error;
@@ -298,7 +298,7 @@ export async function uploadPaymentQrImage(
     const msg = error.message ?? '';
     if (/bucket not found/i.test(msg)) {
       throw new Error(
-        'Payment QR storage bucket (store-payment-qr) is not provisioned yet. Apply Migration 013 in Supabase first.'
+        'Payment QR storage is currently unavailable. Please contact an administrator.'
       );
     }
     throw error;

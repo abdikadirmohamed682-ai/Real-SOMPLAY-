@@ -117,7 +117,7 @@ export function toReadablePaymentError(
       return 'You are not authorized to access Payment Verification Queue.';
     }
     if (code === 'PGRST202' || code === '42883') {
-      return 'Payment verification RPC is unavailable in Supabase. Ensure Migration 011 and the 5-function repair script are applied.';
+      return 'Payment verification service is temporarily unavailable. Please refresh or contact an administrator.';
     }
     if (message.trim()) {
       return message;

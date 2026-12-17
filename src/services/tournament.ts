@@ -63,7 +63,7 @@ export function toReadableTournamentError(
       msg.includes('tournament_matches') ||
       msg.includes('public.tournaments')
     ) {
-      return `Tournament database tables are not initialized (${code || 'schema'}). Run supabase/migrations/007_tournament_system.sql in Supabase SQL Editor.`;
+      return 'Tournaments are not set up right now.';
     }
     if (msg) {
       return code ? `${msg} (${code}${hint ? ` — ${hint}` : ''})` : msg;

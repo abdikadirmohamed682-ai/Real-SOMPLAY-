@@ -356,6 +356,10 @@ export function ProfilePage({
   }, [loadProfileHeader]);
 
   useEffect(() => {
+    if (!REPOST_BACKEND_AVAILABLE && activeTab === 'reposts') {
+      setActiveTab('posts');
+      return;
+    }
     void loadTabPosts(activeTab);
   }, [activeTab, loadTabPosts]);
 
@@ -712,8 +716,10 @@ export function ProfilePage({
         onOpenProfile={onOpenProfile}
         onToggleLike={handleToggleLike}
         onToggleSave={handleToggleSave}
-        onToggleRepost={handleToggleRepost}
-        repostFeedback={repostFeedbackByPostId[post.id] ?? null}
+        onToggleRepost={REPOST_BACKEND_AVAILABLE ? handleToggleRepost : undefined}
+        repostFeedback={
+          REPOST_BACKEND_AVAILABLE ? (repostFeedbackByPostId[post.id] ?? null) : null
+        }
         onOpenComments={onOpenComments}
         onVotePoll={handleVotePoll}
         onDeletePost={isOwner || isAdmin ? handleDeletePost : undefined}
@@ -813,7 +819,9 @@ export function ProfilePage({
     icon: typeof LayoutGrid;
   }> = [
     { id: 'posts', label: 'Posts', icon: LayoutGrid },
-    { id: 'reposts', label: 'Reposts', icon: Repeat2 },
+    ...(REPOST_BACKEND_AVAILABLE
+      ? [{ id: 'reposts' as const, label: 'Reposts', icon: Repeat2 }]
+      : []),
     { id: 'likes', label: 'Likes', icon: Heart },
     ...(isOwner ? [{ id: 'saved' as const, label: 'Saved', icon: Bookmark }] : []),
   ];
@@ -957,12 +965,15 @@ export function ProfilePage({
             </p>
           )}
 
-          {/* Profile Section Icons: Posts -> Repost -> Likes -> Saved */}
           <div
             role="tablist"
             aria-label="Profile sections"
             className={`mt-2 grid ${
-              isOwner ? 'grid-cols-4' : 'grid-cols-3'
+              tabs.length === 4
+                ? 'grid-cols-4'
+                : tabs.length === 3
+                  ? 'grid-cols-3'
+                  : 'grid-cols-2'
             } border-t border-black/[0.05]`}
           >
             {tabs.map((tab) => {
@@ -1101,11 +1112,6 @@ export function ProfilePage({
                     ? t('profileLikesEmpty')
                     : t('profileSavedEmpty')}
             </p>
-            {activeTab === 'reposts' && !REPOST_BACKEND_AVAILABLE && (
-              <p className="text-xs text-[#6B7280] max-w-xs leading-relaxed">
-                {t('profileRepostMigrationHint')}
-              </p>
-            )}
           </div>
         ) : (
           <>

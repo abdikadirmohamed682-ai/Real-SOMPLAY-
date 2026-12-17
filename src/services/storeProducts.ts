@@ -81,7 +81,7 @@ export function toReadableStoreError(err: unknown, fallback: string): string {
         (message.includes('does not exist') ||
           message.includes('schema cache')))
     ) {
-      return 'Store products table is not set up in Supabase yet. Run migration 009_coins_packs_store.sql in Supabase SQL Editor.';
+      return 'Store products are currently unavailable. Please contact an administrator.';
     }
 
     if (code === '23503') {
