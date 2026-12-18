@@ -39,11 +39,14 @@ import {
 } from '../../services/storeOrders';
 import { formatUsdPrice } from '../../services/storeProducts';
 import { useDashboardI18n } from '../../context/LanguageContext';
+import { usePublicStoreSettings } from '../../hooks/usePublicStoreSettings';
+import { getVerificationFieldLabels } from '../../lib/checkoutForm';
 import type { DashboardMessageKey } from '../../i18n/dashboard';
 import type {
   EmployeeAccount,
   StaffPermissions,
   StoreOrderEvent,
+  StoreSettingsBundle,
 } from '../../types/database';
 
 const STATUS_LABEL_KEYS: Record<StoreOrderStatus, DashboardMessageKey> = {
@@ -175,6 +178,7 @@ interface StoreOrdersStaffPanelProps {
   selectedOrderId?: string | null;
   onSelectOrderId?: (id: string | null) => void;
   focusTarget?: { id: string; nonce: number } | null;
+  externalSettings?: StoreSettingsBundle;
   onOrdersChanged?: (orders: StoreOrder[]) => void;
   onEventsChanged?: (events: StoreOrderEvent[]) => void;
 }
@@ -193,12 +197,23 @@ export function StoreOrdersStaffPanel({
   selectedOrderId: controlledSelectedOrderId,
   onSelectOrderId,
   focusTarget = null,
+  externalSettings,
   onOrdersChanged,
   onEventsChanged,
 }: StoreOrdersStaffPanelProps) {
   const { dir, locale, td } = useDashboardI18n();
   const tdRef = useRef(td);
   tdRef.current = td;
+
+  const storeSettings = usePublicStoreSettings({
+    externalSettings,
+    enabled: true,
+    refreshOnFocus: true,
+  });
+  const verificationLabels = useMemo(
+    () => getVerificationFieldLabels(storeSettings.website_content),
+    [storeSettings.website_content]
+  );
 
   const [orders, setOrders] = useState<StoreOrder[]>(() =>
     hasExternalInitialOrders ? sortStoreOrdersFifo(initialOrders ?? []) : []
@@ -640,7 +655,7 @@ export function StoreOrdersStaffPanel({
             {order.customer_email && (
               <div>
                 <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                  <Mail className="w-3 h-3" /> {td('legCustomerEmailLabel')}
+                  <Mail className="w-3 h-3" /> {verificationLabels.emailLabel}
                 </p>
                 <p
                   dir="ltr"
@@ -654,7 +669,7 @@ export function StoreOrdersStaffPanel({
             {order.player_id && (
               <div>
                 <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                  <User className="w-3 h-3" /> {td('legPlayerIdLabel')}
+                  <User className="w-3 h-3" /> {verificationLabels.playerIdLabel}
                 </p>
                 <p dir="ltr" className="font-mono font-bold text-[#111827] mt-0.5">
                   {order.player_id}
@@ -665,7 +680,7 @@ export function StoreOrdersStaffPanel({
             {order.submitted_code && (
               <div className="sm:col-span-2 pt-2 border-t border-black/[0.06]">
                 <p className="text-[11px] text-[#6B7280] inline-flex items-center gap-1">
-                  <KeyRound className="w-3 h-3" /> {td('legSubmittedCodeLabel')}
+                  <KeyRound className="w-3 h-3" /> {verificationLabels.codeLabel}
                 </p>
                 <p
                   dir="ltr"
@@ -949,9 +964,11 @@ export function StoreOrdersStaffPanel({
               order.sender_phone
                 ? td('legMetaSender', { phone: order.sender_phone })
                 : null,
-              order.customer_email,
+              order.customer_email
+                ? `${verificationLabels.emailLabel}: ${order.customer_email}`
+                : null,
               order.player_id
-                ? td('legMetaPlayer', { id: order.player_id })
+                ? `${verificationLabels.playerIdLabel}: ${order.player_id}`
                 : null,
             ]
               .filter(Boolean)

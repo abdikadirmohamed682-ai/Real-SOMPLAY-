@@ -82,7 +82,9 @@ interface CoinsPacksSectionProps {
   staffUnreadCount?: number;
   isExternalOrderModalOpen?: boolean;
   externalSettings?: StoreSettingsBundle;
-  onRefreshSettings?: () => Promise<StoreSettingsBundle | null | void>;
+  onRefreshSettings?: (options?: {
+    force?: boolean;
+  }) => Promise<StoreSettingsBundle | null | void>;
   isActive?: boolean;
   onRequirePurchaseAuth?: (input: PurchaseAuthRequestInput) => void;
   pendingPurchase?: PendingPurchaseIntent | null;
@@ -287,7 +289,7 @@ export function CoinsPacksSection({
             settingsDirtyRef.current = true;
             return;
           }
-          void getStoreSettings().then(applySettings);
+          void getStoreSettings({ force: true }).then(applySettings);
         });
     const handleFocus = () => {
       if (!isActiveRef.current) return;
@@ -295,9 +297,9 @@ export function CoinsPacksSection({
       if (now - lastFocusRefreshRef.current < 10_000) return;
       lastFocusRefreshRef.current = now;
       if (onRefreshSettings) {
-        void onRefreshSettings();
+        void onRefreshSettings({ force: true });
       } else {
-        void getStoreSettings().then(applySettings);
+        void getStoreSettings({ force: true }).then(applySettings);
       }
     };
     window.addEventListener('focus', handleFocus);
@@ -316,7 +318,7 @@ export function CoinsPacksSection({
     }
     if (!hasExternalSettings && settingsDirtyRef.current) {
       settingsDirtyRef.current = false;
-      void getStoreSettings().then(applySettings);
+      void getStoreSettings({ force: true }).then(applySettings);
     }
   }, [isActive, hasExternalSettings, loadProducts, applySettings]);
 

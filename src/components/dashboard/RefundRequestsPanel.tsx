@@ -36,7 +36,13 @@ import {
   sortRefundRequestsFifo,
 } from '../../services/staffNotifications';
 import { formatUsdPrice } from '../../services/storeProducts';
-import type { EmployeeAccount, StaffPermissions } from '../../types/database';
+import { usePublicStoreSettings } from '../../hooks/usePublicStoreSettings';
+import { getVerificationFieldLabels } from '../../lib/checkoutForm';
+import type {
+  EmployeeAccount,
+  StaffPermissions,
+  StoreSettingsBundle,
+} from '../../types/database';
 
 type FilterTab = 'pending' | 'completed' | 'rejected' | 'all';
 
@@ -50,6 +56,7 @@ interface RefundRequestsPanelProps {
   currentUserId?: string;
   permissions?: StaffPermissions;
   employees?: EmployeeAccount[];
+  externalSettings?: StoreSettingsBundle;
   initialRequests?: StaffRefundRequest[];
   hasExternalInitialRequests?: boolean;
   selectedRefundId?: string | null;
@@ -121,6 +128,7 @@ export function RefundRequestsPanel({
   isAdmin = false,
   currentUserId,
   employees = [],
+  externalSettings,
   initialRequests,
   hasExternalInitialRequests = false,
   selectedRefundId: controlledSelectedRefundId,
@@ -130,6 +138,15 @@ export function RefundRequestsPanel({
   onRequestsLoaded,
 }: RefundRequestsPanelProps) {
   const { dir, locale, td } = useDashboardI18n();
+  const storeSettings = usePublicStoreSettings({
+    externalSettings,
+    enabled: true,
+    refreshOnFocus: true,
+  });
+  const verificationLabels = useMemo(
+    () => getVerificationFieldLabels(storeSettings.website_content),
+    [storeSettings.website_content]
+  );
   const [requests, setRequests] = useState<StaffRefundRequest[]>(() =>
     hasExternalInitialRequests && isAdmin
       ? sortRefundRequestsFifo(initialRequests ?? [])
@@ -927,16 +944,14 @@ export function RefundRequestsPanel({
                     </p>
                     {selectedRefund.customer_email &&
                       selectedRefund.customer_email !== customerDisplay && (
-                        <p
-                          dir="ltr"
-                          className="text-[11px] text-[#6B7280] break-all rtl:text-right"
-                        >
-                          {selectedRefund.customer_email}
+                        <p className="text-[11px] text-[#6B7280] break-all">
+                          {verificationLabels.emailLabel}:{' '}
+                          <span dir="ltr">{selectedRefund.customer_email}</span>
                         </p>
                       )}
                     {selectedRefund.player_id && (
                       <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                        {td('refPlayerIdPrefix')}
+                        {verificationLabels.playerIdLabel}:{' '}
                         <span dir="ltr">{selectedRefund.player_id}</span>
                       </p>
                     )}

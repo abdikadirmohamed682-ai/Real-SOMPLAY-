@@ -187,3 +187,34 @@ export function getVerificationCodeTextConfig(
     verifyButtonLabel,
   };
 }
+
+export interface VerificationFieldLabels {
+  checkoutFormConfig: CheckoutFormConfig;
+  emailLabel: string;
+  emailPlaceholder: string;
+  playerIdLabel: string;
+  playerIdPlaceholder: string;
+  codeLabel: string;
+  codePlaceholder: string;
+  verifyButtonLabel: string;
+}
+
+export function getVerificationFieldLabels(
+  websiteContent?: Partial<WebsiteContentSettings> | null
+): VerificationFieldLabels {
+  const checkoutFormConfig = normalizeCheckoutFormConfig(websiteContent);
+  const emailField = getCheckoutFieldByKey(checkoutFormConfig, 'customer_email');
+  const playerField = getCheckoutFieldByKey(checkoutFormConfig, 'player_id');
+  const codeText = getVerificationCodeTextConfig(websiteContent);
+
+  return {
+    checkoutFormConfig,
+    emailLabel: getCheckoutFieldLabel(emailField),
+    emailPlaceholder: getCheckoutFieldPlaceholder(emailField),
+    playerIdLabel: getCheckoutFieldLabel(playerField),
+    playerIdPlaceholder: getCheckoutFieldPlaceholder(playerField),
+    codeLabel: codeText.codeLabel,
+    codePlaceholder: codeText.codePlaceholder,
+    verifyButtonLabel: codeText.verifyButtonLabel,
+  };
+}

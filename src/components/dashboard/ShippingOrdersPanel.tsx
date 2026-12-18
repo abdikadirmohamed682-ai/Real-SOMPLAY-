@@ -58,6 +58,8 @@ import {
   sortShippingItemsFifo,
 } from '../../services/staffNotifications';
 import { sanitizeSafeImageUrl } from '../../services/storeManagement';
+import { usePublicStoreSettings } from '../../hooks/usePublicStoreSettings';
+import { getVerificationFieldLabels } from '../../lib/checkoutForm';
 import {
   formatUsdPrice,
   getStoreProducts,
@@ -68,6 +70,7 @@ import type {
   StaffPermissions,
   StoreProduct,
   StoreProductType,
+  StoreSettingsBundle,
 } from '../../types/database';
 
 interface ShippingOrdersPanelProps {
@@ -77,6 +80,7 @@ interface ShippingOrdersPanelProps {
   employees?: EmployeeAccount[];
   externalProducts?: StoreProduct[];
   externalPaymentRequests?: PaymentVerificationRequest[];
+  externalSettings?: StoreSettingsBundle;
   initialAllItems?: ShippingQueueItem[];
   hasExternalInitialItems?: boolean;
   selectedOrderId?: string | null;
@@ -301,6 +305,7 @@ export function ShippingOrdersPanel({
   employees = [],
   externalProducts,
   externalPaymentRequests,
+  externalSettings,
   initialAllItems,
   hasExternalInitialItems = false,
   selectedOrderId: controlledSelectedOrderId,
@@ -313,6 +318,16 @@ export function ShippingOrdersPanel({
   const { dir, locale, td } = useDashboardI18n();
   const tdRef = useRef(td);
   tdRef.current = td;
+
+  const storeSettings = usePublicStoreSettings({
+    externalSettings,
+    enabled: true,
+    refreshOnFocus: true,
+  });
+  const verificationLabels = useMemo(
+    () => getVerificationFieldLabels(storeSettings.website_content),
+    [storeSettings.website_content]
+  );
 
   const caps = useMemo(
     () => getShippingCapabilities(isAdmin, permissions),
@@ -1235,7 +1250,7 @@ export function ShippingOrdersPanel({
 
             <div>
               <p className="text-[11px] text-[#6B7280]">
-                {td('shipEmailVerifLabel')}
+                {verificationLabels.emailLabel}
               </p>
               <p className="font-semibold text-[#111827] mt-0.5">
                 {td(EMAIL_STATUS_LABEL_KEYS[row.email_verification_status])}
@@ -1408,13 +1423,11 @@ export function ShippingOrdersPanel({
                 <div className="rounded-xl border border-red-200 bg-red-50/40 p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wide text-[#991B1B]">
-                      {td('shpCustomerEmailTitle', {
-                        status: td(
-                          EMAIL_STATUS_LABEL_KEYS[
-                            detail.shipping_order.email_verification_status
-                          ]
-                        ),
-                      })}
+                      {`${verificationLabels.emailLabel} (${td(
+                        EMAIL_STATUS_LABEL_KEYS[
+                          detail.shipping_order.email_verification_status
+                        ]
+                      )})`}
                     </span>
                     <CopyValueButton
                       value={detail.shipping_order.customer_email}
@@ -1434,7 +1447,7 @@ export function ShippingOrdersPanel({
                 <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wide text-blue-900">
-                      {td('legPlayerIdLabel')}
+                      {verificationLabels.playerIdLabel}
                     </span>
                     <CopyValueButton
                       value={detail.shipping_order.player_id}
@@ -1454,7 +1467,7 @@ export function ShippingOrdersPanel({
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-900">
-                        {td('shpLatestCodeCardLabel')}
+                        {verificationLabels.codeLabel}
                         {latestCodeAttempt
                           ? ` (#${latestCodeAttempt.global_attempt_number})`
                           : ''}
@@ -1582,7 +1595,9 @@ export function ShippingOrdersPanel({
                           : 'border-black/[0.08] bg-[#F9FAFB] text-[#374151]'
                     }`}
                   >
-                    <p className="font-bold">{td('shpStage1CardTitle')}</p>
+                    <p className="font-bold">
+                      {`Stage 1: ${verificationLabels.emailLabel} & ${verificationLabels.playerIdLabel}`}
+                    </p>
                     <p className="mt-0.5">
                       {td('shpRoundUsedLeft', {
                         used: twoStage.stage1Used,
@@ -1601,7 +1616,9 @@ export function ShippingOrdersPanel({
                           : 'border-black/[0.06] bg-white text-[#6B7280]'
                     }`}
                   >
-                    <p className="font-bold">{td('shpStage2CardTitle')}</p>
+                    <p className="font-bold">
+                      {`Stage 2: ${verificationLabels.codeLabel}`}
+                    </p>
                     <p className="mt-0.5">
                       {td('shpRoundUsedLeft', {
                         used: twoStage.stage2Used,
@@ -2430,13 +2447,11 @@ export function ShippingOrdersPanel({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
-                        {td('shipListEmailPrefix', {
-                          status: td(
-                            EMAIL_STATUS_LABEL_KEYS[
-                              row.email_verification_status
-                            ]
-                          ),
-                        })}
+                        {`${verificationLabels.emailLabel}: ${td(
+                          EMAIL_STATUS_LABEL_KEYS[
+                            row.email_verification_status
+                          ]
+                        )}`}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">

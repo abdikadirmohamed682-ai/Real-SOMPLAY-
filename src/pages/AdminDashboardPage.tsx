@@ -72,6 +72,7 @@ import {
   toReadableStoreError,
 } from '../services/storeProducts';
 import { buildUnifiedOrderMetrics } from '../services/unifiedOrderMetrics';
+import { getVerificationFieldLabels } from '../lib/checkoutForm';
 import type {
   EmployeeAccount,
   SiteVisitRecord,
@@ -196,6 +197,10 @@ export function AdminDashboardPage({
   const [visits, setVisits] = useState<SiteVisitRecord[]>([]);
   const [settings, setSettings] = useState<StoreSettingsBundle>(
     DEFAULT_SETTINGS_BUNDLE
+  );
+  const verificationLabels = useMemo(
+    () => getVerificationFieldLabels(settings.website_content),
+    [settings.website_content]
   );
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [loadedFlags, setLoadedFlags] = useState({
@@ -1252,6 +1257,7 @@ export function AdminDashboardPage({
             externalPaymentRequests={
               sharedLoadedFlags.paymentRequests ? paymentRequests : undefined
             }
+            externalSettings={settings}
             initialAllItems={shippingOrders}
             hasExternalInitialItems={sharedLoadedFlags.shippingOrders}
             selectedOrderId={selectedRecordId}
@@ -1273,6 +1279,7 @@ export function AdminDashboardPage({
             isAdmin
             currentUserId={user.id}
             employees={employees}
+            externalSettings={settings}
             initialRequests={refundRequests}
             hasExternalInitialRequests={sharedLoadedFlags.refundRequests}
             selectedRefundId={selectedRecordId}
@@ -1309,6 +1316,7 @@ export function AdminDashboardPage({
             isAdmin
             currentUserId={user.id}
             employees={employees}
+            externalSettings={settings}
             initialOrders={orders}
             hasExternalInitialOrders={sharedLoadedFlags.legacyOrders}
             initialEvents={events}
@@ -1369,10 +1377,10 @@ export function AdminDashboardPage({
                         {td('adminColSenderPhone')}
                       </th>
                       <th className="px-4 py-2.5 font-semibold">
-                        {td('adminColEmail')}
+                        {verificationLabels.emailLabel}
                       </th>
                       <th className="px-4 py-2.5 font-semibold">
-                        {td('adminColPlayerId')}
+                        {verificationLabels.playerIdLabel}
                       </th>
                       <th className="px-4 py-2.5 font-semibold">
                         {td('adminColOrders')}

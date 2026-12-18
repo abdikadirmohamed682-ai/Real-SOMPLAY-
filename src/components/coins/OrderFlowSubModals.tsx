@@ -1035,6 +1035,8 @@ interface VerificationWaitingModalProps {
   open: boolean;
   customerEmail?: string | null;
   playerId?: string | null;
+  emailLabel?: string;
+  playerIdLabel?: string;
   onClose: () => void;
 }
 
@@ -1042,9 +1044,13 @@ export function VerificationWaitingModal({
   open,
   customerEmail,
   playerId,
+  emailLabel,
+  playerIdLabel,
   onClose,
 }: VerificationWaitingModalProps) {
   const { tc: t } = useCustomerI18n();
+  const resolvedEmailLabel = emailLabel?.trim() || 'Email Address';
+  const resolvedPlayerIdLabel = playerIdLabel?.trim() || 'Player ID';
 
   return (
     <CenteredOrderModal
@@ -1071,14 +1077,26 @@ export function VerificationWaitingModal({
         </p>
 
         {(customerEmail || playerId) && (
-          <div className="mt-4 w-full rounded-xl bg-[#F8F9FA] border border-black/[0.07] px-3.5 py-2.5 text-xs text-[#111827] space-y-1">
+          <div className="mt-4 w-full rounded-xl bg-[#F8F9FA] border border-black/[0.07] px-3.5 py-2.5 text-xs text-[#111827] space-y-2 text-start">
             {customerEmail && (
-              <p className="font-medium break-all">{customerEmail}</p>
+              <div>
+                <p className="text-[11px] font-semibold text-[#6B7280]">
+                  {resolvedEmailLabel}
+                </p>
+                <p dir="ltr" className="font-medium break-all">
+                  {customerEmail}
+                </p>
+              </div>
             )}
             {playerId && (
-              <p className="font-mono text-[11px] text-[#4B5563] break-all">
-                {playerId}
-              </p>
+              <div>
+                <p className="text-[11px] font-semibold text-[#6B7280]">
+                  {resolvedPlayerIdLabel}
+                </p>
+                <p dir="ltr" className="font-mono text-[11px] text-[#374151] break-all">
+                  {playerId}
+                </p>
+              </div>
             )}
           </div>
         )}

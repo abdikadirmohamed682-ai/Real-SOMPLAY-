@@ -5,6 +5,7 @@ import {
   getCheckoutFieldLabel,
   getCheckoutFieldPlaceholder,
   getVerificationCodeTextConfig,
+  getVerificationFieldLabels,
   normalizeCheckoutFormConfig,
 } from './checkoutForm';
 import {
@@ -584,4 +585,46 @@ function makeQueueItem(
   );
 }
 
-console.log('verificationStages.test.ts: all 11 verification & label tests passed!');
+// 12. Unified getVerificationFieldLabels resolves all 7 customer/staff labels cleanly with safe loading fallbacks
+{
+  const defaultResolved = getVerificationFieldLabels(undefined);
+  assert.equal(defaultResolved.emailLabel, 'Email Address');
+  assert.equal(defaultResolved.emailPlaceholder, 'Email Address');
+  assert.equal(defaultResolved.playerIdLabel, 'Player ID');
+  assert.equal(defaultResolved.playerIdPlaceholder, 'Player ID');
+  assert.equal(defaultResolved.codeLabel, 'Enter verification code');
+  assert.equal(defaultResolved.codePlaceholder, '123456 or 12345678');
+  assert.equal(defaultResolved.verifyButtonLabel, 'Verify');
+
+  const savedFromSupabase = normalizeWebsiteContentSettings({
+    email_field_label: 'Konami ID Email',
+    email_field_placeholder: 'name@konami.net',
+    player_id_field_label: 'eFootball Player ID',
+    player_id_field_placeholder: 'ASAA-123-456',
+    code_field_label: 'Konami Security Code',
+    code_field_placeholder: 'Enter 6-digit OTP',
+    verify_button_label: 'Confirm Ownership',
+  });
+  const liveResolved = getVerificationFieldLabels(savedFromSupabase);
+  assert.equal(liveResolved.emailLabel, 'Konami ID Email');
+  assert.equal(liveResolved.emailPlaceholder, 'name@konami.net');
+  assert.equal(liveResolved.playerIdLabel, 'eFootball Player ID');
+  assert.equal(liveResolved.playerIdPlaceholder, 'ASAA-123-456');
+  assert.equal(liveResolved.codeLabel, 'Konami Security Code');
+  assert.equal(liveResolved.codePlaceholder, 'Enter 6-digit OTP');
+  assert.equal(liveResolved.verifyButtonLabel, 'Confirm Ownership');
+  assert.equal(
+    getCheckoutFieldLabel(
+      getCheckoutFieldByKey(liveResolved.checkoutFormConfig, 'customer_email')
+    ),
+    'Konami ID Email'
+  );
+  assert.equal(
+    getCheckoutFieldPlaceholder(
+      getCheckoutFieldByKey(liveResolved.checkoutFormConfig, 'player_id')
+    ),
+    'ASAA-123-456'
+  );
+}
+
+console.log('verificationStages.test.ts: all 12 verification & label tests passed!');

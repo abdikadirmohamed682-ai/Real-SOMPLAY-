@@ -257,20 +257,23 @@ export function HomePage({
     }
   }, [activeTab, loading]);
 
-  const loadStoreSettings = useCallback(async () => {
-    try {
-      const bundle = await getStoreSettings();
-      setStoreSettings(bundle);
-      return bundle;
-    } catch {
-      return null;
-    }
-  }, []);
+  const loadStoreSettings = useCallback(
+    async (options?: { force?: boolean }) => {
+      try {
+        const bundle = await getStoreSettings(options);
+        setStoreSettings(bundle);
+        return bundle;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     void loadStoreSettings();
     const unsub = subscribeToStoreSettings(() => {
-      void loadStoreSettings();
+      void loadStoreSettings({ force: true });
     });
     return unsub;
   }, [loadStoreSettings]);

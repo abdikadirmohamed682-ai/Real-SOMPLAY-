@@ -74,17 +74,9 @@ import {
   type OrdersInboxFilter,
   type PersistedOrderStep,
 } from '../../services/orderUiPersistence';
-import {
-  DEFAULT_SETTINGS_BUNDLE,
-  getStoreSettings,
-  subscribeToStoreSettings,
-} from '../../services/storeManagement';
-import {
-  getCheckoutFieldByKey,
-  getCheckoutFieldLabel,
-  getVerificationCodeTextConfig,
-  normalizeCheckoutFormConfig,
-} from '../../lib/checkoutForm';
+import { DEFAULT_SETTINGS_BUNDLE } from '../../services/storeManagement';
+import { usePublicStoreSettings } from '../../hooks/usePublicStoreSettings';
+import { getVerificationFieldLabels } from '../../lib/checkoutForm';
 import { STORE_WALLETS, type WalletId } from '../../services/storeOrders';
 import { formatUsdPrice } from '../../services/storeProducts';
 import type { StoreProduct, StoreSettingsBundle } from '../../types/database';
@@ -640,30 +632,22 @@ export function CustomerOrderTrackingModal({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replyingTicketId, setReplyingTicketId] = useState<string | null>(null);
 
-  const [fallbackSettings, setFallbackSettings] =
-    useState<StoreSettingsBundle | null>(null);
-  const resolvedSettings =
-    settings !== DEFAULT_SETTINGS_BUNDLE
-      ? settings
-      : (fallbackSettings ?? settings);
-  const checkoutFormConfig = useMemo(
-    () => normalizeCheckoutFormConfig(resolvedSettings.website_content),
+  const resolvedSettings = usePublicStoreSettings({
+    externalSettings: settings,
+    enabled: open,
+    forceOnMount: open,
+    refreshOnFocus: open,
+  });
+  const verificationLabels = useMemo(
+    () => getVerificationFieldLabels(resolvedSettings.website_content),
     [resolvedSettings.website_content]
   );
-  const emailFieldConfig = useMemo(
-    () => getCheckoutFieldByKey(checkoutFormConfig, 'customer_email'),
-    [checkoutFormConfig]
-  );
-  const playerFieldConfig = useMemo(
-    () => getCheckoutFieldByKey(checkoutFormConfig, 'player_id'),
-    [checkoutFormConfig]
-  );
-  const resolvedEmailLabel = getCheckoutFieldLabel(emailFieldConfig);
-  const resolvedPlayerIdLabel = getCheckoutFieldLabel(playerFieldConfig);
-  const verificationCodeText = useMemo(
-    () => getVerificationCodeTextConfig(resolvedSettings.website_content),
-    [resolvedSettings.website_content]
-  );
+  const {
+    checkoutFormConfig,
+    emailLabel: resolvedEmailLabel,
+    playerIdLabel: resolvedPlayerIdLabel,
+  } = verificationLabels;
+  const verificationCodeText = verificationLabels;
 
   const availableWallets = useMemo(
     () =>
@@ -1379,26 +1363,6 @@ export function CustomerOrderTrackingModal({
       markOrderSelectedInUi(userId, shp.id, 'queue');
     }
   }, [open, bundle, userId, codeModalOpen, verificationWaitingOpen, accountModalOpen, detailsWindowOpen]);
-
-  useEffect(() => {
-    if (!open || !isSupabaseConfigured || settings !== DEFAULT_SETTINGS_BUNDLE) {
-      return;
-    }
-    let cancelled = false;
-    const loadLatest = () => {
-      void getStoreSettings({ force: true })
-        .then((loaded) => {
-          if (!cancelled) setFallbackSettings(loaded);
-        })
-        .catch(() => {});
-    };
-    loadLatest();
-    const unsub = subscribeToStoreSettings(loadLatest);
-    return () => {
-      cancelled = true;
-      unsub();
-    };
-  }, [open, settings]);
 
   // Automatically advance out of waiting modal once staff verifies or updates status
   useEffect(() => {
@@ -3083,6 +3047,8 @@ export function CustomerOrderTrackingModal({
         }
         customerEmail={bundle?.shipping_order?.customer_email || accountEmail}
         playerId={bundle?.shipping_order?.player_id || accountPlayerId}
+        emailLabel={resolvedEmailLabel}
+        playerIdLabel={resolvedPlayerIdLabel}
         onClose={() => {
           setVerificationWaitingOpen(false);
           if (!detailsWindowOpen) {
