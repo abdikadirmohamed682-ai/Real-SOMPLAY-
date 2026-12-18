@@ -50,8 +50,12 @@ export function getWalletById(id: WalletId): WalletOption {
 }
 
 export function formatUssdAmount(price: number): string {
-  if (Number.isInteger(price)) return String(price);
-  return price.toFixed(2).replace(/\.?0+$/, '');
+  if (!Number.isFinite(price) || price <= 0) return '0';
+  const [dollars, cents] = price.toFixed(2).split('.');
+  if (!cents || cents === '00') {
+    return dollars;
+  }
+  return `${dollars}*${cents}`;
 }
 
 export type StoreOrderStatus =

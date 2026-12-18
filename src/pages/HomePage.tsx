@@ -40,7 +40,6 @@ import {
   getStoreSettings,
   subscribeToStoreSettings,
 } from '../services/storeManagement';
-import { TOURNAMENT_COMING_SOON } from '../services/tournament';
 import type {
   HomeFeedTab,
   PostWithRelations,
@@ -81,9 +80,7 @@ const DEFAULT_TABS: Array<{ id: HomeFeedTab; label: string }> = [
   { id: 'tournament', label: 'Tournament' },
 ];
 
-const VISIBLE_TABS = TOURNAMENT_COMING_SOON
-  ? DEFAULT_TABS.filter((tab) => tab.id !== 'tournament')
-  : DEFAULT_TABS;
+const VISIBLE_TABS = DEFAULT_TABS;
 
 const FEED_PAGE_SIZE = 12;
 
@@ -142,17 +139,13 @@ export function HomePage({
   );
 
   useEffect(() => {
-    if (TOURNAMENT_COMING_SOON && activeTab === 'tournament') {
-      setActiveTab('community');
-      return;
-    }
     setVisitedTabs((prev) => {
       if (prev.has(activeTab)) return prev;
       const next = new Set(prev);
       next.add(activeTab);
       return next;
     });
-  }, [activeTab, setActiveTab]);
+  }, [activeTab]);
 
   const communityVisited = visitedTabs.has('community');
 
@@ -940,7 +933,7 @@ export function HomePage({
         </div>
       )}
 
-      {!TOURNAMENT_COMING_SOON && visitedTabs.has('tournament') && (
+      {visitedTabs.has('tournament') && (
         <div
           aria-hidden={activeTab !== 'tournament'}
           className={
