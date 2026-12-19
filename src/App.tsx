@@ -145,6 +145,7 @@ import {
   getOrdersModalOpenSession,
   setOrdersModalOpenSession,
 } from './services/orderUiPersistence';
+import { schedulePredictiveTrainingPreload } from './services/playerTrainingPreload';
 import type {
   AppRoute,
   HomeFeedTab,
@@ -472,6 +473,11 @@ function MainShell({
   useEffect(() => {
     void refreshUnreadCounts();
   }, [refreshUnreadCounts]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    return schedulePredictiveTrainingPreload({ enabled: true });
+  }, []);
 
   useEffect(() => {
     if (!user) return;

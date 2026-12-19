@@ -4,12 +4,194 @@ import {
   supabase,
 } from '../lib/supabase';
 import type {
+  TrainingBannerFit,
+  TrainingCardCategory,
   TrainingIconKey,
   TrainingPlayer,
   TrainingPlayerAttribute,
   TrainingPlayerWithAttributes,
 } from '../types/database';
-import { uploadTrainingPlayerImage } from './storage';
+import {
+  uploadTrainingPlayerBannerImage,
+  uploadTrainingPlayerImage,
+} from './storage';
+
+export const TRAINING_CARD_CATEGORIES: Array<{
+  key: TrainingCardCategory;
+  label: string;
+  rank: number;
+}> = [
+  { key: 'big_time', label: 'Big Time', rank: 1 },
+  { key: 'epic', label: 'Epic', rank: 2 },
+  { key: 'show_time', label: 'Show Time', rank: 3 },
+  { key: 'legendary', label: 'Legendary', rank: 4 },
+  { key: 'highlight', label: 'Highlight', rank: 5 },
+  { key: 'potw_trending', label: 'POTW / Trending', rank: 6 },
+  { key: 'featured', label: 'Featured', rank: 7 },
+  { key: 'standard', label: 'Standard', rank: 8 },
+];
+
+export const DEFAULT_CARD_CATEGORY: TrainingCardCategory = 'standard';
+
+export const DEFAULT_BANNER_SETTINGS: {
+  banner_fit: TrainingBannerFit;
+  banner_pos_x: number;
+  banner_pos_y: number;
+  banner_scale: number;
+} = {
+  banner_fit: 'smart_contain',
+  banner_pos_x: 50,
+  banner_pos_y: 50,
+  banner_scale: 100,
+};
+
+export const TRAINING_BANNER_FIT_OPTIONS: Array<{
+  key: TrainingBannerFit;
+  label: string;
+}> = [
+  { key: 'smart_contain', label: 'Smart Fill' },
+  { key: 'contain', label: 'Full Image' },
+  { key: 'cover', label: 'Fill Banner' },
+];
+
+const CATEGORY_RANK_MAP = new Map<string, number>(
+  TRAINING_CARD_CATEGORIES.map((c) => [c.key, c.rank])
+);
+
+const CATEGORY_LABEL_MAP = new Map<string, string>(
+  TRAINING_CARD_CATEGORIES.map((c) => [c.key, c.label])
+);
+
+export function normalizeCardCategory(
+  raw: string | null | undefined
+): TrainingCardCategory {
+  if (raw && CATEGORY_RANK_MAP.has(raw)) {
+    return raw as TrainingCardCategory;
+  }
+  return DEFAULT_CARD_CATEGORY;
+}
+
+export function getCardCategoryLabel(
+  raw: string | null | undefined
+): string {
+  return CATEGORY_LABEL_MAP.get(normalizeCardCategory(raw)) ?? 'Standard';
+}
+
+export function getCardCategoryRank(raw: string | null | undefined): number {
+  return CATEGORY_RANK_MAP.get(normalizeCardCategory(raw)) ?? 8;
+}
+
+export function normalizeBannerFit(
+  raw: string | null | undefined
+): TrainingBannerFit {
+  if (raw === 'smart_contain' || raw === 'contain' || raw === 'cover') {
+    return raw;
+  }
+  return DEFAULT_BANNER_SETTINGS.banner_fit;
+}
+
+export function clampBannerPosition(value: number | null | undefined): number {
+  if (typeof value !== 'number' || Number.isNaN(value)) return 50;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+export function clampBannerScale(value: number | null | undefined): number {
+  if (typeof value !== 'number' || Number.isNaN(value)) return 100;
+  return Math.max(60, Math.min(300, Math.round(value)));
+}
+
+export function normalizeTrainingRating(
+  raw: number | string | null | undefined
+): number | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = typeof raw === 'string' ? raw.trim() : String(raw);
+  if (!trimmed) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (Number.isNaN(parsed)) return null;
+  return Math.max(1, Math.min(150, parsed));
+}
+
+export function normalizeTrainingPosition(
+  raw: string | null | undefined
+): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toUpperCase().slice(0, 16);
+  return cleaned || null;
+}
+
+function hydrateTrainingPlayer<T extends TrainingPlayer>(row: T): T {
+  const cleanBannerUrl =
+    typeof row.banner_image_url === 'string' && row.banner_image_url.trim()
+      ? row.banner_image_url.trim()
+      : null;
+  return {
+    ...row,
+    banner_image_url: cleanBannerUrl,
+    card_category: normalizeCardCategory(row.card_category),
+    rating: row.rating ?? null,
+    player_position: row.player_position ?? null,
+    banner_fit: normalizeBannerFit(row.banner_fit),
+    banner_pos_x: clampBannerPosition(row.banner_pos_x),
+    banner_pos_y: clampBannerPosition(row.banner_pos_y),
+    banner_scale: clampBannerScale(row.banner_scale),
+  };
+}
+
+export function sortTrainingPlayers<T extends TrainingPlayer>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const rankDiff =
+      getCardCategoryRank(a.card_category) -
+      getCardCategoryRank(b.card_category);
+    if (rankDiff !== 0) return rankDiff;
+
+    const timeA = a.created_at ? Date.parse(a.created_at) : 0;
+    const timeB = b.created_at ? Date.parse(b.created_at) : 0;
+    if (!Number.isNaN(timeA) && !Number.isNaN(timeB) && timeB !== timeA) {
+      return timeB - timeA;
+    }
+
+    if (a.sort_order !== b.sort_order) {
+      return a.sort_order - b.sort_order;
+    }
+
+    return a.id.localeCompare(b.id);
+  });
+}
+
+const LEGACY_PLAYER_COLUMNS =
+  'id, name, image_url, sort_order, is_demo, created_by, created_at, updated_at';
+
+const EXTENDED_PLAYER_COLUMNS =
+  'id, name, image_url, banner_image_url, sort_order, is_demo, card_category, rating, player_position, banner_fit, banner_pos_x, banner_pos_y, banner_scale, created_by, created_at, updated_at';
+
+const EXTENDED_ATTRIBUTE_SELECT = `
+  id,
+  player_id,
+  icon_key,
+  value,
+  position,
+  created_at,
+  updated_at
+`;
+
+function isMissingExtendedColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const maybeErr = err as { code?: unknown; message?: unknown };
+  const code = typeof maybeErr.code === 'string' ? maybeErr.code : '';
+  const msg =
+    typeof maybeErr.message === 'string' ? maybeErr.message.toLowerCase() : '';
+  return (
+    (code === '42703' || code === 'PGRST204') &&
+    (msg.includes('card_category') ||
+      msg.includes('banner_image_url') ||
+      msg.includes('banner_fit') ||
+      msg.includes('banner_pos_x') ||
+      msg.includes('banner_pos_y') ||
+      msg.includes('banner_scale') ||
+      msg.includes('player_position') ||
+      msg.includes('rating'))
+  );
+}
 
 export const TRAINING_ICON_OPTIONS: Array<{
   key: TrainingIconKey;
@@ -50,6 +232,9 @@ export function toReadableTrainingError(
     const hint =
       typeof maybeErr.hint === 'string' ? maybeErr.hint.trim() : '';
 
+    if (isMissingExtendedColumnError(err)) {
+      return 'The required Player Training database columns have not been configured yet. Please add the card category, banner image, and banner display columns in Supabase SQL Editor before saving these settings.';
+    }
     if (code === 'PGRST205' || msg.includes('training_players')) {
       return 'Training players data is currently unavailable.';
     }
@@ -68,110 +253,388 @@ function throwTrainingError(err: unknown, fallback: string): never {
   throw new Error(toReadableTrainingError(err, fallback));
 }
 
+export interface TrainingPlayersPageCursor {
+  categoryIndex: number;
+  lastCreatedAt: string | null;
+  lastId: string | null;
+}
+
+export interface TrainingPlayersPageResult {
+  players: TrainingPlayer[];
+  hasMore: boolean;
+  nextCursor: TrainingPlayersPageCursor | null;
+}
+
+function buildTrainingKeysetLtFilter(createdAt: string, id: string): string {
+  return `created_at.lt."${createdAt}",and(created_at.eq."${createdAt}",id.lt.${id})`;
+}
+
+export async function getTrainingPlayersPage(options: {
+  category?: 'all' | TrainingCardCategory;
+  limit?: number;
+  cursor?: TrainingPlayersPageCursor | null;
+}): Promise<TrainingPlayersPageResult> {
+  const client = requireSupabase();
+  const category = options.category ?? 'all';
+  const safeLimit = Math.max(1, Math.min(100, Math.round(options.limit ?? 10)));
+  const startCursor: TrainingPlayersPageCursor = options.cursor ?? {
+    categoryIndex: 0,
+    lastCreatedAt: null,
+    lastId: null,
+  };
+
+  const runLegacyPage = async (
+    cursorCreatedAt: string | null,
+    cursorId: string | null
+  ): Promise<TrainingPlayersPageResult> => {
+    if (category !== 'all' && category !== DEFAULT_CARD_CATEGORY) {
+      return { players: [], hasMore: false, nextCursor: null };
+    }
+
+    let query = client
+      .from('training_players')
+      .select(LEGACY_PLAYER_COLUMNS)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(safeLimit + 1);
+
+    if (cursorCreatedAt && cursorId) {
+      query = query.or(buildTrainingKeysetLtFilter(cursorCreatedAt, cursorId));
+    }
+
+    const legacy = await query;
+    if (legacy.error) {
+      throwTrainingError(legacy.error, 'Unable to load training players.');
+    }
+
+    const rows = (legacy.data ?? []) as unknown as TrainingPlayer[];
+    const hasMore = rows.length > safeLimit;
+    const pageRows = hasMore ? rows.slice(0, safeLimit) : rows;
+    const last = pageRows[pageRows.length - 1];
+
+    return {
+      players: pageRows.map(hydrateTrainingPlayer),
+      hasMore,
+      nextCursor:
+        hasMore && last
+          ? {
+              categoryIndex: TRAINING_CARD_CATEGORIES.length - 1,
+              lastCreatedAt: last.created_at,
+              lastId: last.id,
+            }
+          : null,
+    };
+  };
+
+  // Single-category deterministic keyset pagination
+  if (category !== 'all') {
+    const categoryIndex = Math.max(
+      0,
+      TRAINING_CARD_CATEGORIES.findIndex((item) => item.key === category)
+    );
+    let query = client
+      .from('training_players')
+      .select(EXTENDED_PLAYER_COLUMNS)
+      .eq('card_category', category)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(safeLimit + 1);
+
+    if (startCursor.lastCreatedAt && startCursor.lastId) {
+      query = query.or(
+        buildTrainingKeysetLtFilter(
+          startCursor.lastCreatedAt,
+          startCursor.lastId
+        )
+      );
+    }
+
+    const { data, error } = await query;
+    if (error && isMissingExtendedColumnError(error)) {
+      return runLegacyPage(startCursor.lastCreatedAt, startCursor.lastId);
+    }
+    if (error) {
+      throwTrainingError(error, 'Unable to load training players.');
+    }
+
+    const rows = (data ?? []) as unknown as TrainingPlayer[];
+    const hasMore = rows.length > safeLimit;
+    const pageRows = hasMore ? rows.slice(0, safeLimit) : rows;
+    const last = pageRows[pageRows.length - 1];
+
+    return {
+      players: pageRows.map(hydrateTrainingPlayer),
+      hasMore,
+      nextCursor:
+        hasMore && last
+          ? {
+              categoryIndex,
+              lastCreatedAt: last.created_at,
+              lastId: last.id,
+            }
+          : null,
+    };
+  }
+
+  // Unified 'all' mode: availability-first strict category priority with keyset cursor
+  const collected: TrainingPlayer[] = [];
+  let catIdx = Math.max(0, startCursor.categoryIndex);
+  let cursorCreatedAt = startCursor.lastCreatedAt;
+  let cursorId = startCursor.lastId;
+
+  const queryCategory = async (targetCatIdx: number, limitRows: number, cAt: string | null, cId: string | null) => {
+    const catKey = TRAINING_CARD_CATEGORIES[targetCatIdx].key;
+    let query = client
+      .from('training_players')
+      .select(EXTENDED_PLAYER_COLUMNS)
+      .eq('card_category', catKey)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(limitRows);
+
+    if (cAt && cId) {
+      query = query.or(buildTrainingKeysetLtFilter(cAt, cId));
+    }
+    return query;
+  };
+
+  // Fast-path when continuing inside a known category: run 1 single query first
+  if (catIdx < TRAINING_CARD_CATEGORIES.length && cursorCreatedAt && cursorId) {
+    const { data, error } = await queryCategory(
+      catIdx,
+      safeLimit + 1,
+      cursorCreatedAt,
+      cursorId
+    );
+    if (error && isMissingExtendedColumnError(error)) {
+      return runLegacyPage(cursorCreatedAt, cursorId);
+    }
+    if (error) {
+      throwTrainingError(error, 'Unable to load training players.');
+    }
+
+    const rows = (data ?? []) as unknown as TrainingPlayer[];
+    if (rows.length > safeLimit) {
+      const pageRows = rows.slice(0, safeLimit);
+      const last = pageRows[pageRows.length - 1];
+      return {
+        players: pageRows.map(hydrateTrainingPlayer),
+        hasMore: true,
+        nextCursor: {
+          categoryIndex: catIdx,
+          lastCreatedAt: last.created_at,
+          lastId: last.id,
+        },
+      };
+    }
+
+    collected.push(...rows);
+    catIdx += 1;
+    cursorCreatedAt = null;
+    cursorId = null;
+  }
+
+  // Parallel availability-first fetch across remaining categories (1 round-trip total)
+  if (catIdx < TRAINING_CARD_CATEGORIES.length) {
+    const remainingNeeded = safeLimit - collected.length;
+    const perCategoryLimit = Math.max(1, remainingNeeded) + 1;
+    const targetIndices: number[] = [];
+    for (let i = catIdx; i < TRAINING_CARD_CATEGORIES.length; i += 1) {
+      targetIndices.push(i);
+    }
+
+    const responses = await Promise.all(
+      targetIndices.map((idx) => queryCategory(idx, perCategoryLimit, null, null))
+    );
+
+    for (const res of responses) {
+      if (res.error && isMissingExtendedColumnError(res.error)) {
+        return runLegacyPage(startCursor.lastCreatedAt, startCursor.lastId);
+      }
+      if (res.error) {
+        throwTrainingError(res.error, 'Unable to load training players.');
+      }
+    }
+
+    const rowLists = responses.map(
+      (res) => (res.data ?? []) as unknown as TrainingPlayer[]
+    );
+
+    for (let offset = 0; offset < targetIndices.length; offset += 1) {
+      const actualCatIdx = targetIndices[offset];
+      const rows = rowLists[offset];
+      const need = safeLimit - collected.length;
+
+      if (need === 0) {
+        // Exact boundary already filled: check in memory if any later category has rows
+        if (rows.length > 0) {
+          return {
+            players: collected.map(hydrateTrainingPlayer),
+            hasMore: true,
+            nextCursor: {
+              categoryIndex: actualCatIdx,
+              lastCreatedAt: null,
+              lastId: null,
+            },
+          };
+        }
+        continue;
+      }
+
+      if (rows.length > need) {
+        collected.push(...rows.slice(0, need));
+        const last = collected[collected.length - 1];
+        return {
+          players: collected.map(hydrateTrainingPlayer),
+          hasMore: true,
+          nextCursor: {
+            categoryIndex: actualCatIdx,
+            lastCreatedAt: last.created_at,
+            lastId: last.id,
+          },
+        };
+      }
+
+      collected.push(...rows);
+    }
+  }
+
+  return {
+    players: collected.map(hydrateTrainingPlayer),
+    hasMore: false,
+    nextCursor: null,
+  };
+}
+
 export async function getTrainingPlayers(): Promise<TrainingPlayer[]> {
   const client = requireSupabase();
-  const { data, error } = await client
+  let { data, error } = await client
     .from('training_players')
-    .select(
-      'id, name, image_url, sort_order, is_demo, created_by, created_at, updated_at'
-    )
-    .order('sort_order', { ascending: true })
+    .select(EXTENDED_PLAYER_COLUMNS)
     .order('created_at', { ascending: false });
 
+  if (error && isMissingExtendedColumnError(error)) {
+    const legacy = await client
+      .from('training_players')
+      .select(LEGACY_PLAYER_COLUMNS)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false });
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
+
   if (error) throwTrainingError(error, 'Unable to load training players.');
-  return (data ?? []) as TrainingPlayer[];
+  const hydrated = ((data ?? []) as unknown as TrainingPlayer[]).map(
+    hydrateTrainingPlayer
+  );
+  return sortTrainingPlayers(hydrated);
 }
 
 export async function getTrainingPlayersWithAttributes(): Promise<
   TrainingPlayerWithAttributes[]
 > {
   const client = requireSupabase();
-  const { data, error } = await client
+  let { data, error } = await client
     .from('training_players')
     .select(
       `
-      id,
-      name,
-      image_url,
-      sort_order,
-      is_demo,
-      created_by,
-      created_at,
-      updated_at,
-      attributes:training_player_attributes(
-        id,
-        player_id,
-        icon_key,
-        value,
-        position,
-        created_at,
-        updated_at
-      )
+      ${EXTENDED_PLAYER_COLUMNS},
+      attributes:training_player_attributes(${EXTENDED_ATTRIBUTE_SELECT})
     `
     )
-    .order('sort_order', { ascending: true })
     .order('created_at', { ascending: false });
+
+  if (error && isMissingExtendedColumnError(error)) {
+    const legacy = await client
+      .from('training_players')
+      .select(
+        `
+        ${LEGACY_PLAYER_COLUMNS},
+        attributes:training_player_attributes(${EXTENDED_ATTRIBUTE_SELECT})
+      `
+      )
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false });
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
 
   if (error) throwTrainingError(error, 'Unable to load training players.');
 
-  return ((data ?? []) as unknown as TrainingPlayerWithAttributes[]).map(
-    (player) => ({
+  const hydrated = (
+    (data ?? []) as unknown as TrainingPlayerWithAttributes[]
+  ).map((player) =>
+    hydrateTrainingPlayer({
       ...player,
       attributes: [...(player.attributes ?? [])].sort(
         (a, b) => a.position - b.position
       ),
     })
   );
+  return sortTrainingPlayers(hydrated);
 }
 
 export async function getTrainingPlayerById(
   playerId: string
 ): Promise<TrainingPlayerWithAttributes | null> {
   const client = requireSupabase();
-  const { data, error } = await client
+  let { data, error } = await client
     .from('training_players')
     .select(
       `
-      id,
-      name,
-      image_url,
-      sort_order,
-      is_demo,
-      created_by,
-      created_at,
-      updated_at,
-      attributes:training_player_attributes(
-        id,
-        player_id,
-        icon_key,
-        value,
-        position,
-        created_at,
-        updated_at
-      )
+      ${EXTENDED_PLAYER_COLUMNS},
+      attributes:training_player_attributes(${EXTENDED_ATTRIBUTE_SELECT})
     `
     )
     .eq('id', playerId)
     .maybeSingle();
 
+  if (error && isMissingExtendedColumnError(error)) {
+    const legacy = await client
+      .from('training_players')
+      .select(
+        `
+        ${LEGACY_PLAYER_COLUMNS},
+        attributes:training_player_attributes(${EXTENDED_ATTRIBUTE_SELECT})
+      `
+      )
+      .eq('id', playerId)
+      .maybeSingle();
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
+
   if (error) throwTrainingError(error, 'Unable to load player details.');
   if (!data) return null;
 
   const typed = data as unknown as TrainingPlayerWithAttributes;
-  return {
+  return hydrateTrainingPlayer({
     ...typed,
     attributes: [...(typed.attributes ?? [])].sort(
       (a, b) => a.position - b.position
     ),
-  };
+  });
 }
 
-export async function createTrainingPlayer(params: {
-  userId: string;
-  name: string;
-  imageFile: File;
-  attributes: Array<{ iconKey: TrainingIconKey; value: number }>;
-}): Promise<TrainingPlayerWithAttributes> {
+export interface TrainingPlayerExtendedPayload {
+  cardCategory?: TrainingCardCategory;
+  rating?: number | string | null;
+  playerPosition?: string | null;
+  bannerFit?: TrainingBannerFit;
+  bannerPosX?: number;
+  bannerPosY?: number;
+  bannerScale?: number;
+}
+
+export async function createTrainingPlayer(
+  params: {
+    userId: string;
+    name: string;
+    imageFile: File;
+    bannerImageFile?: File | null;
+    attributes: Array<{ iconKey: TrainingIconKey; value: number }>;
+  } & TrainingPlayerExtendedPayload
+): Promise<TrainingPlayerWithAttributes> {
   const client = requireSupabase();
   const trimmedName = params.name.trim();
   if (!trimmedName) {
@@ -186,13 +649,31 @@ export async function createTrainingPlayer(params: {
     params.imageFile
   );
 
+  let bannerImageUrl: string | null = null;
+  if (params.bannerImageFile) {
+    bannerImageUrl = await uploadTrainingPlayerBannerImage(
+      params.userId,
+      params.bannerImageFile
+    );
+  }
+
+  const insertPayload = {
+    name: trimmedName,
+    image_url: imageUrl,
+    banner_image_url: bannerImageUrl,
+    created_by: params.userId,
+    card_category: normalizeCardCategory(params.cardCategory),
+    rating: normalizeTrainingRating(params.rating),
+    player_position: normalizeTrainingPosition(params.playerPosition),
+    banner_fit: normalizeBannerFit(params.bannerFit),
+    banner_pos_x: clampBannerPosition(params.bannerPosX),
+    banner_pos_y: clampBannerPosition(params.bannerPosY),
+    banner_scale: clampBannerScale(params.bannerScale),
+  };
+
   const { data: playerRow, error: playerErr } = await client
     .from('training_players')
-    .insert({
-      name: trimmedName,
-      image_url: imageUrl,
-      created_by: params.userId,
-    })
+    .insert(insertPayload)
     .select('*')
     .single();
 
@@ -220,13 +701,18 @@ export async function createTrainingPlayer(params: {
   return created;
 }
 
-export async function updateTrainingPlayer(params: {
-  userId: string;
-  playerId: string;
-  name: string;
-  imageFile?: File | null;
-  existingImageUrl: string;
-}): Promise<TrainingPlayer> {
+export async function updateTrainingPlayer(
+  params: {
+    userId: string;
+    playerId: string;
+    name: string;
+    imageFile?: File | null;
+    existingImageUrl: string;
+    bannerImageFile?: File | null;
+    existingBannerImageUrl?: string | null;
+    removeBannerImage?: boolean;
+  } & TrainingPlayerExtendedPayload
+): Promise<TrainingPlayer> {
   const client = requireSupabase();
   const trimmedName = params.name.trim();
   if (!trimmedName) {
@@ -244,18 +730,43 @@ export async function updateTrainingPlayer(params: {
     );
   }
 
+  let nextBannerImageUrl: string | null =
+    typeof params.existingBannerImageUrl === 'string' &&
+    params.existingBannerImageUrl.trim()
+      ? params.existingBannerImageUrl.trim()
+      : null;
+
+  if (params.bannerImageFile) {
+    nextBannerImageUrl = await uploadTrainingPlayerBannerImage(
+      params.userId,
+      params.bannerImageFile
+    );
+  } else if (params.removeBannerImage) {
+    nextBannerImageUrl = null;
+  }
+
+  const updatePayload = {
+    name: trimmedName,
+    image_url: nextImageUrl,
+    banner_image_url: nextBannerImageUrl,
+    card_category: normalizeCardCategory(params.cardCategory),
+    rating: normalizeTrainingRating(params.rating),
+    player_position: normalizeTrainingPosition(params.playerPosition),
+    banner_fit: normalizeBannerFit(params.bannerFit),
+    banner_pos_x: clampBannerPosition(params.bannerPosX),
+    banner_pos_y: clampBannerPosition(params.bannerPosY),
+    banner_scale: clampBannerScale(params.bannerScale),
+  };
+
   const { data, error } = await client
     .from('training_players')
-    .update({
-      name: trimmedName,
-      image_url: nextImageUrl,
-    })
+    .update(updatePayload)
     .eq('id', params.playerId)
     .select('*')
     .single();
 
   if (error) throwTrainingError(error, 'Unable to update player.');
-  return data as TrainingPlayer;
+  return hydrateTrainingPlayer(data as TrainingPlayer);
 }
 
 export async function deleteTrainingPlayer(playerId: string): Promise<void> {

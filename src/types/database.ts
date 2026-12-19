@@ -212,12 +212,32 @@ export type TrainingIconKey =
   | 'gk2'
   | 'gk3';
 
+export type TrainingCardCategory =
+  | 'big_time'
+  | 'epic'
+  | 'show_time'
+  | 'legendary'
+  | 'highlight'
+  | 'potw_trending'
+  | 'featured'
+  | 'standard';
+
+export type TrainingBannerFit = 'smart_contain' | 'contain' | 'cover';
+
 export interface TrainingPlayer {
   id: string;
   name: string;
   image_url: string;
+  banner_image_url?: string | null;
   sort_order: number;
   is_demo?: boolean;
+  card_category?: TrainingCardCategory;
+  rating?: number | null;
+  player_position?: string | null;
+  banner_fit?: TrainingBannerFit;
+  banner_pos_x?: number;
+  banner_pos_y?: number;
+  banner_scale?: number;
   created_by: string | null;
   created_at: string;
   updated_at: string;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, RefreshCw, Settings2, User } from 'lucide-react';
 import { TrainingAttributeIcon } from '../components/TrainingAttributeIcon';
+import { TrainingPlayerBanner } from '../components/TrainingPlayerBanner';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -21,135 +22,6 @@ interface PlayerDetailPageProps {
   onOpenAdmin?: (playerId: string) => void;
 }
 
-function StadiumBannerBackdrop() {
-  return (
-    <div
-      aria-hidden="true"
-      className="absolute inset-0 overflow-hidden bg-gradient-to-b from-[#ECEFF4] via-[#F4F6F9] to-[#E2E8F0]"
-    >
-      {/* Realistic Architectural Stadium Silhouette */}
-      <svg
-        viewBox="0 0 800 320"
-        preserveAspectRatio="xMidYMid slice"
-        className="absolute inset-0 w-full h-full opacity-90"
-      >
-        <defs>
-          <linearGradient id="stadiumSky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#DDE3EC" />
-            <stop offset="55%" stopColor="#EEF1F6" />
-            <stop offset="100%" stopColor="#D7DEE8" />
-          </linearGradient>
-          <radialGradient id="floodlightLeft" cx="18%" cy="18%" r="42%">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
-            <stop offset="45%" stopColor="#F8FAFC" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#E2E8F0" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="floodlightRight" cx="82%" cy="18%" r="42%">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
-            <stop offset="45%" stopColor="#F8FAFC" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#E2E8F0" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient id="centerHalo" cx="50%" cy="48%" r="46%">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
-            <stop offset="62%" stopColor="#F8FAFC" stopOpacity="0.78" />
-            <stop offset="100%" stopColor="#E2E8F0" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-
-        <rect width="800" height="320" fill="url(#stadiumSky)" />
-
-        {/* Upper stadium roof truss & bowl tiers */}
-        <path
-          d="M0 78 Q400 22 800 78 L800 132 Q400 84 0 132 Z"
-          fill="#CBD5E1"
-          fillOpacity="0.55"
-        />
-        <path
-          d="M0 132 Q400 88 800 132 L800 196 Q400 158 0 196 Z"
-          fill="#94A3B8"
-          fillOpacity="0.22"
-        />
-        <path
-          d="M0 196 Q400 162 800 196 L800 258 Q400 232 0 258 Z"
-          fill="#64748B"
-          fillOpacity="0.16"
-        />
-
-        {/* Subtle stadium seating tier lines */}
-        <path
-          d="M0 154 Q400 112 800 154"
-          stroke="#FFFFFF"
-          strokeOpacity="0.45"
-          strokeWidth="1.5"
-          fill="none"
-        />
-        <path
-          d="M0 176 Q400 136 800 176"
-          stroke="#FFFFFF"
-          strokeOpacity="0.35"
-          strokeWidth="1.2"
-          fill="none"
-        />
-        <path
-          d="M0 222 Q400 192 800 222"
-          stroke="#FFFFFF"
-          strokeOpacity="0.32"
-          strokeWidth="1.2"
-          fill="none"
-        />
-
-        {/* Pitch perimeter horizon */}
-        <path
-          d="M0 258 Q400 236 800 258 L800 320 L0 320 Z"
-          fill="#CBD5E1"
-          fillOpacity="0.48"
-        />
-        <path
-          d="M0 274 Q400 254 800 274"
-          stroke="#FFFFFF"
-          strokeOpacity="0.6"
-          strokeWidth="2"
-          fill="none"
-        />
-
-        {/* Floodlight glows */}
-        <rect width="800" height="320" fill="url(#floodlightLeft)" />
-        <rect width="800" height="320" fill="url(#floodlightRight)" />
-
-        {/* Subtle SOMPLAY diagonal speed streaks */}
-        <polygon
-          points="560,0 800,0 800,320 430,320"
-          fill="#FFFFFF"
-          fillOpacity="0.25"
-        />
-        <polygon
-          points="730,0 800,0 800,56 645,175 612,175"
-          fill="#D90429"
-          fillOpacity="0.72"
-        />
-        <polygon
-          points="665,320 800,192 800,256 732,320"
-          fill="#D90429"
-          fillOpacity="0.84"
-        />
-        <polygon
-          points="754,320 800,276 800,320"
-          fill="#B80322"
-          fillOpacity="0.92"
-        />
-        <polygon
-          points="0,248 165,120 185,120 0,264"
-          fill="#D90429"
-          fillOpacity="0.28"
-        />
-
-        {/* Soft center studio spotlight for crisp player blending */}
-        <rect width="800" height="320" fill="url(#centerHalo)" />
-      </svg>
-    </div>
-  );
-}
-
 export function PlayerDetailPage({
   playerId,
   onBack,
@@ -162,8 +34,6 @@ export function PlayerDetailPage({
   );
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [error, setError] = useState<string | null>(null);
-  const [imageError, setImageError] = useState(false);
-  const [isLandscapeImage, setIsLandscapeImage] = useState(false);
 
   const loadPlayer = useCallback(
     async (silent = false) => {
@@ -177,8 +47,6 @@ export function PlayerDetailPage({
       try {
         const result = await getTrainingPlayerById(playerId);
         setPlayer(result);
-        setImageError(false);
-        setIsLandscapeImage(false);
       } catch (err) {
         setError(
           toReadableTrainingError(err, t('trainingDetailLoadFailed'))
@@ -267,34 +135,14 @@ export function PlayerDetailPage({
       ) : (
         <div className="flex-1 flex flex-col px-3 min-[360px]:px-3.5 sm:px-5 pt-2.5 pb-6 space-y-3.5">
           {/* Wide Horizontal Player Banner */}
-          <div className="relative w-full h-[200px] min-[360px]:h-[215px] sm:h-[250px] rounded-[20px] overflow-hidden shadow-[0_4px_18px_rgba(15,23,42,0.06)] border border-black/[0.05]">
-            <StadiumBannerBackdrop />
-
-            {/* Player Upper-Body Framing */}
-            <div className="relative z-[1] w-full h-full flex justify-center items-start pt-1">
-              {player.image_url && !imageError ? (
-                <img
-                  src={player.image_url}
-                  alt={player.name}
-                  referrerPolicy="no-referrer"
-                  onLoad={(e) => {
-                    const { naturalWidth, naturalHeight } = e.currentTarget;
-                    setIsLandscapeImage(naturalWidth > naturalHeight * 1.15);
-                  }}
-                  onError={() => setImageError(true)}
-                  className={
-                    isLandscapeImage
-                      ? 'w-full h-full object-cover object-top select-none'
-                      : 'h-[130%] w-auto max-w-[84%] object-contain object-top select-none [mask-image:linear-gradient(to_right,transparent_0%,black_15%,black_85%,transparent_100%)]'
-                  }
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[#9CA3AF]">
-                  <User className="w-14 h-14" />
-                </div>
-              )}
-            </div>
-
+          <TrainingPlayerBanner
+            imageUrl={player.banner_image_url || player.image_url}
+            alt={player.name}
+            fit={player.banner_fit}
+            posX={player.banner_pos_x}
+            posY={player.banner_pos_y}
+            scale={player.banner_scale}
+          >
             {/* Top-left Circular Back Button */}
             <button
               type="button"
@@ -316,7 +164,7 @@ export function PlayerDetailPage({
                 <span>Edit</span>
               </button>
             )}
-          </div>
+          </TrainingPlayerBanner>
 
           {/* Player Name Directly Below the Banner */}
           <div className="px-1">

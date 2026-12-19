@@ -234,6 +234,38 @@ export async function removeTrainingPlayerImageByUrl(
   return true;
 }
 
+export async function uploadTrainingPlayerBannerImage(
+  userId: string,
+  file: File
+): Promise<string> {
+  validateImageFile(file);
+  const client = requireSupabase();
+  const path = `banners/${buildStoragePath(userId, file)}`;
+
+  const { error } = await client.storage
+    .from(PLAYER_IMAGES_BUCKET)
+    .upload(path, file, {
+      contentType: file.type,
+      cacheControl: '3600',
+      upsert: false,
+    });
+
+  if (error) {
+    const msg = error.message ?? '';
+    if (/bucket not found/i.test(msg)) {
+      throw new Error(
+        'Player banner storage is currently unavailable. Please contact an administrator.'
+      );
+    }
+    throw error;
+  }
+
+  const { data } = client.storage
+    .from(PLAYER_IMAGES_BUCKET)
+    .getPublicUrl(path);
+  return data.publicUrl;
+}
+
 export async function uploadStoreProductImage(
   userId: string,
   file: File

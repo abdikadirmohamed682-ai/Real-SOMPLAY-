@@ -1,20 +1,157 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Settings2, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
-  getTrainingPlayers,
+  getCardCategoryLabel,
+  getTrainingPlayersPage,
   subscribeToTrainingUpdates,
   toReadableTrainingError,
+  TRAINING_CARD_CATEGORIES,
+  type TrainingPlayersPageCursor,
 } from '../services/playerTraining';
-import type { TrainingPlayer } from '../types/database';
+import {
+  cancelPredictiveImagePreloads,
+  clearPrimedTrainingSeed,
+  getFreshPrimedTrainingSeed,
+  isTrainingImageLoaded,
+  markTrainingImageLoaded,
+  PLAYER_TRAINING_BATCH_SIZE,
+  PREDICTIVE_PRELOAD_COUNT,
+} from '../services/playerTrainingPreload';
+import type { TrainingCardCategory, TrainingPlayer } from '../types/database';
 
 interface PlayerTrainingSectionProps {
   onSelectPlayer: (playerId: string) => void;
   onOpenAdmin?: () => void;
   isActive?: boolean;
 }
+
+type GalleryCategoryFilter = 'all' | TrainingCardCategory;
+
+const SENTINEL_ROOT_MARGIN = '600px 0px';
+const FAST_SCROLL_THRESHOLD_PX = 650;
+const MAX_REALTIME_REFRESH_SIZE = 60;
+
+const CATEGORY_FILTER_ITEMS: Array<{
+  key: GalleryCategoryFilter;
+  label: string;
+}> = [
+  { key: 'all', label: 'All' },
+  ...TRAINING_CARD_CATEGORIES.map((c) => ({ key: c.key, label: c.label })),
+];
+
+function mergeUniquePlayers(
+  existing: TrainingPlayer[],
+  incoming: TrainingPlayer[]
+): TrainingPlayer[] {
+  if (incoming.length === 0) return existing;
+  const seen = new Set(existing.map((item) => item.id));
+  const additions: TrainingPlayer[] = [];
+  for (const candidate of incoming) {
+    if (!seen.has(candidate.id)) {
+      seen.add(candidate.id);
+      additions.push(candidate);
+    }
+  }
+  return additions.length > 0 ? [...existing, ...additions] : existing;
+}
+
+interface TrainingGalleryCardProps {
+  player: TrainingPlayer;
+  index: number;
+  hasImageError: boolean;
+  onSelect: (playerId: string) => void;
+  onImageError: (playerId: string) => void;
+}
+
+const TrainingGalleryCard = memo(function TrainingGalleryCard({
+  player,
+  index,
+  hasImageError,
+  onSelect,
+  onImageError,
+}: TrainingGalleryCardProps) {
+  // Prioritize visible viewport cards (0..3), keep near-fold cards eager (4..5), lazy-load farther down (6+)
+  const isViewportPriority = index < 4;
+  const isNearFold = index < PREDICTIVE_PRELOAD_COUNT;
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  const [isLoaded, setIsLoaded] = useState(() =>
+    isTrainingImageLoaded(player.image_url)
+  );
+
+  useEffect(() => {
+    const alreadyKnown = isTrainingImageLoaded(player.image_url);
+    const alreadyComplete = Boolean(
+      imgRef.current?.complete && imgRef.current.naturalWidth > 0
+    );
+    if (alreadyKnown || alreadyComplete) {
+      markTrainingImageLoaded(player.image_url);
+      setIsLoaded(true);
+    } else {
+      setIsLoaded(false);
+    }
+  }, [player.image_url]);
+
+  const handleClick = useCallback(() => {
+    onSelect(player.id);
+  }, [onSelect, player.id]);
+
+  const handleLoad = useCallback(() => {
+    markTrainingImageLoaded(player.image_url);
+    setIsLoaded(true);
+  }, [player.image_url]);
+
+  const handleError = useCallback(() => {
+    onImageError(player.id);
+  }, [onImageError, player.id]);
+
+  return (
+    <button
+      type="button"
+      aria-label={player.name}
+      title={player.name}
+      onClick={handleClick}
+      className="group relative w-full aspect-[3/4] rounded-none overflow-hidden bg-[#F3F4F6] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D90429] transition-transform active:scale-[0.985]"
+    >
+      {player.image_url && !hasImageError ? (
+        <>
+          {!isLoaded && (
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-[#F3F4F6] animate-pulse"
+            />
+          )}
+          <img
+            ref={imgRef}
+            src={player.image_url}
+            alt={player.name}
+            loading={isNearFold ? 'eager' : 'lazy'}
+            fetchPriority={
+              isViewportPriority ? 'high' : isNearFold ? 'auto' : 'low'
+            }
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onLoad={handleLoad}
+            onError={handleError}
+            className={`w-full h-full object-cover object-top transition-all duration-300 group-hover:scale-[1.02] ${
+              isLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        </>
+      ) : (
+        <div className="w-full h-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-1.5 text-[#9CA3AF] px-2">
+          <User className="w-9 h-9" />
+          <span className="text-[11px] font-medium text-[#6B7280] truncate max-w-full">
+            {player.name}
+          </span>
+        </div>
+      )}
+    </button>
+  );
+});
 
 export function PlayerTrainingSection({
   onSelectPlayer,
@@ -24,78 +161,344 @@ export function PlayerTrainingSection({
   const { isTrainingStaff } = useAuth();
   const { t } = useCustomerI18n();
   const [players, setPlayers] = useState<TrainingPlayer[]>([]);
+  const [selectedCategory, setSelectedCategory] =
+    useState<GalleryCategoryFilter>('all');
   const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>(
     {}
   );
+
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const dirtyRef = useRef(false);
+  const selectedCategoryRef = useRef<GalleryCategoryFilter>(selectedCategory);
+  selectedCategoryRef.current = selectedCategory;
+  const playersRef = useRef<TrainingPlayer[]>(players);
+  playersRef.current = players;
+  const cursorRef = useRef<TrainingPlayersPageCursor | null>(null);
+  const hasMoreRef = useRef(false);
+  hasMoreRef.current = hasMore;
+  const loadMoreErrorRef = useRef<string | null>(null);
+  loadMoreErrorRef.current = loadMoreError;
+  const inFlightRef = useRef(false);
+  const initialReadyRef = useRef(false);
+  const hasUserScrolledRef = useRef(false);
+  const requestGenerationRef = useRef(0);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
 
-  const loadPlayers = useCallback(async (silent = false) => {
-    if (!isSupabaseConfigured) {
-      setPlayers([]);
-      setLoading(false);
-      return;
-    }
-    if (!silent) setLoading(true);
-    setError(null);
+  const loadNextBatch = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    if (!initialReadyRef.current) return;
+    if (inFlightRef.current || !hasMoreRef.current) return;
+
+    const generation = requestGenerationRef.current;
+    const category = selectedCategoryRef.current;
+    const cursor = cursorRef.current;
+
+    inFlightRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+
     try {
-      const data = await getTrainingPlayers();
-      setPlayers(data);
+      const result = await getTrainingPlayersPage({
+        category,
+        limit: PLAYER_TRAINING_BATCH_SIZE,
+        cursor,
+      });
+      if (generation !== requestGenerationRef.current) return;
+
+      cursorRef.current = result.nextCursor;
+      setHasMore(result.hasMore);
+      setPlayers((prev) => mergeUniquePlayers(prev, result.players));
     } catch (err) {
-      setError(
-        toReadableTrainingError(err, t('trainingLoadFailed'))
-      );
+      if (generation !== requestGenerationRef.current) return;
+      setLoadMoreError(toReadableTrainingError(err, t('trainingLoadFailed')));
     } finally {
-      setLoading(false);
+      if (generation === requestGenerationRef.current) {
+        inFlightRef.current = false;
+        setLoadingMore(false);
+      }
     }
   }, [t]);
 
+  const loadInitialAvailable = useCallback(
+    async (
+      category: GalleryCategoryFilter,
+      options?: { usePrimedCache?: boolean }
+    ) => {
+      const generation = requestGenerationRef.current + 1;
+      requestGenerationRef.current = generation;
+      initialReadyRef.current = false;
+      hasUserScrolledRef.current = false;
+
+      if (!isSupabaseConfigured) {
+        inFlightRef.current = false;
+        cursorRef.current = null;
+        setPlayers([]);
+        setHasMore(false);
+        setLoading(false);
+        setLoadingMore(false);
+        setError(null);
+        setLoadMoreError(null);
+        return;
+      }
+
+      // Stop background low-priority preloading so active Player Training requests get full priority
+      cancelPredictiveImagePreloads();
+      setError(null);
+      setLoadMoreError(null);
+      setLoadingMore(false);
+
+      // Instant, non-blocking reuse if a fresh prefetched seed is ALREADY resolved in memory.
+      // Never waits for an in-flight background preload!
+      if (category === 'all' && options?.usePrimedCache !== false) {
+        const readySeed = getFreshPrimedTrainingSeed();
+        if (readySeed) {
+          cursorRef.current = readySeed.nextCursor;
+          hasMoreRef.current = readySeed.hasMore;
+          setPlayers(readySeed.players);
+          setHasMore(readySeed.hasMore);
+          setLoading(false);
+          initialReadyRef.current = true;
+          inFlightRef.current = false;
+
+          // If more records exist beyond the prefetched seed, fetch the next available page immediately in the background
+          if (readySeed.hasMore && readySeed.nextCursor) {
+            void loadNextBatch();
+          }
+          return;
+        }
+      }
+
+      // Otherwise fetch up to 10 directly and render whatever is returned immediately (1, 2, 3, 5, 10...)
+      inFlightRef.current = true;
+      setLoading(true);
+      setPlayers([]);
+      setHasMore(false);
+      cursorRef.current = null;
+
+      try {
+        const result = await getTrainingPlayersPage({
+          category,
+          limit: PLAYER_TRAINING_BATCH_SIZE,
+          cursor: null,
+        });
+        if (generation !== requestGenerationRef.current) return;
+
+        cursorRef.current = result.nextCursor;
+        hasMoreRef.current = result.hasMore;
+        setHasMore(result.hasMore);
+        setPlayers(result.players);
+      } catch (err) {
+        if (generation !== requestGenerationRef.current) return;
+        setError(toReadableTrainingError(err, t('trainingLoadFailed')));
+      } finally {
+        if (generation === requestGenerationRef.current) {
+          inFlightRef.current = false;
+          initialReadyRef.current = true;
+          setLoading(false);
+        }
+      }
+    },
+    [loadNextBatch, t]
+  );
+
+  const refreshCurrentWindow = useCallback(async () => {
+    if (!isSupabaseConfigured) return;
+    clearPrimedTrainingSeed();
+
+    const generation = requestGenerationRef.current + 1;
+    requestGenerationRef.current = generation;
+    const category = selectedCategoryRef.current;
+    const windowSize = Math.min(
+      Math.max(PLAYER_TRAINING_BATCH_SIZE, playersRef.current.length),
+      MAX_REALTIME_REFRESH_SIZE
+    );
+
+    inFlightRef.current = true;
+    try {
+      const result = await getTrainingPlayersPage({
+        category,
+        limit: windowSize,
+        cursor: null,
+      });
+      if (generation !== requestGenerationRef.current) return;
+
+      cursorRef.current = result.nextCursor;
+      hasMoreRef.current = result.hasMore;
+      setHasMore(result.hasMore);
+      setPlayers(result.players);
+      setError(null);
+      setLoadMoreError(null);
+      initialReadyRef.current = true;
+    } catch {
+      // Keep currently displayed players visible on background realtime refresh failure
+    } finally {
+      if (generation === requestGenerationRef.current) {
+        inFlightRef.current = false;
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    }
+  }, []);
+
   useEffect(() => {
-    void loadPlayers(false);
-  }, [loadPlayers]);
+    void loadInitialAvailable(selectedCategory, {
+      usePrimedCache: selectedCategory === 'all',
+    });
+  }, [loadInitialAvailable, selectedCategory]);
 
   useEffect(() => {
     const unsubscribe = subscribeToTrainingUpdates(() => {
+      clearPrimedTrainingSeed();
       if (!isActiveRef.current) {
         dirtyRef.current = true;
         return;
       }
-      void loadPlayers(true);
+      void refreshCurrentWindow();
     });
     return unsubscribe;
-  }, [loadPlayers]);
+  }, [refreshCurrentWindow]);
 
   useEffect(() => {
     if (isActive && dirtyRef.current) {
       dirtyRef.current = false;
-      void loadPlayers(true);
+      void refreshCurrentWindow();
     }
-  }, [isActive, loadPlayers]);
+  }, [isActive, refreshCurrentWindow]);
+
+  // Progressive loading: fetch next available page of up to 10 before user reaches bottom
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    if (!hasMore || loading || !isActive) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry?.isIntersecting) return;
+        if (!hasUserScrolledRef.current) return;
+        if (!hasMoreRef.current || inFlightRef.current) return;
+        if (loadMoreErrorRef.current) return;
+        void loadNextBatch();
+      },
+      { rootMargin: SENTINEL_ROOT_MARGIN, threshold: 0 }
+    );
+
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasMore, isActive, loadNextBatch, loading, players.length]);
+
+  // Fast-scroll safeguard: trigger next page immediately if user jumps close to the bottom
+  useEffect(() => {
+    if (!isActive) return;
+
+    const checkProximity = () => {
+      scrollRafRef.current = null;
+      if (!isActiveRef.current) return;
+      if (!initialReadyRef.current) return;
+      if (!hasMoreRef.current || inFlightRef.current) return;
+      if (loadMoreErrorRef.current) return;
+
+      const sentinel = sentinelRef.current;
+      if (!sentinel) return;
+      const rect = sentinel.getBoundingClientRect();
+      if (rect.top <= window.innerHeight + FAST_SCROLL_THRESHOLD_PX) {
+        void loadNextBatch();
+      }
+    };
+
+    const handleScroll = () => {
+      hasUserScrolledRef.current = true;
+      if (scrollRafRef.current === null) {
+        scrollRafRef.current = window.requestAnimationFrame(checkProximity);
+      }
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, [isActive, loadNextBatch]);
+
+  const handleImageError = useCallback((playerId: string) => {
+    setFailedImageIds((prev) =>
+      prev[playerId] ? prev : { ...prev, [playerId]: true }
+    );
+  }, []);
+
+  const handleSelectCategory = useCallback((next: GalleryCategoryFilter) => {
+    setSelectedCategory((prev) => (prev === next ? prev : next));
+  }, []);
 
   return (
-    <div className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-4 px-3.5 py-4 sm:p-5">
-      {isTrainingStaff && onOpenAdmin && (
-        <div className="flex justify-end mb-4">
+    <div className="flex-1 flex flex-col bg-white md:rounded-2xl md:border md:border-black/[0.06] md:my-3 px-3 pt-0 pb-3 sm:px-4 sm:pt-0 sm:pb-4">
+      {/* Compact Category Filter Bar + Inline Staff-Only Manage Icon */}
+      <div className="-mx-3 px-3 sm:-mx-4 sm:px-4 mb-2.5 border-b border-black/[0.06] flex items-center gap-2">
+        <div
+          role="tablist"
+          aria-label="Player card categories"
+          className="flex-1 min-w-0 flex items-center gap-4 overflow-x-auto no-scrollbar"
+        >
+          {CATEGORY_FILTER_ITEMS.map((item) => {
+            const isSelected = selectedCategory === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => handleSelectCategory(item.key)}
+                className={`relative py-2.5 text-xs sm:text-[13px] whitespace-nowrap shrink-0 transition-colors focus:outline-none focus-visible:text-[#D90429] ${
+                  isSelected
+                    ? 'font-display font-bold text-[#111827]'
+                    : 'font-medium text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                {item.label}
+                {isSelected && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2.5px] rounded-full bg-[#D90429]" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {isTrainingStaff && onOpenAdmin && (
           <button
             type="button"
             onClick={onOpenAdmin}
-            className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+            aria-label="Manage Players"
+            title="Manage Players"
+            className="w-8 h-8 rounded-lg bg-[#D90429] hover:bg-[#B80322] text-white flex items-center justify-center shrink-0 transition-all active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D90429] focus-visible:ring-offset-1"
           >
             <Settings2 className="w-4 h-4" />
-            <span>Manage Players</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {error && (
-        <div className="mb-4 rounded-2xl border border-red-200 bg-red-50/60 px-4 py-3 flex items-center justify-between gap-3">
+        <div className="mb-3 rounded-2xl border border-red-200 bg-red-50/60 px-4 py-3 flex items-center justify-between gap-3">
           <p className="text-sm text-[#B91C1C]">{error}</p>
           <button
             type="button"
-            onClick={() => void loadPlayers(false)}
+            onClick={() => {
+              clearPrimedTrainingSeed();
+              void loadInitialAvailable(selectedCategory, {
+                usePrimedCache: false,
+              });
+            }}
             className="min-h-[36px] px-3 rounded-xl bg-white border border-black/[0.08] text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6] inline-flex items-center gap-1.5 shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -105,75 +508,107 @@ export function PlayerTrainingSection({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-2 gap-3.5 sm:gap-5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
           {[0, 1, 2, 3].map((item) => (
-            <div key={item} className="space-y-2.5 animate-pulse">
-              <div className="w-full aspect-[3/4] rounded-2xl bg-[#F3F4F6]" />
-              <div className="h-4 w-3/4 mx-auto rounded bg-[#F3F4F6]" />
-            </div>
+            <div
+              key={item}
+              className="w-full aspect-[3/4] rounded-none bg-[#F3F4F6] animate-pulse"
+            />
           ))}
         </div>
       ) : players.length === 0 ? (
-        <div className="flex-1 flex flex-col items-center justify-center py-14 px-4 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-[#F8F9FA] text-[#D90429] flex items-center justify-center">
-            <User className="w-6 h-6" />
+        selectedCategory === 'all' ? (
+          <div className="flex-1 flex flex-col items-center justify-center py-14 px-4 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-[#F8F9FA] text-[#D90429] flex items-center justify-center">
+              <User className="w-6 h-6" />
+            </div>
+            <p className="font-display text-base font-bold text-[#111827]">
+              No Players Added Yet
+            </p>
+            <p className="text-sm text-[#6B7280] max-w-xs">
+              {t('trainingEmptyDesc')}
+            </p>
+            {isTrainingStaff && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="mt-1 min-h-[42px] px-5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-sm font-semibold transition-colors"
+              >
+                Add First Player
+              </button>
+            )}
           </div>
-          <p className="font-display text-base font-bold text-[#111827]">
-            No Players Added Yet
-          </p>
-          <p className="text-sm text-[#6B7280] max-w-xs">
-            {t('trainingEmptyDesc')}
-          </p>
-          {isTrainingStaff && onOpenAdmin && (
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center py-12 px-4 text-center space-y-3">
+            <div className="w-11 h-11 rounded-2xl bg-[#F8F9FA] text-[#6B7280] flex items-center justify-center">
+              <User className="w-5 h-5" />
+            </div>
+            <p className="font-display text-sm font-bold text-[#111827]">
+              No {getCardCategoryLabel(selectedCategory)} Players Yet
+            </p>
+            <p className="text-xs text-[#6B7280] max-w-xs">
+              {t('trainingEmpty')}
+            </p>
             <button
               type="button"
-              onClick={onOpenAdmin}
-              className="mt-1 min-h-[42px] px-5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-sm font-semibold transition-colors"
+              onClick={() => handleSelectCategory('all')}
+              className="min-h-[38px] px-4 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] transition-colors"
             >
-              Add First Player
+              Show All Players
             </button>
-          )}
-        </div>
+          </div>
+        )
       ) : (
-        <div className="grid grid-cols-2 gap-3.5 sm:gap-5">
-          {players.map((player) => {
-            const hasImageError = Boolean(failedImageIds[player.id]);
-            return (
-              <button
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+            {players.map((player, index) => (
+              <TrainingGalleryCard
                 key={player.id}
+                player={player}
+                index={index}
+                hasImageError={Boolean(failedImageIds[player.id])}
+                onSelect={onSelectPlayer}
+                onImageError={handleImageError}
+              />
+            ))}
+            {loadingMore &&
+              [0, 1].map((skeletonIdx) => (
+                <div
+                  key={`skeleton-batch-${skeletonIdx}`}
+                  aria-hidden="true"
+                  className="w-full aspect-[3/4] rounded-none bg-[#F3F4F6] animate-pulse"
+                />
+              ))}
+          </div>
+
+          {loadMoreError && (
+            <div className="mt-3 rounded-xl border border-red-200 bg-red-50/60 px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <p className="text-xs text-[#B91C1C]">{loadMoreError}</p>
+              <button
                 type="button"
-                onClick={() => onSelectPlayer(player.id)}
-                className="group w-full text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D90429] rounded-2xl transition-transform active:scale-[0.985]"
+                onClick={() => void loadNextBatch()}
+                className="min-h-[32px] px-3 rounded-lg bg-white border border-black/[0.08] text-xs font-semibold text-[#111827] hover:bg-[#F3F4F6] inline-flex items-center gap-1.5 shrink-0"
               >
-                <div className="w-full aspect-[3/4] rounded-2xl overflow-hidden bg-[#F8F9FA]">
-                  {player.image_url && !hasImageError ? (
-                    <img
-                      src={player.image_url}
-                      alt={player.name}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={() =>
-                        setFailedImageIds((prev) => ({
-                          ...prev,
-                          [player.id]: true,
-                        }))
-                      }
-                      className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#9CA3AF]">
-                      <User className="w-10 h-10" />
-                    </div>
-                  )}
-                </div>
-                <p className="mt-2.5 px-1 font-display text-sm sm:text-[15px] font-semibold text-[#111827] truncate">
-                  {player.name}
-                </p>
+                <RefreshCw className="w-3 h-3" />
+                <span>Retry</span>
               </button>
-            );
-          })}
-        </div>
+            </div>
+          )}
+
+          {hasMore && (
+            <div
+              ref={sentinelRef}
+              aria-hidden="true"
+              className="h-4 w-full"
+            />
+          )}
+
+          {!hasMore && !loadingMore && !loadMoreError && (
+            <p className="pt-4 pb-1 text-center text-xs text-[#9CA3AF]">
+              All players loaded
+            </p>
+          )}
+        </>
       )}
     </div>
   );
