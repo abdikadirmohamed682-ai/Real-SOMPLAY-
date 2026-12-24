@@ -357,11 +357,11 @@ export function CoinsPacksCategoryPage({
       </div>
 
       {loading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {[0, 1, 2, 3].map((idx) => (
+        <div className="grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
             <div
               key={idx}
-              className="h-44 rounded-2xl bg-white border border-black/[0.06] animate-pulse"
+              className="h-40 sm:h-44 rounded-xl bg-white border border-black/[0.06] animate-pulse"
             />
           ))}
         </div>
@@ -392,7 +392,7 @@ export function CoinsPacksCategoryPage({
         </div>
       ) : (
         <div
-          className={`grid grid-cols-2 sm:grid-cols-3 gap-3 ${
+          className={`grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5 ${
             activeOrder && !isAnyOrderModalOpen ? 'pb-16 md:pb-14' : ''
           }`}
         >

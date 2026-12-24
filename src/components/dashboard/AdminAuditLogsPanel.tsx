@@ -372,7 +372,7 @@ export function AdminAuditLogsPanel({
                           onClick={() =>
                             setExpandedId(isExpanded ? null : log.id)
                           }
-                          className="min-h-[30px] px-2.5 rounded-lg border border-black/[0.1] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#374151] inline-flex items-center gap-1"
+                          className="min-h-[38px] sm:min-h-[32px] px-3 rounded-lg border border-black/[0.1] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#374151] inline-flex items-center gap-1 transition-colors"
                         >
                           <span>{td('auditMetadataSummary')}</span>
                           {isExpanded ? (

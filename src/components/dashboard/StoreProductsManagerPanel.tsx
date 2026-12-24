@@ -839,7 +839,7 @@ export function StoreProductsManagerPanel({
 
               <div className="rounded-xl border border-black/[0.08] bg-[#F9FAFB] p-3 flex flex-col sm:flex-row items-start gap-4">
                 {/* Live Customer Card Preview */}
-                <div className="w-[min(156px,100%)] shrink-0 mx-auto sm:mx-0 space-y-1.5">
+                <div className="w-[min(136px,100%)] shrink-0 mx-auto sm:mx-0 space-y-1.5">
                   <p className="text-[10.5px] font-semibold uppercase tracking-wide text-[#6B7280] text-center">
                     Live Card Preview
                   </p>
@@ -1046,7 +1046,7 @@ export function StoreProductsManagerPanel({
                   resetFormState();
                   onSplitViewChange?.('form');
                 }}
-                className="min-h-[34px] px-3 rounded-lg bg-[#D90429] text-white text-xs font-bold inline-flex items-center gap-1"
+                className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Product</span>
@@ -1055,11 +1055,11 @@ export function StoreProductsManagerPanel({
           </div>
 
           {loading ? (
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center text-xs text-[#6B7280]">
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center text-xs text-[#6B7280]">
               {td('prodLoadingList')}
             </div>
           ) : visibleProducts.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center text-xs text-[#6B7280]">
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center text-xs text-[#6B7280]">
               {td('prodEmptyCategory')}
             </div>
           ) : (
@@ -1067,7 +1067,7 @@ export function StoreProductsManagerPanel({
               {visibleProducts.map((p) => (
                 <div
                   key={p.id}
-                  className="bg-white rounded-2xl border border-black/[0.06] p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3"
+                  className="bg-white rounded-2xl border border-black/[0.08] p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="w-12 h-12 rounded-xl bg-[#F8F9FA] border border-black/[0.05] flex items-center justify-center shrink-0 overflow-hidden">
@@ -1112,7 +1112,7 @@ export function StoreProductsManagerPanel({
                       <button
                         type="button"
                         onClick={() => void handleToggleProductActive(p)}
-                        className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-bold border ${
+                        className={`min-h-[40px] sm:min-h-[34px] px-3 rounded-xl text-[11px] font-bold border transition-colors ${
                           p.is_active
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-gray-100 text-gray-600 border-gray-200'
@@ -1126,7 +1126,7 @@ export function StoreProductsManagerPanel({
                         type="button"
                         onClick={() => startEditProduct(p)}
                         aria-label={`Edit ${p.name}`}
-                        className="min-h-[32px] min-w-[32px] rounded-lg border border-black/[0.1] flex items-center justify-center text-[#374151] hover:bg-[#F3F4F6]"
+                        className="min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl border border-black/[0.1] flex items-center justify-center text-[#374151] hover:bg-[#F3F4F6] transition-colors"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -1136,7 +1136,7 @@ export function StoreProductsManagerPanel({
                         type="button"
                         onClick={() => void handleDeleteProduct(p)}
                         aria-label={`Delete ${p.name}`}
-                        className="min-h-[32px] min-w-[32px] rounded-lg border border-red-200 flex items-center justify-center text-[#B91C1C] hover:bg-red-50"
+                        className="min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] rounded-xl border border-red-200 flex items-center justify-center text-[#B91C1C] hover:bg-red-50 transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

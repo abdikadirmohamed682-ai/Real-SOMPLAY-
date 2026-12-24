@@ -542,25 +542,29 @@ export function EmployeeDashboardPage({
   if (!hasAccess) {
     return (
       <div dir={dir} className="w-full flex-1 flex flex-col px-3 md:px-0 py-8">
-        <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-3 max-w-md mx-auto">
+        <div className="bg-white rounded-2xl border border-red-200 p-6 sm:p-8 text-center space-y-3.5 max-w-md mx-auto w-full">
           <ShieldAlert className="w-10 h-10 text-[#D90429] mx-auto" />
-          <h1 className="font-display text-lg font-bold text-[#111827]">
-            {td('empAccessDeniedTitle')}
-          </h1>
-          <p className="text-xs text-[#6B7280] leading-relaxed">
-            {!user
-              ? td('empAccessDeniedSignIn')
-              : !isStaffActive
-                ? td('empAccessDeniedDeactivated')
-                : td('empAccessDeniedNoPerms')}
-          </p>
-          <button
-            type="button"
-            onClick={onBack}
-            className="min-h-[40px] px-5 rounded-full bg-[#D90429] text-white text-xs font-bold"
-          >
-            {td('adminBackSomplayBtn')}
-          </button>
+          <div className="space-y-1">
+            <h1 className="font-display text-lg font-bold text-[#111827]">
+              {td('empAccessDeniedTitle')}
+            </h1>
+            <p className="text-xs text-[#6B7280] leading-relaxed">
+              {!user
+                ? td('empAccessDeniedSignIn')
+                : !isStaffActive
+                  ? td('empAccessDeniedDeactivated')
+                  : td('empAccessDeniedNoPerms')}
+            </p>
+          </div>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-[44px] px-5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold transition-colors"
+            >
+              {td('adminBackSomplayBtn')}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -619,69 +623,81 @@ export function EmployeeDashboardPage({
 
   const myEvents = events.filter((e) => e.actor_id === user?.id);
 
-  const tabs: Array<{
+  type EmployeeTabItem = {
     id: EmployeeTab;
     label: string;
     icon: typeof ShieldCheck;
-  }> = [
-    { id: 'notifications', label: td('employeeTabNotifications'), icon: Inbox },
-    ...(canAccessPayment
-      ? [
-          {
-            id: 'payment_queue' as const,
-            label: td('adminSidebarPaymentQueue'),
-            icon: ShieldCheck,
-          },
-        ]
-      : []),
-    ...(canAccessShipping
-      ? [
-          {
-            id: 'shipping_queue' as const,
-            label: td('adminSidebarShippingQueue'),
-            icon: Truck,
-          },
-        ]
-      : []),
-    ...(canAccessRefunds
-      ? [
-          {
-            id: 'refunds' as const,
-            label: td('employeeTabRefunds'),
-            icon: RotateCcw,
-          },
-        ]
-      : []),
-    ...(canAccessSupport
-      ? [
-          {
-            id: 'support' as const,
-            label: td('adminSectionSupport'),
-            icon: MessageSquare,
-          },
-        ]
-      : []),
-    ...(canAccessProducts
-      ? [
-          {
-            id: 'products' as const,
-            label: td('employeeTabProducts'),
-            icon: Package,
-          },
-        ]
-      : []),
-    { id: 'performance', label: td('employeeTabPerformance'), icon: Award },
-    ...(canAccessLegacy
-      ? [
-          {
-            id: 'legacy_orders' as const,
-            label: td('coinsTabLegacy'),
-            icon: Archive,
-          },
-        ]
-      : []),
-    { id: 'settings', label: td('employeeTabSettings'), icon: Settings },
+  };
+  const rawTabGroups: EmployeeTabItem[][] = [
+    [
+      {
+        id: 'notifications',
+        label: td('employeeTabNotifications'),
+        icon: Inbox,
+      },
+      ...(canAccessPayment
+        ? [
+            {
+              id: 'payment_queue' as const,
+              label: td('adminSidebarPaymentQueue'),
+              icon: ShieldCheck,
+            },
+          ]
+        : []),
+      ...(canAccessShipping
+        ? [
+            {
+              id: 'shipping_queue' as const,
+              label: td('adminSidebarShippingQueue'),
+              icon: Truck,
+            },
+          ]
+        : []),
+      ...(canAccessRefunds
+        ? [
+            {
+              id: 'refunds' as const,
+              label: td('employeeTabRefunds'),
+              icon: RotateCcw,
+            },
+          ]
+        : []),
+      ...(canAccessSupport
+        ? [
+            {
+              id: 'support' as const,
+              label: td('adminSectionSupport'),
+              icon: MessageSquare,
+            },
+          ]
+        : []),
+    ],
+    [
+      ...(canAccessProducts
+        ? [
+            {
+              id: 'products' as const,
+              label: td('employeeTabProducts'),
+              icon: Package,
+            },
+          ]
+        : []),
+      ...(canAccessLegacy
+        ? [
+            {
+              id: 'legacy_orders' as const,
+              label: td('coinsTabLegacy'),
+              icon: Archive,
+            },
+          ]
+        : []),
+    ],
+    [
+      { id: 'performance', label: td('employeeTabPerformance'), icon: Award },
+      { id: 'settings', label: td('employeeTabSettings'), icon: Settings },
+    ],
   ];
+  const tabGroups = rawTabGroups.filter((group) => group.length > 0);
 
   const badgeCountByTab: Partial<Record<EmployeeTab, number>> = {
     notifications: unreadNotificationsCount,
@@ -695,44 +711,67 @@ export function EmployeeDashboardPage({
   return (
     <div
       dir={dir}
-      className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4"
+      className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-3.5 sm:space-y-4"
     >
       {/* Header */}
-      <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="bg-white rounded-2xl border border-black/[0.08] p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-center justify-between gap-2 min-w-0 flex-1">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={td('backToStore')}
+              className="min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl border border-black/[0.08] bg-[#FAFAFB] hover:bg-[#F3F4F6] text-[#111827] flex items-center justify-center shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5 rtl:rotate-180" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <h1 className="font-display text-base sm:text-lg font-bold text-[#111827] truncate leading-tight">
+                {td('empDeskTitle')}
+              </h1>
+              <p className="text-[11px] text-[#6B7280] flex items-center gap-1.5 min-w-0 mt-0.5">
+                <span
+                  aria-hidden="true"
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    activeSession ? 'bg-[#16A34A]' : 'bg-[#9CA3AF]'
+                  }`}
+                />
+                <span className="truncate">
+                  {profile?.full_name || profile?.username} ·{' '}
+                  {activeSession
+                    ? td('empOnShiftClockedIn')
+                    : td('employeeOffShift')}
+                </span>
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={onBack}
-            aria-label={td('backToStore')}
-            className="min-h-[38px] min-w-[38px] rounded-xl hover:bg-[#F3F4F6] text-[#111827] flex items-center justify-center shrink-0"
+            onClick={() => void loadTabDependencies(activeTab, true)}
+            aria-label={td('refresh')}
+            className="sm:hidden min-h-[44px] min-w-[44px] rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-[#111827] flex items-center justify-center shrink-0 transition-colors"
           >
-            <ArrowLeft className="w-5 h-5 rtl:rotate-180" />
+            <RefreshCw
+              className={`w-4 h-4 ${
+                loading || loadingQueues ? 'animate-spin' : ''
+              }`}
+            />
           </button>
-          <div className="min-w-0">
-            <h1 className="font-display text-base sm:text-lg font-bold text-[#111827] truncate">
-              {td('empDeskTitle')}
-            </h1>
-            <p className="text-[11px] text-[#6B7280] truncate">
-              {profile?.full_name || profile?.username} ·{' '}
-              {activeSession
-                ? td('empOnShiftClockedIn')
-                : td('employeeOffShift')}
-            </p>
-          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {activeSession ? (
             <button
               type="button"
               disabled={clockBusy}
               onClick={() => void handleClockOut()}
-              className="min-h-[38px] px-3.5 rounded-xl bg-[#111827] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-[#111827] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap transition-colors tabular-nums"
             >
               {clockBusy ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : (
-                <Square className="w-3.5 h-3.5 fill-current" />
+                <Square className="w-3.5 h-3.5 fill-current shrink-0" />
               )}
               <span>
                 {td('empClockOutDuration', {
@@ -747,12 +786,12 @@ export function EmployeeDashboardPage({
               type="button"
               disabled={clockBusy}
               onClick={() => void handleClockIn()}
-              className="min-h-[38px] px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+              className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap transition-colors"
             >
               {clockBusy ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : (
-                <Play className="w-3.5 h-3.5 fill-current" />
+                <Play className="w-3.5 h-3.5 fill-current shrink-0" />
               )}
               <span>{td('employeeClockIn')}</span>
             </button>
@@ -762,13 +801,14 @@ export function EmployeeDashboardPage({
             type="button"
             onClick={() => void loadTabDependencies(activeTab, true)}
             aria-label={td('refresh')}
-            className="min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-[#374151] flex items-center justify-center"
+            className="hidden sm:inline-flex min-h-[40px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
           >
             <RefreshCw
-              className={`w-4 h-4 ${
+              className={`w-3.5 h-3.5 ${
                 loading || loadingQueues ? 'animate-spin' : ''
               }`}
             />
+            <span>{td('refresh')}</span>
           </button>
         </div>
       </div>
@@ -776,12 +816,12 @@ export function EmployeeDashboardPage({
       {(realtimeState === 'reconnecting' || realtimeState === 'offline') && (
         <div
           role="status"
-          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 flex items-center gap-2"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 flex items-center gap-2"
         >
           {realtimeState === 'offline' ? (
-            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <WifiOff className="w-4 h-4 shrink-0" />
           ) : (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
           )}
           <span>
             {realtimeState === 'offline'
@@ -800,43 +840,55 @@ export function EmployeeDashboardPage({
         </div>
       )}
 
-      {/* Horizontal Scrollable Section Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          const badgeText = formatBadgeCount(badgeCountByTab[tab.id] ?? 0);
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => selectTab(tab.id)}
-              className={`min-h-[38px] px-3 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 border transition-colors shrink-0 ${
-                active
-                  ? 'bg-[#D90429] text-white border-[#D90429]'
-                  : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-              {badgeText && (
-                <span
-                  className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums ${
+      {/* Grouped Horizontal Scrollable Section Tabs */}
+      <nav
+        aria-label={td('empDeskTitle')}
+        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+      >
+        {tabGroups.map((group, groupIdx) => (
+          <div
+            key={groupIdx}
+            className={`flex items-center gap-1.5 shrink-0 ${
+              groupIdx > 0 ? 'ps-2 ms-0.5 border-s border-black/[0.1]' : ''
+            }`}
+          >
+            {group.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              const badgeText = formatBadgeCount(badgeCountByTab[tab.id] ?? 0);
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => selectTab(tab.id)}
+                  className={`min-h-[40px] px-3 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 border transition-colors shrink-0 ${
                     active
-                      ? 'bg-white text-[#D90429]'
-                      : 'bg-[#D90429] text-white'
+                      ? 'bg-[#D90429] text-white border-[#D90429]'
+                      : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6] hover:text-[#111827]'
                   }`}
                 >
-                  {badgeText}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                  {badgeText && (
+                    <span
+                      className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums ${
+                        active
+                          ? 'bg-white text-[#D90429]'
+                          : 'bg-[#D90429] text-white'
+                      }`}
+                    >
+                      {badgeText}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
 
       {!permissionsLoaded && (
-        <div className="bg-white rounded-2xl border border-black/[0.06] p-8 text-center space-y-2">
+        <div className="bg-white rounded-2xl border border-black/[0.08] p-8 text-center space-y-2">
           <Loader2 className="w-6 h-6 text-[#D90429] animate-spin mx-auto" />
           <p className="text-xs text-[#6B7280]">
             {td('empVerifyingPerms')}
@@ -845,7 +897,7 @@ export function EmployeeDashboardPage({
       )}
 
       {permissionsLoaded && !isCurrentTabAuthorized && (
-        <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-3">
+        <div className="bg-white rounded-2xl border border-red-200 p-6 sm:p-8 text-center space-y-3">
           <ShieldAlert className="w-9 h-9 text-[#D90429] mx-auto" />
           <div className="space-y-1">
             <h2 className="font-display text-base font-bold text-[#111827]">
@@ -869,7 +921,7 @@ export function EmployeeDashboardPage({
             <button
               type="button"
               onClick={() => selectTab('notifications')}
-              className="min-h-[40px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors"
+              className="min-h-[44px] px-4 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold inline-flex items-center gap-2 transition-colors"
             >
               <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
               <span>{td('empBackToNotifCenter')}</span>
@@ -1004,32 +1056,32 @@ export function EmployeeDashboardPage({
       {activeTab === 'performance' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
-              <p className="text-[11px] text-[#6B7280] truncate">
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-3.5 min-w-0">
+              <p className="text-[11px] font-medium text-[#6B7280] truncate">
                 {td('empKpiCompletedToday')}
               </p>
               <p className="font-display text-xl font-extrabold text-[#16A34A] mt-1 tabular-nums">
                 {completedToday}
               </p>
             </div>
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
-              <p className="text-[11px] text-[#6B7280] truncate">
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-3.5 min-w-0">
+              <p className="text-[11px] font-medium text-[#6B7280] truncate">
                 {td('empKpiPendingAssigned')}
               </p>
               <p className="font-display text-xl font-extrabold text-[#111827] mt-1 tabular-nums">
                 {myPendingCount}
               </p>
             </div>
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
-              <p className="text-[11px] text-[#6B7280] truncate">
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-3.5 min-w-0">
+              <p className="text-[11px] font-medium text-[#6B7280] truncate">
                 {td('empKpiFailedRefunded')}
               </p>
               <p className="font-display text-xl font-extrabold text-[#D90429] mt-1 tabular-nums">
                 {myUnsuccessfulCount}
               </p>
             </div>
-            <div className="bg-white rounded-2xl border border-black/[0.06] p-3.5 min-w-0">
-              <p className="text-[11px] text-[#6B7280] truncate">
+            <div className="bg-white rounded-2xl border border-black/[0.08] p-3.5 min-w-0">
+              <p className="text-[11px] font-medium text-[#6B7280] truncate">
                 {td('empKpiRecordedHours')}
               </p>
               <p className="font-display text-xl font-extrabold text-[#111827] mt-1 tabular-nums">
@@ -1038,86 +1090,106 @@ export function EmployeeDashboardPage({
             </div>
           </div>
 
-          {/* Shift History */}
-          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
-            <h2 className="font-display text-sm font-bold text-[#111827]">
-              {td('empRecordedShiftsTitle')}
-            </h2>
-            {sessions.length === 0 ? (
-              <p className="text-xs text-[#6B7280]">
-                {td('empNoShiftsRecordedHint')}
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {sessions.slice(0, 15).map((s) => {
-                  const start = new Date(s.clock_in).getTime();
-                  const end = s.clock_out
-                    ? new Date(s.clock_out).getTime()
-                    : nowMs;
-                  return (
-                    <div
-                      key={s.id}
-                      className="flex flex-wrap items-center justify-between gap-2 text-xs rounded-xl bg-[#F9FAFB] border border-black/[0.05] px-3 py-2"
-                    >
-                      <div>
-                        <p className="font-semibold text-[#111827]">
-                          {new Date(s.clock_in).toLocaleDateString(locale)} ·{' '}
-                          {new Date(s.clock_in).toLocaleTimeString(locale, {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}{' '}
-                          –{' '}
-                          {s.clock_out
-                            ? new Date(s.clock_out).toLocaleTimeString(locale, {
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Shift History */}
+            <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden">
+              <div className="px-4 py-3 border-b border-black/[0.06]">
+                <h2 className="font-display text-sm font-bold text-[#111827]">
+                  {td('empRecordedShiftsTitle')}
+                </h2>
+              </div>
+              <div className="p-3.5 sm:p-4">
+                {sessions.length === 0 ? (
+                  <div className="rounded-xl bg-[#F9FAFB] border border-dashed border-black/[0.08] p-5 text-center text-xs text-[#6B7280]">
+                    {td('empNoShiftsRecordedHint')}
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {sessions.slice(0, 15).map((s) => {
+                      const start = new Date(s.clock_in).getTime();
+                      const end = s.clock_out
+                        ? new Date(s.clock_out).getTime()
+                        : nowMs;
+                      const isActive = !s.clock_out;
+                      return (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between gap-3 text-xs rounded-xl bg-[#FAFAFB] border border-black/[0.06] px-3 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#111827] truncate">
+                              {new Date(s.clock_in).toLocaleDateString(locale)}
+                            </p>
+                            <p className="text-[11px] text-[#6B7280] tabular-nums mt-0.5">
+                              {new Date(s.clock_in).toLocaleTimeString(locale, {
                                 hour: '2-digit',
                                 minute: '2-digit',
-                              })
-                            : td('empShiftActiveBadge')}
-                        </p>
-                      </div>
-                      <span className="font-mono font-bold text-[#111827]">
-                        {formatDurationMs(end - start)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Activity Log */}
-          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
-            <h2 className="font-display text-sm font-bold text-[#111827]">
-              {td('empMyActivityTitle')}
-            </h2>
-            {myEvents.length === 0 ? (
-              <p className="text-xs text-[#6B7280]">
-                {td('empNoOrderActionsYet')}
-              </p>
-            ) : (
-              <div className="space-y-1.5 max-h-64 overflow-y-auto">
-                {myEvents.slice(0, 30).map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5 border-b border-black/[0.05] last:border-0"
-                  >
-                    <span>
-                      <span
-                        dir="ltr"
-                        className="font-mono font-bold text-[#111827]"
-                      >
-                        {ev.order_id}
-                      </span>{' '}
-                      · {ev.action.replace(/_/g, ' ')}
-                      {ev.to_status ? ` (${ev.to_status})` : ''}
-                    </span>
-                    <span className="text-[11px] text-[#6B7280] shrink-0">
-                      {new Date(ev.created_at).toLocaleString(locale)}
-                    </span>
+                              })}{' '}
+                              –{' '}
+                              {s.clock_out
+                                ? new Date(s.clock_out).toLocaleTimeString(
+                                    locale,
+                                    {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    }
+                                  )
+                                : td('empShiftActiveBadge')}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-mono font-bold tabular-nums shrink-0 ${
+                              isActive ? 'text-[#16A34A]' : 'text-[#111827]'
+                            }`}
+                          >
+                            {formatDurationMs(end - start)}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))}
+                )}
               </div>
-            )}
+            </div>
+
+            {/* Activity Log */}
+            <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden">
+              <div className="px-4 py-3 border-b border-black/[0.06]">
+                <h2 className="font-display text-sm font-bold text-[#111827]">
+                  {td('empMyActivityTitle')}
+                </h2>
+              </div>
+              <div className="p-3.5 sm:p-4">
+                {myEvents.length === 0 ? (
+                  <div className="rounded-xl bg-[#F9FAFB] border border-dashed border-black/[0.08] p-5 text-center text-xs text-[#6B7280]">
+                    {td('empNoOrderActionsYet')}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-black/[0.05] max-h-72 overflow-y-auto">
+                    {myEvents.slice(0, 30).map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5 sm:gap-2 text-xs py-2 first:pt-0 last:pb-0"
+                      >
+                        <span className="min-w-0 break-words text-[#374151]">
+                          <span
+                            dir="ltr"
+                            className="font-mono font-bold text-[#111827]"
+                          >
+                            {ev.order_id}
+                          </span>{' '}
+                          · {ev.action.replace(/_/g, ' ')}
+                          {ev.to_status ? ` (${ev.to_status})` : ''}
+                        </span>
+                        <span className="text-[11px] text-[#6B7280] tabular-nums shrink-0">
+                          {new Date(ev.created_at).toLocaleString(locale)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

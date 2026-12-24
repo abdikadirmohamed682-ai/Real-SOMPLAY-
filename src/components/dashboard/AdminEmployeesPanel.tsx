@@ -224,7 +224,7 @@ export function AdminEmployeesPanel({
       {/* Create / Grant Employee Form */}
       <form
         onSubmit={(e) => void handleCreateEmployee(e)}
-        className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3.5"
+        className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3.5"
       >
         <div className="flex items-center gap-2">
           <UserPlus className="w-4 h-4 text-[#D90429]" />
@@ -287,7 +287,7 @@ export function AdminEmployeesPanel({
           {PERMISSION_LABELS.map((p) => (
             <label
               key={p.key}
-              className="min-h-[32px] inline-flex items-center gap-1.5 text-xs text-[#374151] cursor-pointer"
+              className="min-h-[40px] sm:min-h-[32px] inline-flex items-center gap-1.5 text-xs text-[#374151] cursor-pointer"
             >
               <input
                 type="checkbox"
@@ -319,7 +319,7 @@ export function AdminEmployeesPanel({
       {/* Employees List & Per-Employee Metrics */}
       <div className="space-y-2.5">
         {employees.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-black/[0.06] p-6 text-center text-xs text-[#6B7280]">
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-6 text-center text-xs text-[#6B7280]">
             {td('empMgmtNoRecordsYet')}
           </div>
         ) : (
@@ -358,7 +358,7 @@ export function AdminEmployeesPanel({
             return (
               <div
                 key={emp.id}
-                className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3"
+                className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -398,7 +398,7 @@ export function AdminEmployeesPanel({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleToggleActive(emp)}
-                        className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 ${
+                        className={`min-h-[40px] sm:min-h-[34px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                           emp.is_staff_active
                             ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
                             : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
@@ -421,7 +421,7 @@ export function AdminEmployeesPanel({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleRevoke(emp)}
-                        className="min-h-[34px] px-2.5 rounded-lg border border-red-200 bg-red-50 text-[#B91C1C] hover:bg-red-100 text-xs font-semibold inline-flex items-center gap-1"
+                        className="min-h-[40px] sm:min-h-[34px] px-3 rounded-xl border border-red-200 bg-red-50 text-[#B91C1C] hover:bg-red-100 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                       >
                         <UserMinus className="w-3.5 h-3.5" />
                         <span>Revoke</span>
@@ -470,7 +470,7 @@ export function AdminEmployeesPanel({
                     {PERMISSION_LABELS.map((p) => (
                       <label
                         key={p.key}
-                        className="min-h-[32px] inline-flex items-center gap-1.5 cursor-pointer"
+                        className="min-h-[40px] sm:min-h-[32px] inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <input
                           type="checkbox"

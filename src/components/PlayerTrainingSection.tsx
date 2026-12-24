@@ -73,8 +73,8 @@ const TrainingGalleryCard = memo(function TrainingGalleryCard({
   onSelect,
   onImageError,
 }: TrainingGalleryCardProps) {
-  // Prioritize visible viewport cards (0..3), keep near-fold cards eager (4..5), lazy-load farther down (6+)
-  const isViewportPriority = index < 4;
+  // Prioritize visible viewport cards (0..5 across 2 dense mobile rows), keep near-fold cards eager, lazy-load farther down
+  const isViewportPriority = index < 6;
   const isNearFold = index < PREDICTIVE_PRELOAD_COUNT;
   const imgRef = useRef<HTMLImageElement | null>(null);
 
@@ -142,9 +142,9 @@ const TrainingGalleryCard = memo(function TrainingGalleryCard({
           />
         </>
       ) : (
-        <div className="w-full h-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-1.5 text-[#9CA3AF] px-2">
-          <User className="w-9 h-9" />
-          <span className="text-[11px] font-medium text-[#6B7280] truncate max-w-full">
+        <div className="w-full h-full bg-[#F8F9FA] flex flex-col items-center justify-center gap-1 text-[#9CA3AF] px-1.5">
+          <User className="w-7 h-7 sm:w-8 sm:h-8" />
+          <span className="text-[10px] sm:text-[11px] font-medium text-[#6B7280] truncate max-w-full">
             {player.name}
           </span>
         </div>
@@ -508,8 +508,8 @@ export function PlayerTrainingSection({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-          {[0, 1, 2, 3].map((item) => (
+        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((item) => (
             <div
               key={item}
               className="w-full aspect-[3/4] rounded-none bg-[#F3F4F6] animate-pulse"
@@ -560,7 +560,7 @@ export function PlayerTrainingSection({
         )
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2">
             {players.map((player, index) => (
               <TrainingGalleryCard
                 key={player.id}
@@ -572,7 +572,7 @@ export function PlayerTrainingSection({
               />
             ))}
             {loadingMore &&
-              [0, 1].map((skeletonIdx) => (
+              [0, 1, 2, 3].map((skeletonIdx) => (
                 <div
                   key={`skeleton-batch-${skeletonIdx}`}
                   aria-hidden="true"

@@ -542,7 +542,7 @@ export function AdminWebsiteEditorPanel({
           type="button"
           onClick={() => void handleReload()}
           disabled={reloading || saving}
-          className="min-h-[34px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 disabled:opacity-50"
+          className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`}
@@ -1303,7 +1303,7 @@ export function AdminWebsiteEditorPanel({
                     type="button"
                     onClick={openWhatsappModal}
                     disabled={saving || reloading}
-                    className="min-h-[34px] px-3 rounded-lg border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
+                    className="min-h-[40px] sm:min-h-[34px] px-3 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
                   >
                     <Pencil className="w-3.5 h-3.5 text-[#D90429]" />
                     <span>{td('webWhatsappEditBtn')}</span>
@@ -1329,7 +1329,7 @@ export function AdminWebsiteEditorPanel({
           </div>
 
           {/* Wallet Receiving Details & Payment Configuration */}
-          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3">
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-display text-sm font-bold text-[#111827]">
@@ -1382,7 +1382,7 @@ export function AdminWebsiteEditorPanel({
                       })
                     }
                     placeholder={td('webWalletNamePlaceholder')}
-                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white text-base sm:text-xs font-semibold"
+                    className="sm:col-span-4 min-h-[42px] sm:min-h-[38px] px-3 rounded-lg border border-black/[0.1] bg-white text-base sm:text-xs font-semibold"
                   />
                   <input
                     type="text"
@@ -1399,9 +1399,9 @@ export function AdminWebsiteEditorPanel({
                       })
                     }
                     placeholder={td('webWalletNumberPlaceholder')}
-                    className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-black/[0.1] bg-white font-mono text-base sm:text-xs"
+                    className="sm:col-span-4 min-h-[42px] sm:min-h-[38px] px-3 rounded-lg border border-black/[0.1] bg-white font-mono text-base sm:text-xs"
                   />
-                  <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs font-medium text-[#374151]">
+                  <label className="sm:col-span-2 min-h-[36px] inline-flex items-center gap-2 text-xs font-medium text-[#374151] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={w.enabled}
@@ -1516,7 +1516,7 @@ export function AdminWebsiteEditorPanel({
                     type="button"
                     disabled={uploadingQr || saving}
                     onClick={() => qrFileRef.current?.click()}
-                    className="min-h-[34px] px-3 rounded-lg border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50"
+                    className="min-h-[40px] sm:min-h-[34px] px-3 rounded-xl border border-black/[0.12] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
                   >
                     {uploadingQr ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D90429]" />
@@ -1538,7 +1538,7 @@ export function AdminWebsiteEditorPanel({
                         type="button"
                         disabled={uploadingQr || saving}
                         onClick={() => setConfirmingQrRemove(true)}
-                        className="min-h-[34px] px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] disabled:opacity-50"
+                        className="min-h-[40px] sm:min-h-[34px] px-3 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-[#B91C1C] disabled:opacity-50 transition-colors"
                       >
                         {td('webQrRemoveBtn')}
                       </button>
@@ -1555,14 +1555,14 @@ export function AdminWebsiteEditorPanel({
                     <button
                       type="button"
                       onClick={() => setConfirmingQrRemove(false)}
-                      className="min-h-[28px] px-2.5 rounded-md border border-black/[0.12] bg-white text-[#374151] font-semibold"
+                      className="min-h-[36px] sm:min-h-[30px] px-3 rounded-lg border border-black/[0.12] bg-white text-[#374151] font-semibold"
                     >
                       {td('cancel')}
                     </button>
                     <button
                       type="button"
                       onClick={handleConfirmRemoveQrImage}
-                      className="min-h-[28px] px-2.5 rounded-md bg-[#D90429] text-white font-semibold"
+                      className="min-h-[36px] sm:min-h-[30px] px-3 rounded-lg bg-[#D90429] text-white font-semibold"
                     >
                       {td('webQrConfirmRemoveBtn')}
                     </button>

@@ -689,12 +689,33 @@ function getOrCreateVisitorKey(): string {
   }
 }
 
+function getMogadishuDateKey(date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Mogadishu',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const year = parts.find((p) => p.type === 'year')?.value;
+    const month = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fallback to UTC+3 offset calculation if Intl timeZone is unavailable
+  }
+  const eatDate = new Date(date.getTime() + 3 * 60 * 60 * 1000);
+  return eatDate.toISOString().slice(0, 10);
+}
+
 export async function recordUniqueDailyVisit(): Promise<void> {
   if (!isSupabaseConfigured || !supabase) return;
   try {
-    const todayUtc = new Date().toISOString().slice(0, 10);
+    const todayMogadishu = getMogadishuDateKey();
     const lastRecorded = window.localStorage.getItem(VISITOR_DAY_STORAGE);
-    if (lastRecorded === todayUtc) return;
+    if (lastRecorded === todayMogadishu) return;
 
     const visitorKey = getOrCreateVisitorKey();
     if (!visitorKey) return;
@@ -703,7 +724,7 @@ export async function recordUniqueDailyVisit(): Promise<void> {
       p_visitor_key: visitorKey,
     });
     if (!error) {
-      window.localStorage.setItem(VISITOR_DAY_STORAGE, todayUtc);
+      window.localStorage.setItem(VISITOR_DAY_STORAGE, todayMogadishu);
     }
   } catch {
     // Silent non-blocking analytics call

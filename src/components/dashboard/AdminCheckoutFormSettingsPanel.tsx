@@ -295,7 +295,7 @@ export function AdminCheckoutFormSettingsPanel({
           type="button"
           onClick={() => void handleReload()}
           disabled={reloading || saving}
-          className="min-h-[34px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 disabled:opacity-50"
+          className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
         >
           <RefreshCw
             className={`w-3.5 h-3.5 ${reloading ? 'animate-spin' : ''}`}
@@ -327,7 +327,7 @@ export function AdminCheckoutFormSettingsPanel({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Left: Field Label, Placeholder & Order Configuration */}
         <div className="xl:col-span-7 space-y-4">
-          <div className="bg-white rounded-2xl border border-black/[0.06] p-4 flex items-start gap-2.5">
+          <div className="bg-white rounded-2xl border border-black/[0.08] p-4 flex items-start gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-red-50 text-[#D90429] flex items-center justify-center shrink-0">
               <Lock className="w-4 h-4" />
             </div>
@@ -354,7 +354,7 @@ export function AdminCheckoutFormSettingsPanel({
               return (
                 <div
                   key={field.key}
-                  className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-3.5"
+                  className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3.5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -391,7 +391,7 @@ export function AdminCheckoutFormSettingsPanel({
                         onClick={() => moveField(index, -1)}
                         aria-label={`Move ${displayTitle} up`}
                         title="Move up"
-                        className="min-h-[32px] min-w-[32px] rounded-lg border border-black/[0.08] bg-white hover:bg-[#F3F4F6] flex items-center justify-center text-[#374151] disabled:opacity-35"
+                        className="min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] rounded-lg border border-black/[0.08] bg-white hover:bg-[#F3F4F6] flex items-center justify-center text-[#374151] disabled:opacity-35 transition-colors"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
                       </button>
@@ -401,7 +401,7 @@ export function AdminCheckoutFormSettingsPanel({
                         onClick={() => moveField(index, 1)}
                         aria-label={`Move ${displayTitle} down`}
                         title="Move down"
-                        className="min-h-[32px] min-w-[32px] rounded-lg border border-black/[0.08] bg-white hover:bg-[#F3F4F6] flex items-center justify-center text-[#374151] disabled:opacity-35"
+                        className="min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] rounded-lg border border-black/[0.08] bg-white hover:bg-[#F3F4F6] flex items-center justify-center text-[#374151] disabled:opacity-35 transition-colors"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
                       </button>

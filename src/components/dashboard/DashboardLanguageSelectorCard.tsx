@@ -14,7 +14,7 @@ export function DashboardLanguageSelectorCard({
   return (
     <section
       dir={dir}
-      className="bg-white rounded-2xl border border-black/[0.06] p-4 sm:p-5 space-y-4"
+      className="bg-white rounded-2xl border border-black/[0.08] p-4 sm:p-5 space-y-4"
     >
       <div className="flex items-start gap-3">
         <div className="w-10 h-10 rounded-xl bg-[#D90429]/10 text-[#D90429] flex items-center justify-center shrink-0">

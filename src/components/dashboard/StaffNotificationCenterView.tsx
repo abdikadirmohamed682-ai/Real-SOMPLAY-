@@ -125,13 +125,13 @@ export function StaffNotificationCenterView({
   return (
     <div className="space-y-4">
       {/* Header Bar */}
-      <div className="bg-white rounded-2xl border border-black/[0.06] p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white rounded-2xl border border-black/[0.08] p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-[#D90429]/10 text-[#D90429] flex items-center justify-center shrink-0">
             <Inbox className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h2 className="font-display text-base font-extrabold text-[#111827] truncate">
+            <h2 className="font-display text-sm sm:text-base font-extrabold text-[#111827] truncate">
               {mode === 'admin' ? td('notifHeaderAdmin') : td('notifHeaderStaff')}
             </h2>
             <p className="text-xs text-[#6B7280]">{headerSubtitle}</p>
@@ -143,7 +143,7 @@ export function StaffNotificationCenterView({
             <button
               type="button"
               onClick={onMarkAllRead}
-              className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] sm:min-h-[36px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center gap-1.5 transition-colors"
             >
               <CheckCheck className="w-3.5 h-3.5 text-[#D90429]" />
               <span>{td('notifMarkAllReadLower')}</span>
@@ -152,7 +152,7 @@ export function StaffNotificationCenterView({
           <button
             type="button"
             onClick={onOpenSecondaryOverview}
-            className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[40px] sm:min-h-[36px] px-3 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 transition-colors"
           >
             <LayoutDashboard className="w-3.5 h-3.5" />
             <span>
@@ -177,7 +177,7 @@ export function StaffNotificationCenterView({
                 key={domain}
                 type="button"
                 onClick={() => onOpenDomain(domain)}
-                className="bg-white rounded-2xl border border-black/[0.06] hover:border-[#D90429]/40 hover:bg-[#FAFAFB] p-3 text-start transition-colors flex items-center justify-between gap-2 min-w-0"
+                className="bg-white rounded-2xl border border-black/[0.08] hover:border-[#D90429]/40 hover:bg-[#FAFAFB] p-3 text-start transition-colors flex items-center justify-between gap-2 min-w-0"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[#6B7280]">
@@ -206,7 +206,7 @@ export function StaffNotificationCenterView({
       )}
 
       {/* Unified Operational Notifications List */}
-      <div className="bg-white rounded-2xl border border-black/[0.06] overflow-hidden">
+      <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden">
         <div className="px-4 py-3 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-bold text-[#111827]">
             {td('notifOperationalListTitle', { count: notifications.length })}

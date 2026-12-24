@@ -516,15 +516,15 @@ export function CoinsPacksSection({
       )}
 
       {loading ? (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           {[0, 1, 2].map((sectionIdx) => (
-            <div key={sectionIdx} className="space-y-2">
+            <div key={sectionIdx} className="space-y-1.5">
               <div className="h-4 w-24 rounded-md bg-black/[0.06] animate-pulse" />
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {[0, 1].map((cardIdx) => (
+              <div className="grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5">
+                {[0, 1, 2, 3].map((cardIdx) => (
                   <div
                     key={cardIdx}
-                    className="h-36 rounded-xl bg-[#F8F9FA] border border-black/[0.06] animate-pulse"
+                    className="h-40 sm:h-44 rounded-xl bg-[#F8F9FA] border border-black/[0.06] animate-pulse"
                   />
                 ))}
               </div>
@@ -547,16 +547,16 @@ export function CoinsPacksSection({
         </div>
       ) : (
         <div
-          className={`space-y-4 ${
+          className={`space-y-3.5 ${
             activeOrder && !isAnyOrderModalOpen ? 'pb-16 md:pb-14' : 'pb-2'
           }`}
         >
           {/* 1. Discount Section */}
-          <section className="space-y-2">
+          <section className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Tag className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
-                <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
+                <h2 className="font-display text-[14.5px] sm:text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
                   {webCopy.discount_heading || 'Discount'}
                 </h2>
               </div>
@@ -572,11 +572,11 @@ export function CoinsPacksSection({
             </div>
 
             {discountProducts.length === 0 ? (
-              <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-4 text-center text-xs text-[#6B7280]">
+              <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-3.5 text-center text-xs text-[#6B7280]">
                 {webCopy.discount_empty_text || t('storeDiscountEmpty')}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5">
                 {discountProducts.map((product) => (
                   <StoreProductCard
                     key={product.id}
@@ -589,11 +589,11 @@ export function CoinsPacksSection({
           </section>
 
           {/* 2. Coins Section */}
-          <section className="space-y-2">
+          <section className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Coins className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
-                <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
+                <h2 className="font-display text-[14.5px] sm:text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
                   {webCopy.coins_heading || 'Coins'}
                 </h2>
               </div>
@@ -609,11 +609,11 @@ export function CoinsPacksSection({
             </div>
 
             {coinProducts.length === 0 ? (
-              <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-4 text-center text-xs text-[#6B7280]">
+              <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-3.5 text-center text-xs text-[#6B7280]">
                 {webCopy.coins_empty_text || t('storeCoinsEmpty')}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5">
                 {coinProducts.map((product) => (
                   <StoreProductCard
                     key={product.id}
@@ -626,11 +626,11 @@ export function CoinsPacksSection({
           </section>
 
           {/* 3. Player Section */}
-          <section className="space-y-2">
+          <section className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <User className="w-4 h-4 text-[#D90429] shrink-0" strokeWidth={2.25} />
-                <h2 className="font-display text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
+                <h2 className="font-display text-[14.5px] sm:text-[15px] font-bold text-[#111827] tracking-[-0.01em]">
                   {webCopy.player_heading || 'Player'}
                 </h2>
               </div>
@@ -646,11 +646,11 @@ export function CoinsPacksSection({
             </div>
 
             {playerProducts.length === 0 ? (
-              <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-4 text-center text-xs text-[#6B7280]">
+              <div className="bg-[#FAFAFB] rounded-xl border border-black/[0.06] px-3 py-3.5 text-center text-xs text-[#6B7280]">
                 {webCopy.player_empty_text || t('storePlayerEmpty')}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 min-[360px]:grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-2.5">
                 {playerProducts.map((product) => (
                   <StoreProductCard
                     key={product.id}

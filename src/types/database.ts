@@ -218,7 +218,6 @@ export type TrainingCardCategory =
   | 'show_time'
   | 'legendary'
   | 'highlight'
-  | 'potw_trending'
   | 'featured'
   | 'standard';
 

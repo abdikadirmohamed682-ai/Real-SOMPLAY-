@@ -40,6 +40,16 @@ import { useAuth } from '../context/AuthContext';
 import { useDashboardI18n } from '../context/LanguageContext';
 import { useStaffNotifications } from '../context/StaffNotificationsContext';
 import {
+  getAdminAnalyticsSummary,
+  getAdminAnalyticsTimeseries,
+  getAdminCompletedCustomers,
+  toReadableAnalyticsError,
+  type AdminAnalyticsSummary,
+  type AdminAnalyticsTimeseries,
+  type AnalyticsRangeDays,
+  type CompletedCustomersPage,
+} from '../services/adminAnalytics';
+import {
   createCoalescedAsyncRunner,
   subscribeToRealtimeCatchUp,
 } from '../services/dashboardRealtime';
@@ -50,7 +60,8 @@ import {
   type AdminUrlSection,
   type ShippingUrlBucket,
 } from '../services/dashboardUrlState';
-import { getShippingOrderDetail } from '../services/shippingOrders';
+import { subscribeToPaymentSyncSignals } from '../services/paymentVerification';
+import { subscribeToShippingSyncSignals } from '../services/shippingOrders';
 import {
   formatBadgeCount,
   type StaffNotificationItem,
@@ -60,11 +71,12 @@ import {
   adminListEmployees,
   DEFAULT_SETTINGS_BUNDLE,
   getAdminStoreSettings,
-  getSiteVisitsForAdmin,
   listWorkSessions,
   subscribeToStaffWorkSessions,
   toReadableStoreSettingsError,
 } from '../services/storeManagement';
+import { subscribeToRefundSyncSignals } from '../services/staffRefunds';
+import { subscribeToStoreOrdersRealtime } from '../services/storeOrders';
 import {
   formatUsdPrice,
   getStoreProducts,
@@ -75,28 +87,23 @@ import { buildUnifiedOrderMetrics } from '../services/unifiedOrderMetrics';
 import { getVerificationFieldLabels } from '../lib/checkoutForm';
 import type {
   EmployeeAccount,
-  SiteVisitRecord,
   StaffWorkSession,
   StoreProduct,
   StoreSettingsBundle,
 } from '../types/database';
 
-function getShippingCustomerStamp(row: {
-  status: string;
-  email_verification_status: string;
-  active_code_round: number;
-  total_code_attempts_used: number;
-  queue_bucket: string;
-  correction_phase: string;
-}): string {
-  return [
-    row.status,
-    row.email_verification_status,
-    row.active_code_round,
-    row.total_code_attempts_used,
-    row.queue_bucket,
-    row.correction_phase,
-  ].join('|');
+const CUSTOMERS_PAGE_SIZE = 50;
+
+function formatMogadishuDate(iso: string, locale: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  try {
+    return parsed.toLocaleDateString([locale], {
+      timeZone: 'Africa/Mogadishu',
+    });
+  } catch {
+    return parsed.toLocaleDateString(locale);
+  }
 }
 
 export type AdminSection = AdminUrlSection;
@@ -117,36 +124,140 @@ export function AdminDashboardPage({
   const { user, isAdmin, profile } = useAuth();
   const { dir, locale, td } = useDashboardI18n('admin');
 
-  const sidebarItems: Array<{
-    id: AdminSection;
+  const sidebarGroups: Array<{
+    key: string;
     label: string;
-    icon: typeof LayoutDashboard;
+    items: Array<{
+      id: AdminSection;
+      label: string;
+      icon: typeof LayoutDashboard;
+    }>;
   }> = [
-    { id: 'notifications', label: td('adminSectionNotifications'), icon: Inbox },
-    { id: 'overview', label: td('adminSectionOverview'), icon: LayoutDashboard },
     {
-      id: 'payment_verification',
-      label: td('adminSidebarPaymentQueue'),
-      icon: ShieldCheck,
+      key: 'operations',
+      label: td('adminNavGroupOperations'),
+      items: [
+        {
+          id: 'notifications',
+          label: td('adminSectionNotifications'),
+          icon: Inbox,
+        },
+        {
+          id: 'payment_verification',
+          label: td('adminSidebarPaymentQueue'),
+          icon: ShieldCheck,
+        },
+        {
+          id: 'shipping_orders',
+          label: td('adminSidebarShippingQueue'),
+          icon: Truck,
+        },
+        {
+          id: 'refund_requests',
+          label: td('adminSectionRefunds'),
+          icon: RotateCcw,
+        },
+        {
+          id: 'support_tickets',
+          label: td('adminSectionSupport'),
+          icon: MessageSquare,
+        },
+        {
+          id: 'orders',
+          label: td('adminSectionOrdersLegacy'),
+          icon: ShoppingBag,
+        },
+      ],
     },
-    { id: 'shipping_orders', label: td('adminSidebarShippingQueue'), icon: Truck },
-    { id: 'refund_requests', label: td('adminSectionRefunds'), icon: RotateCcw },
-    { id: 'support_tickets', label: td('adminSectionSupport'), icon: MessageSquare },
-    { id: 'orders', label: td('adminSectionOrdersLegacy'), icon: ShoppingBag },
-    { id: 'products', label: td('adminSidebarProducts'), icon: Package },
-    { id: 'add_product', label: td('adminSidebarAddProduct'), icon: Plus },
-    { id: 'customers', label: td('adminSectionCustomers'), icon: Users },
-    { id: 'employees', label: td('adminSectionEmployees'), icon: UserCheck },
-    { id: 'audit_logs', label: td('adminSidebarAuditLogs'), icon: History },
-    { id: 'analytics', label: td('adminSectionAnalytics'), icon: BarChart3 },
-    { id: 'website_editor', label: td('adminSectionWebsite'), icon: Globe },
     {
-      id: 'checkout_form',
-      label: td('adminSidebarCheckoutForm'),
-      icon: SlidersHorizontal,
+      key: 'insights',
+      label: td('adminNavGroupInsights'),
+      items: [
+        {
+          id: 'overview',
+          label: td('adminSectionOverview'),
+          icon: LayoutDashboard,
+        },
+        {
+          id: 'analytics',
+          label: td('adminSectionAnalytics'),
+          icon: BarChart3,
+        },
+        {
+          id: 'customers',
+          label: td('adminSectionCustomers'),
+          icon: Users,
+        },
+      ],
     },
-    { id: 'settings', label: td('adminSectionSettings'), icon: Settings },
+    {
+      key: 'catalog',
+      label: td('adminNavGroupCatalog'),
+      items: [
+        {
+          id: 'products',
+          label: td('adminSidebarProducts'),
+          icon: Package,
+        },
+        {
+          id: 'add_product',
+          label: td('adminSidebarAddProduct'),
+          icon: Plus,
+        },
+      ],
+    },
+    {
+      key: 'team',
+      label: td('adminNavGroupTeam'),
+      items: [
+        {
+          id: 'employees',
+          label: td('adminSectionEmployees'),
+          icon: UserCheck,
+        },
+        {
+          id: 'audit_logs',
+          label: td('adminSidebarAuditLogs'),
+          icon: History,
+        },
+      ],
+    },
+    {
+      key: 'system',
+      label: td('adminNavGroupSystem'),
+      items: [
+        {
+          id: 'website_editor',
+          label: td('adminSectionWebsite'),
+          icon: Globe,
+        },
+        {
+          id: 'checkout_form',
+          label: td('adminSidebarCheckoutForm'),
+          icon: SlidersHorizontal,
+        },
+        {
+          id: 'settings',
+          label: td('adminSectionSettings'),
+          icon: Settings,
+        },
+      ],
+    },
   ];
+  const sidebarItems = sidebarGroups.flatMap((g) => g.items);
+  const mobileQuickIds: AdminSection[] = [
+    'notifications',
+    'payment_verification',
+    'shipping_orders',
+    'refund_requests',
+    'overview',
+  ];
+  const mobileQuickItems = mobileQuickIds
+    .map((id) => sidebarItems.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const activeGroupLabel =
+    sidebarGroups.find((g) => g.items.some((i) => i.id === section))?.label ??
+    '';
   const {
     realtimeState,
     paymentRequests,
@@ -188,13 +299,36 @@ export function AdminDashboardPage({
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [shpCustomerInfoById, setShpCustomerInfoById] = useState<
-    Record<string, { email: string | null; playerId: string | null }>
-  >({});
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
   const [sessions, setSessions] = useState<StaffWorkSession[]>([]);
-  const [visits, setVisits] = useState<SiteVisitRecord[]>([]);
+  const [analyticsSummary, setAnalyticsSummary] =
+    useState<AdminAnalyticsSummary | null>(null);
+  const [analyticsTimeseries, setAnalyticsTimeseries] =
+    useState<AdminAnalyticsTimeseries | null>(null);
+  const [overviewTimeseries, setOverviewTimeseries] =
+    useState<AdminAnalyticsTimeseries | null>(null);
+  const [timeseriesDays, setTimeseriesDays] = useState<AnalyticsRangeDays>(7);
+  const [completedCustomersPage, setCompletedCustomersPage] =
+    useState<CompletedCustomersPage | null>(null);
+  const [customersOffset, setCustomersOffset] = useState(0);
+
+  const [analyticsLoading, setAnalyticsLoading] = useState({
+    summary: false,
+    overviewSeries: false,
+    analyticsSeries: false,
+    customers: false,
+  });
+  const [analyticsError, setAnalyticsError] = useState<{
+    summary: string | null;
+    timeseries: string | null;
+    customers: string | null;
+  }>({
+    summary: null,
+    timeseries: null,
+    customers: null,
+  });
+
   const [settings, setSettings] = useState<StoreSettingsBundle>(
     DEFAULT_SETTINGS_BUNDLE
   );
@@ -207,24 +341,34 @@ export function AdminDashboardPage({
     products: false,
     employees: false,
     sessions: false,
-    visits: false,
+    analyticsSummary: false,
+    overviewSeries: false,
+    analyticsSeries: false,
+    customers: false,
   });
   const loadedRef = useRef({
     products: false,
     employees: false,
     sessions: false,
-    visits: false,
+    analyticsSummary: false,
+    overviewSeries: false,
+    analyticsSeries: false,
+    customers: false,
     settings: false,
   });
-  const [loadingCustomerKeys, setLoadingCustomerKeys] = useState<Set<string>>(
-    () => new Set()
-  );
+  const loadedTimeseriesDaysRef = useRef<AnalyticsRangeDays | null>(null);
+  const loadedCustomersOffsetRef = useRef<number | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [addProductResetTrigger, setAddProductResetTrigger] = useState(0);
-  const shpCustomerStampByIdRef = useRef<Record<string, string>>({});
   const lastLaunchNonceRef = useRef(notificationCenterLaunchNonce);
+  const sectionRef = useRef(section);
+  sectionRef.current = section;
+  const timeseriesDaysRef = useRef(timeseriesDays);
+  timeseriesDaysRef.current = timeseriesDays;
+  const customersOffsetRef = useRef(customersOffset);
+  customersOffsetRef.current = customersOffset;
 
   const markLoaded = useCallback(
     (key: keyof typeof loadedFlags, value = true) => {
@@ -235,32 +379,6 @@ export function AdminDashboardPage({
     },
     []
   );
-
-  // Sync customer enrichment cache whenever shippingOrders changes
-  useEffect(() => {
-    const changedIds: string[] = [];
-    for (const r of shippingOrders) {
-      const prevStamp = shpCustomerStampByIdRef.current[r.id];
-      const nextStamp = getShippingCustomerStamp(r);
-      if (prevStamp && prevStamp !== nextStamp) {
-        changedIds.push(r.id);
-      }
-    }
-    if (changedIds.length > 0) {
-      setShpCustomerInfoById((prev) => {
-        let mutated = false;
-        const next = { ...prev };
-        for (const id of changedIds) {
-          if (id in next) {
-            delete next[id];
-            delete shpCustomerStampByIdRef.current[id];
-            mutated = true;
-          }
-        }
-        return mutated ? next : prev;
-      });
-    }
-  }, [shippingOrders]);
 
   const refreshProductsRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
@@ -292,14 +410,88 @@ export function AdminDashboardPage({
     }
   }, [user, isAdmin, markLoaded]);
 
-  const refreshVisitsRaw = useCallback(async () => {
+  const refreshAnalyticsSummaryRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
-    const rows = await getSiteVisitsForAdmin().catch(() => null);
-    if (rows) {
-      setVisits(rows);
-      markLoaded('visits', true);
+    setAnalyticsLoading((prev) => ({ ...prev, summary: true }));
+    try {
+      const data = await getAdminAnalyticsSummary();
+      setAnalyticsSummary(data);
+      setAnalyticsError((prev) => ({ ...prev, summary: null }));
+      markLoaded('analyticsSummary', true);
+    } catch (err) {
+      setAnalyticsError((prev) => ({
+        ...prev,
+        summary: toReadableAnalyticsError(err, td('adminAnalyticsErrLoad')),
+      }));
+    } finally {
+      setAnalyticsLoading((prev) => ({ ...prev, summary: false }));
     }
-  }, [user, isAdmin, markLoaded]);
+  }, [user, isAdmin, markLoaded, td]);
+
+  const refreshOverviewSeriesRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    setAnalyticsLoading((prev) => ({ ...prev, overviewSeries: true }));
+    try {
+      const data = await getAdminAnalyticsTimeseries({ days: 7 });
+      setOverviewTimeseries(data);
+      setAnalyticsError((prev) => ({ ...prev, timeseries: null }));
+      markLoaded('overviewSeries', true);
+    } catch (err) {
+      setAnalyticsError((prev) => ({
+        ...prev,
+        timeseries: toReadableAnalyticsError(err, td('adminAnalyticsErrLoad')),
+      }));
+    } finally {
+      setAnalyticsLoading((prev) => ({ ...prev, overviewSeries: false }));
+    }
+  }, [user, isAdmin, markLoaded, td]);
+
+  const refreshAnalyticsSeriesRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    const targetDays = timeseriesDaysRef.current;
+    setAnalyticsLoading((prev) => ({ ...prev, analyticsSeries: true }));
+    try {
+      const data = await getAdminAnalyticsTimeseries({ days: targetDays });
+      if (timeseriesDaysRef.current === targetDays) {
+        setAnalyticsTimeseries(data);
+        loadedTimeseriesDaysRef.current = targetDays;
+        setAnalyticsError((prev) => ({ ...prev, timeseries: null }));
+        markLoaded('analyticsSeries', true);
+      }
+    } catch (err) {
+      setAnalyticsError((prev) => ({
+        ...prev,
+        timeseries: toReadableAnalyticsError(err, td('adminAnalyticsErrLoad')),
+      }));
+    } finally {
+      setAnalyticsLoading((prev) => ({ ...prev, analyticsSeries: false }));
+    }
+  }, [user, isAdmin, markLoaded, td]);
+
+  const refreshCustomersRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    const targetOffset = customersOffsetRef.current;
+    setAnalyticsLoading((prev) => ({ ...prev, customers: true }));
+    try {
+      const data = await getAdminCompletedCustomers({
+        limit: CUSTOMERS_PAGE_SIZE,
+        offset: targetOffset,
+      });
+      if (customersOffsetRef.current === targetOffset) {
+        setCompletedCustomersPage(data);
+        loadedCustomersOffsetRef.current = targetOffset;
+        setAnalyticsError((prev) => ({ ...prev, customers: null }));
+        markLoaded('customers', true);
+      }
+    } catch (err) {
+      setAnalyticsError((prev) => ({
+        ...prev,
+        customers: toReadableAnalyticsError(err, td('adminAnalyticsErrLoad')),
+      }));
+    } finally {
+      setAnalyticsLoading((prev) => ({ ...prev, customers: false }));
+    }
+  }, [user, isAdmin, markLoaded, td]);
 
   const refreshSettingsRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
@@ -315,7 +507,10 @@ export function AdminDashboardPage({
     products: ReturnType<typeof createCoalescedAsyncRunner>;
     employees: ReturnType<typeof createCoalescedAsyncRunner>;
     sessions: ReturnType<typeof createCoalescedAsyncRunner>;
-    visits: ReturnType<typeof createCoalescedAsyncRunner>;
+    analyticsSummary: ReturnType<typeof createCoalescedAsyncRunner>;
+    overviewSeries: ReturnType<typeof createCoalescedAsyncRunner>;
+    analyticsSeries: ReturnType<typeof createCoalescedAsyncRunner>;
+    customers: ReturnType<typeof createCoalescedAsyncRunner>;
     settings: ReturnType<typeof createCoalescedAsyncRunner>;
   } | null>(null);
 
@@ -323,14 +518,20 @@ export function AdminDashboardPage({
     refreshProductsRaw,
     refreshEmployeesRaw,
     refreshSessionsRaw,
-    refreshVisitsRaw,
+    refreshAnalyticsSummaryRaw,
+    refreshOverviewSeriesRaw,
+    refreshAnalyticsSeriesRaw,
+    refreshCustomersRaw,
     refreshSettingsRaw,
   });
   latestRawRef.current = {
     refreshProductsRaw,
     refreshEmployeesRaw,
     refreshSessionsRaw,
-    refreshVisitsRaw,
+    refreshAnalyticsSummaryRaw,
+    refreshOverviewSeriesRaw,
+    refreshAnalyticsSeriesRaw,
+    refreshCustomersRaw,
     refreshSettingsRaw,
   };
 
@@ -345,8 +546,17 @@ export function AdminDashboardPage({
       sessions: createCoalescedAsyncRunner(() =>
         latestRawRef.current.refreshSessionsRaw()
       ),
-      visits: createCoalescedAsyncRunner(() =>
-        latestRawRef.current.refreshVisitsRaw()
+      analyticsSummary: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshAnalyticsSummaryRaw()
+      ),
+      overviewSeries: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshOverviewSeriesRaw()
+      ),
+      analyticsSeries: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshAnalyticsSeriesRaw()
+      ),
+      customers: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshCustomersRaw()
       ),
       settings: createCoalescedAsyncRunner(() =>
         latestRawRef.current.refreshSettingsRaw()
@@ -380,10 +590,28 @@ export function AdminDashboardPage({
       latestRawRef.current.refreshSessionsRaw(),
     []
   );
-  const refreshVisits = useCallback(
+  const refreshAnalyticsSummary = useCallback(
     () =>
-      refreshRunnersRef.current?.visits.trigger() ??
-      latestRawRef.current.refreshVisitsRaw(),
+      refreshRunnersRef.current?.analyticsSummary.trigger() ??
+      latestRawRef.current.refreshAnalyticsSummaryRaw(),
+    []
+  );
+  const refreshOverviewSeries = useCallback(
+    () =>
+      refreshRunnersRef.current?.overviewSeries.trigger() ??
+      latestRawRef.current.refreshOverviewSeriesRaw(),
+    []
+  );
+  const refreshAnalyticsSeries = useCallback(
+    () =>
+      refreshRunnersRef.current?.analyticsSeries.trigger() ??
+      latestRawRef.current.refreshAnalyticsSeriesRaw(),
+    []
+  );
+  const refreshCustomers = useCallback(
+    () =>
+      refreshRunnersRef.current?.customers.trigger() ??
+      latestRawRef.current.refreshCustomersRaw(),
     []
   );
   const refreshSettings = useCallback(
@@ -400,8 +628,11 @@ export function AdminDashboardPage({
         return;
       }
 
-      const needsVisits =
+      const needsAnalyticsSummary =
         targetSection === 'overview' || targetSection === 'analytics';
+      const needsOverviewSeries = targetSection === 'overview';
+      const needsAnalyticsSeries = targetSection === 'analytics';
+      const needsCustomers = targetSection === 'customers';
       const needsEmployees =
         targetSection === 'payment_verification' ||
         targetSection === 'shipping_orders' ||
@@ -419,8 +650,22 @@ export function AdminDashboardPage({
         targetSection === 'checkout_form' ||
         targetSection === 'settings';
 
-      const fetchVisits =
-        needsVisits && (forceReload || !loadedRef.current.visits);
+      const fetchAnalyticsSummary =
+        needsAnalyticsSummary &&
+        (forceReload || !loadedRef.current.analyticsSummary);
+      const fetchOverviewSeries =
+        needsOverviewSeries &&
+        (forceReload || !loadedRef.current.overviewSeries);
+      const fetchAnalyticsSeries =
+        needsAnalyticsSeries &&
+        (forceReload ||
+          !loadedRef.current.analyticsSeries ||
+          loadedTimeseriesDaysRef.current !== timeseriesDaysRef.current);
+      const fetchCustomers =
+        needsCustomers &&
+        (forceReload ||
+          !loadedRef.current.customers ||
+          loadedCustomersOffsetRef.current !== customersOffsetRef.current);
       const fetchEmployees =
         needsEmployees && (forceReload || !loadedRef.current.employees);
       const fetchSessions =
@@ -444,7 +689,10 @@ export function AdminDashboardPage({
           targetSection === 'orders');
 
       if (
-        !fetchVisits &&
+        !fetchAnalyticsSummary &&
+        !fetchOverviewSeries &&
+        !fetchAnalyticsSeries &&
+        !fetchCustomers &&
         !fetchEmployees &&
         !fetchSessions &&
         !fetchProducts &&
@@ -459,43 +707,40 @@ export function AdminDashboardPage({
       setError(null);
 
       try {
-        const [
-          ,
-          productsData,
-          employeesData,
-          sessionsData,
-          visitsData,
-          settingsData,
-        ] = await Promise.all([
-          shouldRefreshQueues
-            ? refreshAllAuthorizedQueues(true)
-            : Promise.resolve(),
-          fetchProducts
-            ? getStoreProducts({
-                includeInactive: true,
-                force: forceReload,
-              })
-            : Promise.resolve(null),
-          fetchEmployees
-            ? adminListEmployees().catch(() => [] as EmployeeAccount[])
-            : Promise.resolve(null),
-          fetchSessions
-            ? listWorkSessions().catch(() => [] as StaffWorkSession[])
-            : Promise.resolve(null),
-          fetchVisits
-            ? getSiteVisitsForAdmin().catch(() => [] as SiteVisitRecord[])
-            : Promise.resolve(null),
-          fetchSettings
-            ? getAdminStoreSettings().catch((err) => {
-                throw new Error(
-                  toReadableStoreSettingsError(
-                    err,
-                    td('adminErrLoadSettings')
-                  )
-                );
-              })
-            : Promise.resolve(null),
-        ]);
+        const [, productsData, employeesData, sessionsData, settingsData] =
+          await Promise.all([
+            shouldRefreshQueues
+              ? refreshAllAuthorizedQueues(true)
+              : Promise.resolve(),
+            fetchProducts
+              ? getStoreProducts({
+                  includeInactive: true,
+                  force: forceReload,
+                })
+              : Promise.resolve(null),
+            fetchEmployees
+              ? adminListEmployees().catch(() => [] as EmployeeAccount[])
+              : Promise.resolve(null),
+            fetchSessions
+              ? listWorkSessions().catch(() => [] as StaffWorkSession[])
+              : Promise.resolve(null),
+            fetchSettings
+              ? getAdminStoreSettings().catch((err) => {
+                  throw new Error(
+                    toReadableStoreSettingsError(
+                      err,
+                      td('adminErrLoadSettings')
+                    )
+                  );
+                })
+              : Promise.resolve(null),
+            fetchAnalyticsSummary
+              ? refreshAnalyticsSummary()
+              : Promise.resolve(),
+            fetchOverviewSeries ? refreshOverviewSeries() : Promise.resolve(),
+            fetchAnalyticsSeries ? refreshAnalyticsSeries() : Promise.resolve(),
+            fetchCustomers ? refreshCustomers() : Promise.resolve(),
+          ]);
 
         if (productsData) {
           setProducts(productsData);
@@ -509,24 +754,28 @@ export function AdminDashboardPage({
           setSessions(sessionsData);
           markLoaded('sessions', true);
         }
-        if (visitsData) {
-          setVisits(visitsData);
-          markLoaded('visits', true);
-        }
         if (settingsData) {
           setSettings(settingsData);
           loadedRef.current.settings = true;
           setSettingsLoaded(true);
         }
       } catch (err) {
-        setError(
-          toReadableStoreError(err, td('adminErrLoadDashboard'))
-        );
+        setError(toReadableStoreError(err, td('adminErrLoadDashboard')));
       } finally {
         setLoading(false);
       }
     },
-    [user, isAdmin, markLoaded, refreshAllAuthorizedQueues, td]
+    [
+      user,
+      isAdmin,
+      markLoaded,
+      refreshAllAuthorizedQueues,
+      refreshAnalyticsSummary,
+      refreshOverviewSeries,
+      refreshAnalyticsSeries,
+      refreshCustomers,
+      td,
+    ]
   );
 
   useEffect(() => {
@@ -534,21 +783,48 @@ export function AdminDashboardPage({
       products: false,
       employees: false,
       sessions: false,
-      visits: false,
+      analyticsSummary: false,
+      overviewSeries: false,
+      analyticsSeries: false,
+      customers: false,
       settings: false,
     };
+    loadedTimeseriesDaysRef.current = null;
+    loadedCustomersOffsetRef.current = null;
     setLoadedFlags({
       products: false,
       employees: false,
       sessions: false,
-      visits: false,
+      analyticsSummary: false,
+      overviewSeries: false,
+      analyticsSeries: false,
+      customers: false,
     });
+    setAnalyticsSummary(null);
+    setAnalyticsTimeseries(null);
+    setOverviewTimeseries(null);
+    setCompletedCustomersPage(null);
+    setAnalyticsError({ summary: null, timeseries: null, customers: null });
     setSettingsLoaded(false);
   }, [user?.id, isAdmin]);
 
   useEffect(() => {
     void loadSectionDependencies(section, false);
   }, [section, loadSectionDependencies]);
+
+  // Refetch Analytics time-series when user switches 7D / 30D / 90D
+  useEffect(() => {
+    if (!isAdmin || section !== 'analytics') return;
+    if (loadedTimeseriesDaysRef.current === timeseriesDays) return;
+    void refreshAnalyticsSeries();
+  }, [isAdmin, section, timeseriesDays, refreshAnalyticsSeries]);
+
+  // Refetch Completed Customers page when pagination offset changes
+  useEffect(() => {
+    if (!isAdmin || section !== 'customers') return;
+    if (loadedCustomersOffsetRef.current === customersOffset) return;
+    void refreshCustomers();
+  }, [isAdmin, section, customersOffset, refreshCustomers]);
 
   // Normalize initial dashboard URL on entry while preserving deep-linked section/record/bucket
   useEffect(() => {
@@ -596,6 +872,26 @@ export function AdminDashboardPage({
   useEffect(() => {
     if (!isAdmin) return;
 
+    let analyticsDebounceTimer: number | null = null;
+    const scheduleAnalyticsRefresh = () => {
+      if (analyticsDebounceTimer !== null) {
+        window.clearTimeout(analyticsDebounceTimer);
+      }
+      analyticsDebounceTimer = window.setTimeout(() => {
+        analyticsDebounceTimer = null;
+        const activeSection = sectionRef.current;
+        if (activeSection === 'overview') {
+          void refreshAnalyticsSummary();
+          void refreshOverviewSeries();
+        } else if (activeSection === 'analytics') {
+          void refreshAnalyticsSummary();
+          void refreshAnalyticsSeries();
+        } else if (activeSection === 'customers') {
+          void refreshCustomers();
+        }
+      }, 500);
+    };
+
     const unsubProducts = subscribeToStoreProducts(() => {
       if (!loadedRef.current.products) return;
       void refreshProducts();
@@ -604,18 +900,40 @@ export function AdminDashboardPage({
       if (!loadedRef.current.sessions) return;
       void refreshSessions();
     });
+    // Reuse existing shared order realtime channels to keep server-side analytics fresh
+    const unsubPayment = subscribeToPaymentSyncSignals(scheduleAnalyticsRefresh);
+    const unsubShipping = subscribeToShippingSyncSignals(scheduleAnalyticsRefresh);
+    const unsubRefund = subscribeToRefundSyncSignals(scheduleAnalyticsRefresh);
+    const unsubLegacy = subscribeToStoreOrdersRealtime(scheduleAnalyticsRefresh);
+
     const unsubCatchUp = subscribeToRealtimeCatchUp(() => {
       const loaded = loadedRef.current;
+      const activeSection = sectionRef.current;
       if (loaded.products) void refreshProducts();
       if (loaded.employees) void refreshEmployees();
       if (loaded.sessions) void refreshSessions();
-      if (loaded.visits) void refreshVisits();
       if (loaded.settings) void refreshSettings();
+      if (activeSection === 'overview') {
+        void refreshAnalyticsSummary();
+        void refreshOverviewSeries();
+      } else if (activeSection === 'analytics') {
+        void refreshAnalyticsSummary();
+        void refreshAnalyticsSeries();
+      } else if (activeSection === 'customers') {
+        void refreshCustomers();
+      }
     });
 
     return () => {
+      if (analyticsDebounceTimer !== null) {
+        window.clearTimeout(analyticsDebounceTimer);
+      }
       unsubProducts();
       unsubWorkSessions();
+      unsubPayment();
+      unsubShipping();
+      unsubRefund();
+      unsubLegacy();
       unsubCatchUp();
     };
   }, [
@@ -623,29 +941,40 @@ export function AdminDashboardPage({
     refreshProducts,
     refreshEmployees,
     refreshSessions,
-    refreshVisits,
     refreshSettings,
+    refreshAnalyticsSummary,
+    refreshOverviewSeries,
+    refreshAnalyticsSeries,
+    refreshCustomers,
   ]);
 
   // Lightweight visible-tab sync strictly for tables excluded from supabase_realtime in existing DB schema
   // (site_visits, profiles, store_settings)
   useEffect(() => {
     if (!isAdmin) return;
-    const needsVisitsPoll = section === 'overview' || section === 'analytics';
+    const needsAnalyticsPoll = section === 'overview' || section === 'analytics';
     const needsEmployeesPoll = section === 'employees';
     const needsSettingsPoll =
       section === 'website_editor' ||
       section === 'checkout_form' ||
       section === 'settings';
 
-    if (!needsVisitsPoll && !needsEmployeesPoll && !needsSettingsPoll) {
+    if (!needsAnalyticsPoll && !needsEmployeesPoll && !needsSettingsPoll) {
       return;
     }
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      if (needsVisitsPoll && loadedRef.current.visits) {
-        void refreshVisits();
+      if (needsAnalyticsPoll) {
+        if (loadedRef.current.analyticsSummary) {
+          void refreshAnalyticsSummary();
+        }
+        if (section === 'overview' && loadedRef.current.overviewSeries) {
+          void refreshOverviewSeries();
+        }
+        if (section === 'analytics' && loadedRef.current.analyticsSeries) {
+          void refreshAnalyticsSeries();
+        }
       }
       if (needsEmployeesPoll && loadedRef.current.employees) {
         void refreshEmployees();
@@ -656,8 +985,17 @@ export function AdminDashboardPage({
     }, 20_000);
 
     return () => window.clearInterval(intervalId);
-  }, [isAdmin, section, refreshVisits, refreshEmployees, refreshSettings]);
+  }, [
+    isAdmin,
+    section,
+    refreshAnalyticsSummary,
+    refreshOverviewSeries,
+    refreshAnalyticsSeries,
+    refreshEmployees,
+    refreshSettings,
+  ]);
 
+  // Kept solely for AdminEmployeesPanel (operational staff performance)
   const unifiedOrders = useMemo(
     () =>
       buildUnifiedOrderMetrics({
@@ -669,197 +1007,23 @@ export function AdminDashboardPage({
     [paymentRequests, shippingOrders, refundRequests, orders]
   );
 
-  const handleLoadCustomerDetail = useCallback(
-    async (customerKey: string, shippingOrderIds: string[]) => {
-      const missingIds = shippingOrderIds.filter(
-        (id) => !(id in shpCustomerInfoById)
-      );
-      if (missingIds.length === 0) return;
+  const isAnalyticsBusy =
+    analyticsLoading.summary ||
+    analyticsLoading.overviewSeries ||
+    analyticsLoading.analyticsSeries ||
+    analyticsLoading.customers;
 
-      setLoadingCustomerKeys((prev) => {
-        const next = new Set(prev);
-        next.add(customerKey);
-        return next;
-      });
-
-      try {
-        const results = await Promise.all(
-          missingIds.map(async (shpId) => {
-            const detail = await getShippingOrderDetail(shpId).catch(
-              () => null
-            );
-            return {
-              shpId,
-              email: detail?.shipping_order.customer_email ?? null,
-              playerId: detail?.shipping_order.player_id ?? null,
-              stamp: detail ? getShippingCustomerStamp(detail.shipping_order) : '',
-            };
-          })
-        );
-        setShpCustomerInfoById((prev) => {
-          const next = { ...prev };
-          for (const r of results) {
-            next[r.shpId] = { email: r.email, playerId: r.playerId };
-            if (r.stamp) {
-              shpCustomerStampByIdRef.current[r.shpId] = r.stamp;
-            }
-          }
-          return next;
-        });
-      } finally {
-        setLoadingCustomerKeys((prev) => {
-          const next = new Set(prev);
-          next.delete(customerKey);
-          return next;
-        });
-      }
-    },
-    [shpCustomerInfoById]
-  );
-
-  // Computed Analytics Metrics (Unified canonical PRQ/SHP/Refund + deduplicated legacy archive)
-  const metrics = useMemo(() => {
-    const todayIso = new Date().toISOString().slice(0, 10);
-
-    const visitorsToday = visits.filter((v) => v.visit_date === todayIso).length;
-    const totalVisitors = new Set(visits.map((v) => v.visitor_key)).size;
-
-    const completedOrdersList = unifiedOrders.filter(
-      (o) => o.bucket === 'completed'
-    );
-    const uniqueCustomersSet = new Set(
-      completedOrdersList.map((o) => {
-        const enriched = o.shipping_order_id
-          ? shpCustomerInfoById[o.shipping_order_id]
-          : undefined;
-        const email = o.customer_email ?? enriched?.email ?? null;
-        return o.customer_user_id
-          ? `u:${o.customer_user_id}`
-          : email
-            ? `e:${email.toLowerCase()}`
-            : `p:${o.sender_phone}`;
-      })
-    );
-
-    const todaysOrders = unifiedOrders.filter(
-      (o) => o.created_at.slice(0, 10) === todayIso
-    ).length;
-    const totalOrders = unifiedOrders.length;
-    const completedOrders = completedOrdersList.length;
-    const pendingOrders = unifiedOrders.filter(
-      (o) => o.bucket === 'pending'
-    ).length;
-    const refundRequestedOrders = unifiedOrders.filter(
-      (o) => o.bucket === 'refund_requested'
-    ).length;
-    const refundedOrders = unifiedOrders.filter(
-      (o) => o.bucket === 'refund_completed'
-    ).length;
-    const failedOrders = unifiedOrders.filter(
-      (o) => o.bucket === 'failed' || o.bucket === 'cancelled'
-    ).length;
-
-    const todaysRevenue = completedOrdersList
-      .filter(
-        (o) => (o.completed_at ?? o.created_at).slice(0, 10) === todayIso
-      )
-      .reduce((sum, o) => sum + o.expected_price, 0);
-    const totalRevenue = completedOrdersList.reduce(
-      (sum, o) => sum + o.expected_price,
-      0
-    );
-
-    return {
-      visitorsToday,
-      totalVisitors,
-      totalCustomers: uniqueCustomersSet.size,
-      todaysOrders,
-      totalOrders,
-      completedOrders,
-      pendingOrders,
-      refundRequestedOrders,
-      refundedOrders,
-      failedOrders,
-      todaysRevenue,
-      totalRevenue,
-    };
-  }, [unifiedOrders, shpCustomerInfoById, visits]);
-
-  // Distinct Customers Derived Exclusively from Completed Purchases
-  const completedCustomers = useMemo(() => {
-    const grouped = new Map<
-      string,
-      {
-        key: string;
-        email: string;
-        phone: string;
-        playerId: string;
-        ordersCount: number;
-        totalSpent: number;
-        lastOrderAt: string;
-        missingShpIds: string[];
-      }
-    >();
-
-    for (const order of unifiedOrders) {
-      if (order.bucket !== 'completed') continue;
-      const enriched = order.shipping_order_id
-        ? shpCustomerInfoById[order.shipping_order_id]
-        : undefined;
-      const email = order.customer_email ?? enriched?.email ?? null;
-      const playerId = order.player_id ?? enriched?.playerId ?? null;
-      const needsEnrichment =
-        Boolean(order.shipping_order_id) &&
-        !(order.shipping_order_id! in shpCustomerInfoById) &&
-        (!email || !playerId);
-
-      const key = order.customer_user_id
-        ? `u:${order.customer_user_id}`
-        : email
-          ? `e:${email.toLowerCase()}`
-          : `p:${order.sender_phone}`;
-
-      const ts = order.completed_at ?? order.created_at;
-      const prev = grouped.get(key);
-      if (!prev) {
-        grouped.set(key, {
-          key,
-          email: email ?? '—',
-          phone: order.sender_phone,
-          playerId: playerId ?? '—',
-          ordersCount: 1,
-          totalSpent: order.expected_price,
-          lastOrderAt: ts,
-          missingShpIds:
-            needsEnrichment && order.shipping_order_id
-              ? [order.shipping_order_id]
-              : [],
-        });
-      } else {
-        prev.ordersCount += 1;
-        prev.totalSpent += order.expected_price;
-        if (email && prev.email === '—') {
-          prev.email = email;
-        }
-        if (playerId && prev.playerId === '—') {
-          prev.playerId = playerId;
-        }
-        if (
-          needsEnrichment &&
-          order.shipping_order_id &&
-          !prev.missingShpIds.includes(order.shipping_order_id)
-        ) {
-          prev.missingShpIds.push(order.shipping_order_id);
-        }
-        if (ts > prev.lastOrderAt) prev.lastOrderAt = ts;
-      }
-    }
-
-    return Array.from(grouped.values()).sort(
-      (a, b) =>
-        new Date(b.lastOrderAt).getTime() - new Date(a.lastOrderAt).getTime()
-    );
-  }, [unifiedOrders, shpCustomerInfoById]);
+  const customersTotal = completedCustomersPage?.identifiable_customers ?? 0;
+  const customersRows = completedCustomersPage?.customers ?? [];
+  const unknownIdentityCompletedOrders =
+    completedCustomersPage?.unknown_identity_completed_orders ??
+    analyticsSummary?.unknown_identity_completed_orders ??
+    0;
+  const customersFrom = customersRows.length > 0 ? customersOffset + 1 : 0;
+  const customersTo = customersOffset + customersRows.length;
+  const hasPrevCustomersPage = customersOffset > 0;
+  const hasNextCustomersPage =
+    customersOffset + CUSTOMERS_PAGE_SIZE < customersTotal;
 
   const commitAdminUrlState = useCallback(
     (
@@ -960,24 +1124,26 @@ export function AdminDashboardPage({
   if (!user || !isAdmin) {
     return (
       <div dir={dir} className="w-full flex-1 flex flex-col px-3 md:px-0 py-8">
-        <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-3 max-w-md mx-auto">
+        <div className="bg-white rounded-2xl border border-red-200 p-6 sm:p-8 text-center space-y-3.5 max-w-md mx-auto w-full">
           <ShieldAlert className="w-10 h-10 text-[#D90429] mx-auto" />
-          <h1 className="font-display text-lg font-bold text-[#111827]">
-            {!user
-              ? td('adminSignInRequiredTitle')
-              : td('adminAccessDeniedTitle')}
-          </h1>
-          <p className="text-xs text-[#6B7280] leading-relaxed">
-            {!user
-              ? td('adminSignInRequiredBody')
-              : td('adminAccessDeniedBody')}
-          </p>
-          <div className="flex items-center justify-center gap-2 pt-1">
+          <div className="space-y-1">
+            <h1 className="font-display text-lg font-bold text-[#111827]">
+              {!user
+                ? td('adminSignInRequiredTitle')
+                : td('adminAccessDeniedTitle')}
+            </h1>
+            <p className="text-xs text-[#6B7280] leading-relaxed">
+              {!user
+                ? td('adminSignInRequiredBody')
+                : td('adminAccessDeniedBody')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             {!user && onOpenAuth && (
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="min-h-[40px] px-5 rounded-full bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold transition-colors"
+                className="min-h-[44px] px-5 rounded-xl bg-[#D90429] hover:bg-[#B80322] text-white text-xs font-bold transition-colors"
               >
                 {td('adminLogInBtn')}
               </button>
@@ -985,10 +1151,10 @@ export function AdminDashboardPage({
             <button
               type="button"
               onClick={onBack}
-              className={`min-h-[40px] px-5 rounded-full text-xs font-bold transition-colors ${
+              className={`min-h-[44px] px-5 rounded-xl text-xs font-bold transition-colors ${
                 !user && onOpenAuth
                   ? 'border border-black/[0.12] bg-white text-[#111827] hover:bg-[#F3F4F6]'
-                  : 'bg-[#D90429] text-white'
+                  : 'bg-[#D90429] hover:bg-[#B80322] text-white'
               }`}
             >
               {td('adminBackSomplayBtn')}
@@ -1015,55 +1181,73 @@ export function AdminDashboardPage({
       className="w-full flex-1 flex flex-col lg:flex-row gap-4 px-3 md:px-0 py-3.5 md:py-5"
     >
       {/* Desktop / Tablet Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col w-56 shrink-0 bg-white rounded-2xl border border-black/[0.06] p-3 h-fit sticky top-4 space-y-1">
-        <div className="px-2.5 py-2 mb-1 border-b border-black/[0.06]">
+      <aside className="hidden lg:flex lg:flex-col w-60 shrink-0 bg-white rounded-2xl border border-black/[0.08] p-3 h-fit sticky top-4">
+        <div className="px-2.5 pb-3 mb-2 border-b border-black/[0.06]">
           <p className="font-display text-sm font-extrabold text-[#111827]">
             {td('adminBrandTitle')}
           </p>
-          <p className="text-[11px] text-[#6B7280] truncate">
+          <p className="text-[11px] text-[#6B7280] truncate mt-0.5">
             {profile?.full_name || profile?.username}
           </p>
         </div>
 
-        {sidebarItems.map((item) => {
-          const Icon = item.icon;
-          const active = section === item.id;
-          const badgeText = formatBadgeCount(badgeCountBySection[item.id] ?? 0);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => selectSection(item.id)}
-              className={`w-full min-h-[38px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-bold transition-colors ${
-                active
-                  ? 'bg-[#D90429] text-white'
-                  : 'text-[#374151] hover:bg-[#F3F4F6]'
-              }`}
+        <nav className="space-y-3" aria-label={td('adminBrandTitle')}>
+          {sidebarGroups.map((group, groupIdx) => (
+            <div
+              key={group.key}
+              className={
+                groupIdx > 0 ? 'pt-2.5 border-t border-black/[0.05]' : ''
+              }
             >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </span>
-              {badgeText && (
-                <span
-                  className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums shrink-0 ${
-                    active
-                      ? 'bg-white text-[#D90429]'
-                      : 'bg-[#D90429] text-white'
-                  }`}
-                >
-                  {badgeText}
-                </span>
-              )}
-            </button>
-          );
-        })}
+              <p className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#6B7280]">
+                {group.label}
+              </p>
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = section === item.id;
+                  const badgeText = formatBadgeCount(
+                    badgeCountBySection[item.id] ?? 0
+                  );
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectSection(item.id)}
+                      className={`w-full min-h-[38px] px-2.5 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#D90429] text-white font-bold'
+                          : 'text-[#374151] hover:bg-[#F3F4F6] hover:text-[#111827]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {badgeText && (
+                        <span
+                          className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums shrink-0 ${
+                            active
+                              ? 'bg-white text-[#D90429]'
+                              : 'bg-[#D90429] text-white'
+                          }`}
+                        >
+                          {badgeText}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
 
-        <div className="pt-2 mt-2 border-t border-black/[0.06]">
+        <div className="pt-2.5 mt-3 border-t border-black/[0.06]">
           <button
             type="button"
             onClick={onBack}
-            className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+            className="w-full min-h-[38px] px-2.5 rounded-xl flex items-center gap-2 text-xs font-semibold text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors"
           >
             <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
             <span>{td('backToStore')}</span>
@@ -1072,51 +1256,61 @@ export function AdminDashboardPage({
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 space-y-4">
+      <div className="flex-1 min-w-0 space-y-3.5 sm:space-y-4">
         {/* Top Bar (Mobile Menu Trigger + Current Section Title) */}
-        <div className="bg-white rounded-2xl border border-black/[0.06] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="bg-white rounded-2xl border border-black/[0.08] px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label={td('adminOpenMenu')}
-              className="lg:hidden min-h-[38px] min-w-[38px] rounded-xl border border-black/[0.08] flex items-center justify-center text-[#111827] shrink-0"
+              className="lg:hidden min-h-[44px] min-w-[44px] rounded-xl border border-black/[0.1] bg-[#FAFAFB] hover:bg-[#F3F4F6] flex items-center justify-center text-[#111827] shrink-0 transition-colors"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-5 h-5" />
             </button>
             <button
               type="button"
               onClick={onBack}
               aria-label={td('backToStore')}
-              className="hidden sm:flex lg:hidden min-h-[38px] min-w-[38px] rounded-xl hover:bg-[#F3F4F6] items-center justify-center text-[#111827] shrink-0"
+              className="hidden sm:flex lg:hidden min-h-[40px] min-w-[40px] rounded-xl hover:bg-[#F3F4F6] items-center justify-center text-[#111827] shrink-0 transition-colors"
             >
-              <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+              <ArrowLeft className="w-5 h-5 rtl:rotate-180" />
             </button>
-            <h1 className="font-display text-base font-bold text-[#111827] truncate">
-              {sidebarItems.find((i) => i.id === section)?.label ??
-                td('adminTitle')}
-            </h1>
+            <div className="min-w-0 flex-1">
+              {activeGroupLabel && (
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B7280] leading-none mb-0.5 truncate">
+                  {activeGroupLabel}
+                </p>
+              )}
+              <h1 className="font-display text-base sm:text-lg font-bold text-[#111827] truncate leading-tight">
+                {sidebarItems.find((i) => i.id === section)?.label ??
+                  td('adminTitle')}
+              </h1>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void loadSectionDependencies(section, true)}
-              className="min-h-[36px] px-3 rounded-xl border border-black/[0.08] text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] inline-flex items-center gap-1.5"
+              aria-label={td('refresh')}
+              className="min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-0 sm:px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${
-                  loading || loadingQueues ? 'animate-spin' : ''
+                className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${
+                  loading || loadingQueues || isAnalyticsBusy
+                    ? 'animate-spin'
+                    : ''
                 }`}
               />
-              <span>{td('refresh')}</span>
+              <span className="hidden sm:inline">{td('refresh')}</span>
             </button>
           </div>
         </div>
 
-        {/* Mobile Quick Sidebar Strip */}
+        {/* Mobile Priority Quick Access Strip (Core Daily Destinations + Full Drawer Trigger) */}
         <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {sidebarItems.map((item) => {
+          {mobileQuickItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
             const badgeText = formatBadgeCount(badgeCountBySection[item.id] ?? 0);
@@ -1125,13 +1319,13 @@ export function AdminDashboardPage({
                 key={item.id}
                 type="button"
                 onClick={() => selectSection(item.id)}
-                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 border shrink-0 ${
+                className={`min-h-[40px] px-3 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 border shrink-0 transition-colors ${
                   active
                     ? 'bg-[#D90429] text-white border-[#D90429]'
-                    : 'bg-white text-[#374151] border-black/[0.08]'
+                    : 'bg-white text-[#374151] border-black/[0.08] hover:bg-[#F3F4F6]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{item.label}</span>
                 {badgeText && (
                   <span
@@ -1147,6 +1341,14 @@ export function AdminDashboardPage({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="min-h-[40px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1.5 border border-black/[0.1] bg-[#FAFAFB] text-[#111827] hover:bg-[#F3F4F6] shrink-0 transition-colors"
+          >
+            <Menu className="w-3.5 h-3.5 shrink-0" />
+            <span>{td('adminMenuAllSections')}</span>
+          </button>
         </div>
 
         {(realtimeState === 'reconnecting' || realtimeState === 'offline') && (
@@ -1200,34 +1402,281 @@ export function AdminDashboardPage({
         {/* 1. OVERVIEW */}
         {section === 'overview' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              {[
-                [td('adminVisitorsToday'), String(metrics.visitorsToday)],
-                [td('adminTotalVisitors'), String(metrics.totalVisitors)],
-                [td('adminTotalCustomers'), String(metrics.totalCustomers)],
-                [td('adminTodaysOrders'), String(metrics.todaysOrders)],
-                [td('adminTotalOrders'), String(metrics.totalOrders)],
-                [td('adminCompletedOrders'), String(metrics.completedOrders)],
-                [td('adminPendingOrders'), String(metrics.pendingOrders)],
-                [td('adminRefundRequests'), String(metrics.refundRequestedOrders)],
-                [td('adminConfirmedRefunds'), String(metrics.refundedOrders)],
-                [td('adminVerificationFailed'), String(metrics.failedOrders)],
-                [td('adminTodaysRevenue'), formatUsdPrice(metrics.todaysRevenue)],
-                [td('adminTotalRevenue'), formatUsdPrice(metrics.totalRevenue)],
-              ].map(([label, val]) => (
-                <div
-                  key={label}
-                  className="bg-white rounded-2xl border border-black/[0.06] p-3 min-w-0"
-                >
-                  <p className="text-[11px] text-[#6B7280] truncate">{label}</p>
-                  <p className="font-display text-base sm:text-lg font-extrabold text-[#111827] mt-1 tabular-nums break-words">
-                    {val}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-[#6B7280]">
+                {td('adminAnalyticsTimezoneHint')}
+              </p>
+              {analyticsSummary &&
+                analyticsSummary.completed_missing_timestamp_count > 0 && (
+                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1">
+                    {td('adminMissingCompletedAtNote', {
+                      count: analyticsSummary.completed_missing_timestamp_count,
+                    })}
                   </p>
-                </div>
-              ))}
+                )}
             </div>
 
-            <DashboardCharts orders={unifiedOrders} visits={visits} />
+            {analyticsError.summary && (
+              <div
+                role="alert"
+                className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C] flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>{analyticsError.summary}</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshAnalyticsSummary()}
+                  className="min-h-[36px] sm:min-h-[32px] px-3 rounded-lg border border-red-300 bg-white text-xs font-bold text-[#B91C1C] hover:bg-red-50 shrink-0"
+                >
+                  {td('adminAnalyticsRetryBtn')}
+                </button>
+              </div>
+            )}
+
+            {/* Financial Summary */}
+            <section className="space-y-2">
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280] px-0.5">
+                {td('adminOverviewGroupFinancial')}
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2.5">
+                {(
+                  [
+                    {
+                      label: td('adminTodaysRevenue'),
+                      val: analyticsSummary
+                        ? formatUsdPrice(
+                            analyticsSummary.todays_completed_gross_sales
+                          )
+                        : null,
+                      tone: 'text-[#16A34A]',
+                    },
+                    {
+                      label: td('adminTotalRevenue'),
+                      val: analyticsSummary
+                        ? formatUsdPrice(analyticsSummary.completed_gross_sales)
+                        : null,
+                      tone: 'text-[#16A34A]',
+                    },
+                    {
+                      label: td('adminHistoricalGrossSales'),
+                      val: analyticsSummary
+                        ? formatUsdPrice(
+                            analyticsSummary.historical_completed_gross_sales
+                          )
+                        : null,
+                      tone: 'text-[#111827]',
+                    },
+                    {
+                      label: td('adminConfirmedRefundsAmount'),
+                      val: analyticsSummary
+                        ? formatUsdPrice(
+                            analyticsSummary.confirmed_refunds_total_amount
+                          )
+                        : null,
+                      tone: 'text-[#D90429]',
+                    },
+                    {
+                      label: td('adminNetCompletedSales'),
+                      val: analyticsSummary
+                        ? formatUsdPrice(
+                            analyticsSummary.net_completed_sales_after_post_completion_refunds
+                          )
+                        : null,
+                      tone: 'text-[#111827]',
+                    },
+                  ] as Array<{ label: string; val: string | null; tone: string }>
+                ).map((item) => (
+                  <div
+                    key={item.label}
+                    className="bg-white rounded-2xl border border-black/[0.08] p-3.5 min-w-0"
+                  >
+                    <p className="text-[11px] font-medium text-[#6B7280] truncate">
+                      {item.label}
+                    </p>
+                    {item.val === null ? (
+                      <div className="h-6 w-20 rounded-md bg-[#F3F4F6] animate-pulse mt-1.5" />
+                    ) : (
+                      <p
+                        className={`font-display text-lg sm:text-xl font-extrabold mt-1 tabular-nums break-words ${item.tone}`}
+                      >
+                        {item.val}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Traffic & Orders */}
+            <section className="space-y-2">
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280] px-0.5">
+                {td('adminOverviewGroupTraffic')}
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2.5">
+                {(
+                  [
+                    [
+                      td('adminVisitorsToday'),
+                      analyticsSummary
+                        ? String(analyticsSummary.visitors_today)
+                        : null,
+                    ],
+                    [
+                      td('adminTotalVisitors'),
+                      analyticsSummary
+                        ? String(analyticsSummary.total_visitors)
+                        : null,
+                    ],
+                    [
+                      td('adminTotalCustomers'),
+                      analyticsSummary
+                        ? String(analyticsSummary.identifiable_customers)
+                        : null,
+                    ],
+                    [
+                      td('adminTodaysOrders'),
+                      analyticsSummary
+                        ? String(analyticsSummary.todays_orders)
+                        : null,
+                    ],
+                    [
+                      td('adminTotalOrders'),
+                      analyticsSummary
+                        ? String(analyticsSummary.total_orders)
+                        : null,
+                    ],
+                  ] as Array<[string, string | null]>
+                ).map(([label, val]) => (
+                  <div
+                    key={label}
+                    className="bg-white rounded-2xl border border-black/[0.08] p-3.5 min-w-0"
+                  >
+                    <p className="text-[11px] font-medium text-[#6B7280] truncate">
+                      {label}
+                    </p>
+                    {val === null ? (
+                      <div className="h-6 w-14 rounded-md bg-[#F3F4F6] animate-pulse mt-1.5" />
+                    ) : (
+                      <p className="font-display text-lg sm:text-xl font-extrabold text-[#111827] mt-1 tabular-nums">
+                        {val}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Order Status Breakdown (8 mutually exclusive buckets) */}
+            <section className="space-y-2">
+              <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280] px-0.5">
+                {td('adminOverviewGroupStatuses')}
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {(
+                  [
+                    {
+                      label: td('adminCompletedOrders'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.completed_orders)
+                        : null,
+                      dot: '#16A34A',
+                    },
+                    {
+                      label: td('adminPendingOrders'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.pending_orders)
+                        : null,
+                      dot: '#F59E0B',
+                    },
+                    {
+                      label: td('adminRefundRequests'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.refund_requested_orders)
+                        : null,
+                      dot: '#EA580C',
+                    },
+                    {
+                      label: td('adminConfirmedRefunds'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.refunded_orders)
+                        : null,
+                      dot: '#D90429',
+                    },
+                    {
+                      label: td('adminRefundFailed'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.refund_failed_orders)
+                        : null,
+                      dot: '#9333EA',
+                    },
+                    {
+                      label: td('adminRefundRejected'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.refund_rejected_orders)
+                        : null,
+                      dot: '#475569',
+                    },
+                    {
+                      label: td('adminVerificationFailed'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.verification_failed_orders)
+                        : null,
+                      dot: '#DC2626',
+                    },
+                    {
+                      label: td('adminCancelledOrders'),
+                      val: analyticsSummary
+                        ? String(analyticsSummary.cancelled_orders)
+                        : null,
+                      dot: '#6B7280',
+                    },
+                  ] as Array<{ label: string; val: string | null; dot: string }>
+                ).map((item) => (
+                  <div
+                    key={item.label}
+                    className="bg-white rounded-2xl border border-black/[0.08] p-3 min-w-0"
+                  >
+                    <p className="text-[11px] font-medium text-[#6B7280] flex items-center gap-1.5 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: item.dot }}
+                        className="w-2 h-2 rounded-full shrink-0"
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </p>
+                    {item.val === null ? (
+                      <div className="h-6 w-12 rounded-md bg-[#F3F4F6] animate-pulse mt-1" />
+                    ) : (
+                      <p className="font-display text-lg font-extrabold text-[#111827] mt-1 tabular-nums">
+                        {item.val}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {analyticsSummary &&
+              analyticsSummary.unknown_identity_completed_orders > 0 && (
+                <p className="text-[11px] text-[#6B7280]">
+                  {td('adminUnknownIdentityOrdersNote', {
+                    count: analyticsSummary.unknown_identity_completed_orders,
+                  })}
+                </p>
+              )}
+
+            <DashboardCharts
+              summary={analyticsSummary}
+              timeseries={overviewTimeseries}
+              loading={
+                analyticsLoading.summary || analyticsLoading.overviewSeries
+              }
+              error={analyticsError.timeseries}
+              rangeDays={7}
+              onRetry={() => {
+                void refreshAnalyticsSummary();
+                void refreshOverviewSeries();
+              }}
+            />
           </div>
         )}
 
@@ -1348,62 +1797,137 @@ export function AdminDashboardPage({
           />
         )}
 
-        {/* 5. CUSTOMERS (Only completed buyers, never unpurchased visitors) */}
+        {/* 5. CUSTOMERS (Server-deduplicated identifiable completed buyers, paginated) */}
         {section === 'customers' && (
-          <div className="bg-white rounded-2xl border border-black/[0.06] overflow-hidden">
+          <div className="bg-white rounded-2xl border border-black/[0.08] overflow-hidden">
             <div className="p-4 border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="font-display text-sm font-bold text-[#111827]">
+              <div className="min-w-0 space-y-0.5">
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#111827]">
                   {td('adminVerifiedCustomersTitle', {
-                    count: completedCustomers.length,
+                    count: customersTotal,
                   })}
                 </h2>
                 <p className="text-[11px] text-[#6B7280]">
                   {td('adminVerifiedCustomersDescLive')}
                 </p>
+                {unknownIdentityCompletedOrders > 0 && (
+                  <p className="text-[11px] text-amber-700">
+                    {td('adminUnknownIdentityOrdersNote', {
+                      count: unknownIdentityCompletedOrders,
+                    })}
+                  </p>
+                )}
               </div>
+              {customersTotal > 0 && (
+                <p className="text-[11px] font-medium text-[#6B7280] tabular-nums shrink-0">
+                  {td('adminCustomersPaginationSummary', {
+                    from: customersFrom,
+                    to: customersTo,
+                    total: customersTotal,
+                  })}
+                </p>
+              )}
             </div>
 
-            {completedCustomers.length === 0 ? (
+            {analyticsError.customers && (
+              <div
+                role="alert"
+                className="m-4 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C] flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>{analyticsError.customers}</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshCustomers()}
+                  className="min-h-[36px] sm:min-h-[32px] px-3 rounded-lg border border-red-300 bg-white text-xs font-bold text-[#B91C1C] hover:bg-red-50 shrink-0"
+                >
+                  {td('adminAnalyticsRetryBtn')}
+                </button>
+              </div>
+            )}
+
+            {analyticsLoading.customers && !completedCustomersPage ? (
+              <div className="p-4 space-y-2.5">
+                <div className="h-10 rounded-xl bg-[#F3F4F6] animate-pulse" />
+                <div className="h-10 rounded-xl bg-[#F3F4F6] animate-pulse" />
+                <div className="h-10 rounded-xl bg-[#F3F4F6] animate-pulse" />
+              </div>
+            ) : customersRows.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#6B7280]">
                 {td('adminNoCompletedPurchasesYet')}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-start text-xs">
-                  <thead className="bg-[#F9FAFB] text-[#6B7280] border-b border-black/[0.06]">
-                    <tr>
-                      <th className="px-4 py-2.5 font-semibold">
-                        {td('adminColSenderPhone')}
-                      </th>
-                      <th className="px-4 py-2.5 font-semibold">
-                        {verificationLabels.emailLabel}
-                      </th>
-                      <th className="px-4 py-2.5 font-semibold">
-                        {verificationLabels.playerIdLabel}
-                      </th>
-                      <th className="px-4 py-2.5 font-semibold">
-                        {td('adminColOrders')}
-                      </th>
-                      <th className="px-4 py-2.5 font-semibold">
-                        {td('adminColTotalSpent')}
-                      </th>
-                      <th className="px-4 py-2.5 font-semibold">
-                        {td('adminColLastPurchase')}
-                      </th>
-                      <th className="px-4 py-2.5 font-semibold">
-                        {td('adminColDetails')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black/[0.05]">
-                    {completedCustomers.map((c) => {
-                      const isEnriching = loadingCustomerKeys.has(c.key);
-                      const canLoadDetail =
-                        c.missingShpIds.length > 0 &&
-                        (c.email === '—' || c.playerId === '—');
-                      return (
-                        <tr key={c.key}>
+              <>
+                {/* Mobile Stacked Cards (No Horizontal Scroll on iPhone) */}
+                <div
+                  className={`sm:hidden divide-y divide-black/[0.06] transition-opacity ${
+                    analyticsLoading.customers ? 'opacity-70' : 'opacity-100'
+                  }`}
+                >
+                  {customersRows.map((c) => (
+                    <div key={c.key} className="p-3.5 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p
+                            dir="ltr"
+                            className="font-mono text-xs font-bold text-[#111827] truncate rtl:text-right"
+                          >
+                            {c.phone}
+                          </p>
+                          <p
+                            dir="ltr"
+                            className="text-[11px] text-[#6B7280] truncate mt-0.5 rtl:text-right"
+                          >
+                            {c.email}
+                          </p>
+                        </div>
+                        <span className="font-display text-sm font-extrabold text-[#16A34A] tabular-nums shrink-0">
+                          {formatUsdPrice(c.total_spent)}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-[#4B5563]">
+                        <span dir="ltr" className="font-mono truncate max-w-[60%]">
+                          {verificationLabels.playerIdLabel}: {c.player_id}
+                        </span>
+                        <span className="tabular-nums font-semibold text-[#111827]">
+                          {c.orders_count} · {formatMogadishuDate(c.last_order_at, locale)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Table */}
+                <div
+                  className={`hidden sm:block overflow-x-auto transition-opacity ${
+                    analyticsLoading.customers ? 'opacity-70' : 'opacity-100'
+                  }`}
+                >
+                  <table className="w-full text-start text-xs">
+                    <thead className="bg-[#F9FAFB] text-[#6B7280] border-b border-black/[0.06]">
+                      <tr>
+                        <th className="px-4 py-2.5 font-semibold">
+                          {td('adminColSenderPhone')}
+                        </th>
+                        <th className="px-4 py-2.5 font-semibold">
+                          {verificationLabels.emailLabel}
+                        </th>
+                        <th className="px-4 py-2.5 font-semibold">
+                          {verificationLabels.playerIdLabel}
+                        </th>
+                        <th className="px-4 py-2.5 font-semibold">
+                          {td('adminColOrders')}
+                        </th>
+                        <th className="px-4 py-2.5 font-semibold">
+                          {td('adminColTotalSpent')}
+                        </th>
+                        <th className="px-4 py-2.5 font-semibold">
+                          {td('adminColLastPurchase')}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-black/[0.05]">
+                      {customersRows.map((c) => (
+                        <tr key={c.key} className="hover:bg-[#FAFAFB]">
                           <td
                             dir="ltr"
                             className="px-4 py-2.5 font-mono font-bold text-[#111827] rtl:text-right"
@@ -1420,44 +1944,65 @@ export function AdminDashboardPage({
                             dir="ltr"
                             className="px-4 py-2.5 font-mono text-[#374151] rtl:text-right"
                           >
-                            {c.playerId}
+                            {c.player_id}
                           </td>
                           <td className="px-4 py-2.5 font-bold tabular-nums">
-                            {c.ordersCount}
+                            {c.orders_count}
                           </td>
                           <td className="px-4 py-2.5 font-bold text-[#16A34A] tabular-nums">
-                            {formatUsdPrice(c.totalSpent)}
+                            {formatUsdPrice(c.total_spent)}
                           </td>
-                          <td className="px-4 py-2.5 text-[#6B7280]">
-                            {new Date(c.lastOrderAt).toLocaleDateString(locale)}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            {canLoadDetail ? (
-                              <button
-                                type="button"
-                                disabled={isEnriching}
-                                onClick={() =>
-                                  void handleLoadCustomerDetail(
-                                    c.key,
-                                    c.missingShpIds
-                                  )
-                                }
-                                className="min-h-[28px] px-2.5 rounded-lg border border-black/[0.1] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#111827] disabled:opacity-50"
-                              >
-                                {isEnriching
-                                  ? td('loading')
-                                  : td('adminLoadDetailsBtn')}
-                              </button>
-                            ) : (
-                              <span className="text-[#9CA3AF]">—</span>
-                            )}
+                          <td className="px-4 py-2.5 text-[#6B7280] whitespace-nowrap">
+                            {formatMogadishuDate(c.last_order_at, locale)}
                           </td>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {customersTotal > CUSTOMERS_PAGE_SIZE && (
+                  <div className="p-3 sm:px-4 border-t border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#6B7280] tabular-nums">
+                      {td('adminCustomersPaginationSummary', {
+                        from: customersFrom,
+                        to: customersTo,
+                        total: customersTotal,
+                      })}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={
+                          !hasPrevCustomersPage || analyticsLoading.customers
+                        }
+                        onClick={() =>
+                          setCustomersOffset((prev) =>
+                            Math.max(0, prev - CUSTOMERS_PAGE_SIZE)
+                          )
+                        }
+                        className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] disabled:opacity-40 transition-colors"
+                      >
+                        {td('adminCustomersPrevBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={
+                          !hasNextCustomersPage || analyticsLoading.customers
+                        }
+                        onClick={() =>
+                          setCustomersOffset(
+                            (prev) => prev + CUSTOMERS_PAGE_SIZE
+                          )
+                        }
+                        className="min-h-[40px] sm:min-h-[36px] px-3.5 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-xs font-semibold text-[#111827] disabled:opacity-40 transition-colors"
+                      >
+                        {td('adminCustomersNextBtn')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -1477,75 +2022,107 @@ export function AdminDashboardPage({
         {/* 7. ANALYTICS */}
         {section === 'analytics' && (
           <div className="space-y-4">
-            <DashboardCharts orders={unifiedOrders} visits={visits} />
+            {analyticsError.summary && (
+              <div
+                role="alert"
+                className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C] flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>{analyticsError.summary}</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshAnalyticsSummary()}
+                  className="min-h-[36px] sm:min-h-[32px] px-3 rounded-lg border border-red-300 bg-white text-xs font-bold text-[#B91C1C] hover:bg-red-50 shrink-0"
+                >
+                  {td('adminAnalyticsRetryBtn')}
+                </button>
+              </div>
+            )}
+
+            <DashboardCharts
+              summary={analyticsSummary}
+              timeseries={analyticsTimeseries}
+              loading={
+                analyticsLoading.summary || analyticsLoading.analyticsSeries
+              }
+              error={analyticsError.timeseries}
+              rangeDays={timeseriesDays}
+              showRangeSelector
+              onRangeChange={setTimeseriesDays}
+              onRetry={() => {
+                void refreshAnalyticsSummary();
+                void refreshAnalyticsSeries();
+              }}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
+              <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-2.5 min-w-0">
                 <h3 className="font-display text-sm font-bold text-[#111827]">
                   {td('adminRevenueByWalletTitle')}
                 </h3>
-                {(() => {
-                  const completedUnified = unifiedOrders.filter(
-                    (o) => o.bucket === 'completed'
-                  );
-                  if (completedUnified.length === 0) {
-                    return (
-                      <p className="text-xs text-[#6B7280]">
-                        {td('adminNoCompletedWalletTxYet')}
-                      </p>
-                    );
-                  }
-                  const walletMap = new Map<
-                    string,
-                    { count: number; total: number }
-                  >();
-                  for (const o of completedUnified) {
-                    const wName = o.wallet_name || td('adminOtherWallet');
-                    const curr = walletMap.get(wName) ?? { count: 0, total: 0 };
-                    curr.count += 1;
-                    curr.total += o.expected_price;
-                    walletMap.set(wName, curr);
-                  }
-                  return Array.from(walletMap.entries())
-                    .sort((a, b) => b[1].total - a[1].total)
-                    .map(([wName, stats]) => (
-                      <div
-                        key={wName}
-                        className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5 border-b border-black/[0.05] last:border-0"
-                      >
-                        <span className="font-medium text-[#374151] min-w-0 break-words">
-                          {wName} ({stats.count})
-                        </span>
-                        <span className="font-bold text-[#111827] tabular-nums shrink-0">
-                          {formatUsdPrice(stats.total)}
-                        </span>
-                      </div>
-                    ));
-                })()}
+                {analyticsLoading.summary && !analyticsSummary ? (
+                  <div className="h-20 rounded-xl bg-[#F3F4F6] animate-pulse" />
+                ) : !analyticsSummary ||
+                  analyticsSummary.revenue_by_wallet.length === 0 ? (
+                  <p className="text-xs text-[#6B7280]">
+                    {td('adminNoCompletedWalletTxYet')}
+                  </p>
+                ) : (
+                  analyticsSummary.revenue_by_wallet.map((row) => (
+                    <div
+                      key={row.wallet_name}
+                      className="flex flex-wrap items-center justify-between gap-2 text-xs py-1.5 border-b border-black/[0.05] last:border-0"
+                    >
+                      <span className="font-medium text-[#374151] min-w-0 break-words">
+                        {row.wallet_name || td('adminOtherWallet')} ({row.count}
+                        )
+                      </span>
+                      <span className="font-bold text-[#111827] tabular-nums shrink-0">
+                        {formatUsdPrice(row.total)}
+                      </span>
+                    </div>
+                  ))
+                )}
               </div>
 
-              <div className="bg-white rounded-2xl border border-black/[0.06] p-4 space-y-2.5">
+              <div className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-2 min-w-0">
                 <h3 className="font-display text-sm font-bold text-[#111827]">
                   {td('adminConversionTitle')}
                 </h3>
+                <p className="text-[11px] text-[#6B7280] leading-relaxed">
+                  {td('adminConversionDesc')}
+                </p>
                 <p className="text-xs text-[#6B7280]">
                   {td('adminUniqueVisitors')}:{' '}
-                  <span className="font-bold text-[#111827]">
-                    {metrics.totalVisitors}
+                  <span className="font-bold text-[#111827] tabular-nums">
+                    {analyticsSummary ? analyticsSummary.total_visitors : '—'}
                   </span>{' '}
                   · {td('adminCompletedCustomers')}:{' '}
-                  <span className="font-bold text-[#16A34A]">
-                    {metrics.totalCustomers}
+                  <span className="font-bold text-[#16A34A] tabular-nums">
+                    {analyticsSummary
+                      ? analyticsSummary.identifiable_customers
+                      : '—'}
                   </span>
                 </p>
                 <p className="font-display text-2xl font-extrabold text-[#D90429] tabular-nums">
-                  {metrics.totalVisitors > 0
-                    ? `${(
-                        (metrics.totalCustomers / metrics.totalVisitors) *
-                        100
-                      ).toFixed(1)}%`
-                    : '0.0%'}
+                  {analyticsSummary
+                    ? analyticsSummary.total_visitors > 0
+                      ? `${(
+                          (analyticsSummary.identifiable_customers /
+                            analyticsSummary.total_visitors) *
+                          100
+                        ).toFixed(1)}%`
+                      : '0.0%'
+                    : '—'}
                 </p>
+                {analyticsSummary &&
+                  analyticsSummary.unknown_identity_completed_orders > 0 && (
+                    <p className="text-[11px] text-amber-700 leading-snug">
+                      {td('adminConversionUnknownNote', {
+                        count:
+                          analyticsSummary.unknown_identity_completed_orders,
+                      })}
+                    </p>
+                  )}
               </div>
             </div>
           </div>
@@ -1603,61 +2180,84 @@ export function AdminDashboardPage({
       {mobileMenuOpen && (
         <div
           dir={dir}
-          className="fixed vv-overlay z-50 lg:hidden bg-black/45 flex"
+          className="fixed vv-overlay z-50 lg:hidden bg-black/45 backdrop-blur-[2px] flex"
           onClick={() => setMobileMenuOpen(false)}
         >
           <div
-            className="w-[min(17rem,84vw)] bg-white h-full p-4 space-y-1.5 overflow-y-auto overscroll-contain shadow-2xl"
+            className="w-[min(18rem,86vw)] bg-white h-full px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain shadow-2xl flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-3 mb-2 border-b border-black/[0.06]">
-              <p className="font-display text-sm font-extrabold text-[#111827]">
-                {td('adminBrandTitle')}
-              </p>
+            <div className="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-black/[0.06]">
+              <div className="min-w-0">
+                <p className="font-display text-sm font-extrabold text-[#111827] truncate">
+                  {td('adminBrandTitle')}
+                </p>
+                <p className="text-[11px] text-[#6B7280] truncate">
+                  {profile?.full_name || profile?.username}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label={td('close')}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#6B7280]"
+                className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-[#F3F4F6] flex items-center justify-center text-[#374151] shrink-0 transition-colors"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
-            {sidebarItems.map((item) => {
-              const Icon = item.icon;
-              const active = section === item.id;
-              const badgeText = formatBadgeCount(
-                badgeCountBySection[item.id] ?? 0
-              );
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectSection(item.id)}
-                  className={`w-full min-h-[40px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-bold ${
-                    active
-                      ? 'bg-[#D90429] text-white'
-                      : 'text-[#374151] hover:bg-[#F3F4F6]'
-                  }`}
+
+            <nav className="space-y-3 flex-1" aria-label={td('adminBrandTitle')}>
+              {sidebarGroups.map((group, groupIdx) => (
+                <div
+                  key={group.key}
+                  className={
+                    groupIdx > 0 ? 'pt-2.5 border-t border-black/[0.05]' : ''
+                  }
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {badgeText && (
-                    <span
-                      className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums shrink-0 ${
-                        active
-                          ? 'bg-white text-[#D90429]'
-                          : 'bg-[#D90429] text-white'
-                      }`}
-                    >
-                      {badgeText}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+                  <p className="px-2.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#6B7280]">
+                    {group.label}
+                  </p>
+                  <div className="space-y-0.5">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = section === item.id;
+                      const badgeText = formatBadgeCount(
+                        badgeCountBySection[item.id] ?? 0
+                      );
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => selectSection(item.id)}
+                          className={`w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#D90429] text-white font-bold'
+                              : 'text-[#374151] hover:bg-[#F3F4F6] hover:text-[#111827]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {badgeText && (
+                            <span
+                              className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-extrabold leading-none flex items-center justify-center tabular-nums shrink-0 ${
+                                active
+                                  ? 'bg-white text-[#D90429]'
+                                  : 'bg-[#D90429] text-white'
+                              }`}
+                            >
+                              {badgeText}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </nav>
+
             <div className="pt-3 mt-3 border-t border-black/[0.06]">
               <button
                 type="button"
@@ -1665,7 +2265,7 @@ export function AdminDashboardPage({
                   setMobileMenuOpen(false);
                   onBack();
                 }}
-                className="w-full min-h-[40px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[#6B7280] hover:bg-[#F3F4F6]"
+                className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-2 text-xs font-semibold text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors"
               >
                 <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
                 <span>{td('backToStore')}</span>

@@ -26,9 +26,8 @@ export const TRAINING_CARD_CATEGORIES: Array<{
   { key: 'show_time', label: 'Show Time', rank: 3 },
   { key: 'legendary', label: 'Legendary', rank: 4 },
   { key: 'highlight', label: 'Highlight', rank: 5 },
-  { key: 'potw_trending', label: 'POTW / Trending', rank: 6 },
-  { key: 'featured', label: 'Featured', rank: 7 },
-  { key: 'standard', label: 'Standard', rank: 8 },
+  { key: 'featured', label: 'Featured', rank: 6 },
+  { key: 'standard', label: 'Standard', rank: 7 },
 ];
 
 export const DEFAULT_CARD_CATEGORY: TrainingCardCategory = 'standard';
@@ -78,7 +77,7 @@ export function getCardCategoryLabel(
 }
 
 export function getCardCategoryRank(raw: string | null | undefined): number {
-  return CATEGORY_RANK_MAP.get(normalizeCardCategory(raw)) ?? 8;
+  return CATEGORY_RANK_MAP.get(normalizeCardCategory(raw)) ?? 7;
 }
 
 export function normalizeBannerFit(

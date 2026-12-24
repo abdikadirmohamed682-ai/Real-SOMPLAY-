@@ -41,7 +41,7 @@ export const StoreProductCard = memo(function StoreProductCard({
         onSelect ? 'cursor-pointer active:scale-[0.99]' : 'cursor-default'
       }`}
     >
-      {/* Edge-to-Edge Prominent 1:1 Product Image Area */}
+      {/* Edge-to-Edge Compact 1:1 Product Image Area */}
       <div className="w-full aspect-square bg-[#F8F9FA] overflow-hidden shrink-0">
         {product.image_url && !imgError ? (
           <img
@@ -51,32 +51,34 @@ export const StoreProductCard = memo(function StoreProductCard({
             decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
-            className="w-full h-full object-cover block transition-transform duration-200 group-hover:scale-[1.03]"
+            className={`w-full h-full object-cover block transition-transform duration-200 group-hover:scale-[1.03] ${
+              product.product_type === 'player' ? 'object-top' : 'object-center'
+            }`}
           />
         ) : (
           <div className="w-full h-full bg-[#F8F9FA] flex items-center justify-center text-[#D90429]/85">
             {isDiscount ? (
-              <Percent className="w-9 h-9 sm:w-10 sm:h-10" strokeWidth={2} />
+              <Percent className="w-7 h-7 sm:w-8 sm:h-8" strokeWidth={2} />
             ) : isCoins ? (
-              <Coins className="w-9 h-9 sm:w-10 sm:h-10" strokeWidth={1.8} />
+              <Coins className="w-7 h-7 sm:w-8 sm:h-8" strokeWidth={1.8} />
             ) : (
-              <User className="w-9 h-9 sm:w-10 sm:h-10" strokeWidth={1.8} />
+              <User className="w-7 h-7 sm:w-8 sm:h-8" strokeWidth={1.8} />
             )}
           </div>
         )}
       </div>
 
-      {/* Existing Product Name & Red Price Pill */}
-      <div className="w-full flex-1 p-2 sm:p-2.5 flex flex-col items-center">
-        <h3 className="w-full font-display text-[12.5px] sm:text-[13.5px] font-bold text-[#111827] leading-tight line-clamp-1 px-0.5 mb-1.5">
+      {/* Compact Product Name & Red Price Pill */}
+      <div className="w-full flex-1 p-1.5 sm:p-2 flex flex-col items-center">
+        <h3 className="w-full font-display text-[11px] sm:text-[12px] font-bold text-[#111827] leading-snug line-clamp-1 px-0.5 mb-1">
           {displayTitle}
         </h3>
 
         <div className="w-full mt-auto">
-          <div className="w-full h-[30px] sm:h-[32px] px-2 rounded-full bg-[#D90429] group-hover:bg-[#B80322] text-white font-display font-bold text-[13px] sm:text-[13.5px] flex items-center justify-center gap-1.5 shadow-[0_1px_4px_rgba(217,4,41,0.22)] transition-colors">
-            <span>{formatUsdPrice(product.current_price)}</span>
+          <div className="w-full h-[26px] sm:h-[28px] px-1.5 sm:px-2 rounded-full bg-[#D90429] group-hover:bg-[#B80322] text-white font-display font-bold text-[11px] sm:text-[12px] flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden shadow-[0_1px_4px_rgba(217,4,41,0.22)] transition-colors">
+            <span className="tabular-nums">{formatUsdPrice(product.current_price)}</span>
             {hasOriginalPrice && (
-              <span className="text-[10.5px] sm:text-[11px] font-medium text-white/75 line-through">
+              <span className="text-[9.5px] sm:text-[10px] font-medium text-white/75 line-through tabular-nums">
                 {formatUsdPrice(product.original_price!)}
               </span>
             )}
