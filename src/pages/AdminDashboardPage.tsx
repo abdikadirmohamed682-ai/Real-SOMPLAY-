@@ -123,141 +123,6 @@ export function AdminDashboardPage({
 }: AdminDashboardPageProps) {
   const { user, isAdmin, profile } = useAuth();
   const { dir, locale, td } = useDashboardI18n('admin');
-
-  const sidebarGroups: Array<{
-    key: string;
-    label: string;
-    items: Array<{
-      id: AdminSection;
-      label: string;
-      icon: typeof LayoutDashboard;
-    }>;
-  }> = [
-    {
-      key: 'operations',
-      label: td('adminNavGroupOperations'),
-      items: [
-        {
-          id: 'notifications',
-          label: td('adminSectionNotifications'),
-          icon: Inbox,
-        },
-        {
-          id: 'payment_verification',
-          label: td('adminSidebarPaymentQueue'),
-          icon: ShieldCheck,
-        },
-        {
-          id: 'shipping_orders',
-          label: td('adminSidebarShippingQueue'),
-          icon: Truck,
-        },
-        {
-          id: 'refund_requests',
-          label: td('adminSectionRefunds'),
-          icon: RotateCcw,
-        },
-        {
-          id: 'support_tickets',
-          label: td('adminSectionSupport'),
-          icon: MessageSquare,
-        },
-        {
-          id: 'orders',
-          label: td('adminSectionOrdersLegacy'),
-          icon: ShoppingBag,
-        },
-      ],
-    },
-    {
-      key: 'insights',
-      label: td('adminNavGroupInsights'),
-      items: [
-        {
-          id: 'overview',
-          label: td('adminSectionOverview'),
-          icon: LayoutDashboard,
-        },
-        {
-          id: 'analytics',
-          label: td('adminSectionAnalytics'),
-          icon: BarChart3,
-        },
-        {
-          id: 'customers',
-          label: td('adminSectionCustomers'),
-          icon: Users,
-        },
-      ],
-    },
-    {
-      key: 'catalog',
-      label: td('adminNavGroupCatalog'),
-      items: [
-        {
-          id: 'products',
-          label: td('adminSidebarProducts'),
-          icon: Package,
-        },
-        {
-          id: 'add_product',
-          label: td('adminSidebarAddProduct'),
-          icon: Plus,
-        },
-      ],
-    },
-    {
-      key: 'team',
-      label: td('adminNavGroupTeam'),
-      items: [
-        {
-          id: 'employees',
-          label: td('adminSectionEmployees'),
-          icon: UserCheck,
-        },
-        {
-          id: 'audit_logs',
-          label: td('adminSidebarAuditLogs'),
-          icon: History,
-        },
-      ],
-    },
-    {
-      key: 'system',
-      label: td('adminNavGroupSystem'),
-      items: [
-        {
-          id: 'website_editor',
-          label: td('adminSectionWebsite'),
-          icon: Globe,
-        },
-        {
-          id: 'checkout_form',
-          label: td('adminSidebarCheckoutForm'),
-          icon: SlidersHorizontal,
-        },
-        {
-          id: 'settings',
-          label: td('adminSectionSettings'),
-          icon: Settings,
-        },
-      ],
-    },
-  ];
-  const sidebarItems = sidebarGroups.flatMap((g) => g.items);
-  const mobileQuickIds: AdminSection[] = [
-    'notifications',
-    'payment_verification',
-    'shipping_orders',
-    'refund_requests',
-    'overview',
-  ];
-  const mobileQuickItems = mobileQuickIds
-    .map((id) => sidebarItems.find((item) => item.id === id))
-    .filter((item): item is NonNullable<typeof item> => Boolean(item));
-  const activeGroupLabel =
-    sidebarGroups.find((g) => g.items.some((i) => i.id === section))?.label ??
-    '';
   const {
     realtimeState,
     paymentRequests,
@@ -1164,6 +1029,141 @@ export function AdminDashboardPage({
       </div>
     );
   }
+
+  const sidebarGroups: Array<{
+    key: string;
+    label: string;
+    items: Array<{
+      id: AdminSection;
+      label: string;
+      icon: typeof LayoutDashboard;
+    }>;
+  }> = [
+    {
+      key: 'operations',
+      label: td('adminNavGroupOperations'),
+      items: [
+        {
+          id: 'notifications',
+          label: td('adminSectionNotifications'),
+          icon: Inbox,
+        },
+        {
+          id: 'payment_verification',
+          label: td('adminSidebarPaymentQueue'),
+          icon: ShieldCheck,
+        },
+        {
+          id: 'shipping_orders',
+          label: td('adminSidebarShippingQueue'),
+          icon: Truck,
+        },
+        {
+          id: 'refund_requests',
+          label: td('adminSectionRefunds'),
+          icon: RotateCcw,
+        },
+        {
+          id: 'support_tickets',
+          label: td('adminSectionSupport'),
+          icon: MessageSquare,
+        },
+        {
+          id: 'orders',
+          label: td('adminSectionOrdersLegacy'),
+          icon: ShoppingBag,
+        },
+      ],
+    },
+    {
+      key: 'insights',
+      label: td('adminNavGroupInsights'),
+      items: [
+        {
+          id: 'overview',
+          label: td('adminSectionOverview'),
+          icon: LayoutDashboard,
+        },
+        {
+          id: 'analytics',
+          label: td('adminSectionAnalytics'),
+          icon: BarChart3,
+        },
+        {
+          id: 'customers',
+          label: td('adminSectionCustomers'),
+          icon: Users,
+        },
+      ],
+    },
+    {
+      key: 'catalog',
+      label: td('adminNavGroupCatalog'),
+      items: [
+        {
+          id: 'products',
+          label: td('adminSidebarProducts'),
+          icon: Package,
+        },
+        {
+          id: 'add_product',
+          label: td('adminSidebarAddProduct'),
+          icon: Plus,
+        },
+      ],
+    },
+    {
+      key: 'team',
+      label: td('adminNavGroupTeam'),
+      items: [
+        {
+          id: 'employees',
+          label: td('adminSectionEmployees'),
+          icon: UserCheck,
+        },
+        {
+          id: 'audit_logs',
+          label: td('adminSidebarAuditLogs'),
+          icon: History,
+        },
+      ],
+    },
+    {
+      key: 'system',
+      label: td('adminNavGroupSystem'),
+      items: [
+        {
+          id: 'website_editor',
+          label: td('adminSectionWebsite'),
+          icon: Globe,
+        },
+        {
+          id: 'checkout_form',
+          label: td('adminSidebarCheckoutForm'),
+          icon: SlidersHorizontal,
+        },
+        {
+          id: 'settings',
+          label: td('adminSectionSettings'),
+          icon: Settings,
+        },
+      ],
+    },
+  ];
+  const sidebarItems = sidebarGroups.flatMap((g) => g.items);
+  const mobileQuickIds: AdminSection[] = [
+    'notifications',
+    'payment_verification',
+    'shipping_orders',
+    'refund_requests',
+    'overview',
+  ];
+  const mobileQuickItems = mobileQuickIds
+    .map((id) => sidebarItems.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const activeGroupLabel =
+    sidebarGroups.find((g) => g.items.some((i) => i.id === section))?.label ??
+    '';
 
   const selectSection = (s: AdminSection) => {
     if (s === 'add_product' && section !== 'add_product') {
