@@ -242,6 +242,9 @@ export function StoreProductsManagerPanel({
     setNotice(null);
     if (mode === 'split') {
       onSplitViewChange?.('form');
+      window.setTimeout(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 40);
     } else {
       window.setTimeout(() => {
         formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1069,43 +1072,87 @@ export function StoreProductsManagerPanel({
                   key={p.id}
                   className="bg-white rounded-2xl border border-black/[0.08] p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3"
                 >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <div className="w-12 h-12 rounded-xl bg-[#F8F9FA] border border-black/[0.05] flex items-center justify-center shrink-0 overflow-hidden">
-                      {p.image_url && !failedThumbIds[p.id] ? (
-                        <img
-                          src={p.image_url}
-                          alt={p.name}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setFailedThumbIds((prev) => ({
-                              ...prev,
-                              [p.id]: true,
-                            }))
-                          }
-                          className="w-full h-full object-cover block"
-                        />
-                      ) : p.product_type === 'discount' ? (
-                        <Tag className="w-5 h-5 text-[#D90429]" />
-                      ) : p.product_type === 'coins' ? (
-                        <Coins className="w-5 h-5 text-[#D90429]" />
-                      ) : p.product_type === 'packs' ? (
-                        <Package className="w-5 h-5 text-[#D90429]" />
-                      ) : (
-                        <User className="w-5 h-5 text-[#D90429]" />
-                      )}
+                  {canManageProducts || canManageImages || isAdmin ? (
+                    <button
+                      type="button"
+                      onClick={() => startEditProduct(p)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-start rounded-xl hover:bg-[#F9FAFB] -m-1 p-1 transition-colors cursor-pointer"
+                    >
+                      <div className="w-12 h-12 rounded-xl bg-[#F8F9FA] border border-black/[0.05] flex items-center justify-center shrink-0 overflow-hidden">
+                        {p.image_url && !failedThumbIds[p.id] ? (
+                          <img
+                            src={p.image_url}
+                            alt={p.name}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedThumbIds((prev) => ({
+                                ...prev,
+                                [p.id]: true,
+                              }))
+                            }
+                            className="w-full h-full object-cover block"
+                          />
+                        ) : p.product_type === 'discount' ? (
+                          <Tag className="w-5 h-5 text-[#D90429]" />
+                        ) : p.product_type === 'coins' ? (
+                          <Coins className="w-5 h-5 text-[#D90429]" />
+                        ) : p.product_type === 'packs' ? (
+                          <Package className="w-5 h-5 text-[#D90429]" />
+                        ) : (
+                          <User className="w-5 h-5 text-[#D90429]" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-display text-sm font-bold text-[#111827] truncate">
+                          {p.name}
+                        </p>
+                        <p className="text-[11px] text-[#6B7280] capitalize">
+                          {p.product_type} · {p.platform} ·{' '}
+                          <span className="font-bold text-[#D90429]">
+                            {formatUsdPrice(p.current_price)}
+                          </span>
+                        </p>
+                      </div>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-12 h-12 rounded-xl bg-[#F8F9FA] border border-black/[0.05] flex items-center justify-center shrink-0 overflow-hidden">
+                        {p.image_url && !failedThumbIds[p.id] ? (
+                          <img
+                            src={p.image_url}
+                            alt={p.name}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setFailedThumbIds((prev) => ({
+                                ...prev,
+                                [p.id]: true,
+                              }))
+                            }
+                            className="w-full h-full object-cover block"
+                          />
+                        ) : p.product_type === 'discount' ? (
+                          <Tag className="w-5 h-5 text-[#D90429]" />
+                        ) : p.product_type === 'coins' ? (
+                          <Coins className="w-5 h-5 text-[#D90429]" />
+                        ) : p.product_type === 'packs' ? (
+                          <Package className="w-5 h-5 text-[#D90429]" />
+                        ) : (
+                          <User className="w-5 h-5 text-[#D90429]" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-display text-sm font-bold text-[#111827] truncate">
+                          {p.name}
+                        </p>
+                        <p className="text-[11px] text-[#6B7280] capitalize">
+                          {p.product_type} · {p.platform} ·{' '}
+                          <span className="font-bold text-[#D90429]">
+                            {formatUsdPrice(p.current_price)}
+                          </span>
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="font-display text-sm font-bold text-[#111827] truncate">
-                        {p.name}
-                      </p>
-                      <p className="text-[11px] text-[#6B7280] capitalize">
-                        {p.product_type} · {p.platform} ·{' '}
-                        <span className="font-bold text-[#D90429]">
-                          {formatUsdPrice(p.current_price)}
-                        </span>
-                      </p>
-                    </div>
-                  </div>
+                  )}
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     {(canManageProducts || isAdmin) && (

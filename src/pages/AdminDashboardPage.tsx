@@ -1165,8 +1165,11 @@ export function AdminDashboardPage({
     sidebarGroups.find((g) => g.items.some((i) => i.id === section))?.label ??
     '';
 
-  const selectSection = (s: AdminSection) => {
-    if (s === 'add_product' && section !== 'add_product') {
+  const selectSection = (
+    s: AdminSection,
+    options?: { resetForm?: boolean }
+  ) => {
+    if (s === 'add_product' && options?.resetForm) {
       setAddProductResetTrigger((n) => n + 1);
     }
     setSection(s);
@@ -1213,7 +1216,11 @@ export function AdminDashboardPage({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => selectSection(item.id)}
+                      onClick={() =>
+                        selectSection(item.id, {
+                          resetForm: item.id === 'add_product',
+                        })
+                      }
                       className={`w-full min-h-[38px] px-2.5 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors ${
                         active
                           ? 'bg-[#D90429] text-white font-bold'
@@ -2228,7 +2235,11 @@ export function AdminDashboardPage({
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => selectSection(item.id)}
+                          onClick={() =>
+                            selectSection(item.id, {
+                              resetForm: item.id === 'add_product',
+                            })
+                          }
                           className={`w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors ${
                             active
                               ? 'bg-[#D90429] text-white font-bold'
