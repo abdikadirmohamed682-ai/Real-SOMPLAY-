@@ -25,6 +25,19 @@ export {
   VIDEO_VIEWS_BACKEND_AVAILABLE,
 };
 
+interface RawPollRow {
+  id: string;
+  post_id: string;
+  question: string;
+  created_at: string;
+  poll_options: Array<{
+    id: string;
+    poll_id: string;
+    label: string;
+    position: number;
+  }> | null;
+}
+
 interface RawPostRow {
   id: string;
   author_id: string;
@@ -37,18 +50,15 @@ interface RawPostRow {
   author: Profile;
   post_likes?: Array<{ count: number }> | { count: number } | null;
   post_comments?: Array<{ count: number }> | { count: number } | null;
-  polls: Array<{
-    id: string;
-    post_id: string;
-    question: string;
-    created_at: string;
-    poll_options: Array<{
-      id: string;
-      poll_id: string;
-      label: string;
-      position: number;
-    }>;
-  }>;
+  polls: RawPollRow | RawPollRow[] | null;
+}
+
+function extractRawPoll(
+  value: RawPollRow | RawPollRow[] | null | undefined
+): RawPollRow | null {
+  if (!value) return null;
+  if (Array.isArray(value)) return value[0] ?? null;
+  return value.id ? value : null;
 }
 
 function extractEmbeddedCount(value: unknown): number {
@@ -70,8 +80,8 @@ async function hydratePosts(
   const client = requireSupabase();
   const postIds = rawPosts.map((p) => p.id);
   const pollIds = rawPosts
-    .flatMap((p) => p.polls ?? [])
-    .map((poll) => poll.id);
+    .map((p) => extractRawPoll(p.polls)?.id ?? null)
+    .filter((id): id is string => Boolean(id));
 
   const [myLikesRes, savesRes, pollResultsRes] = await Promise.all([
     currentUserId
@@ -132,7 +142,7 @@ async function hydratePosts(
   }
 
   return rawPosts.map((post) => {
-    const rawPoll = post.polls?.[0] ?? null;
+    const rawPoll = extractRawPoll(post.polls);
     let poll: PollWithDetails | null = null;
 
     if (rawPoll) {
