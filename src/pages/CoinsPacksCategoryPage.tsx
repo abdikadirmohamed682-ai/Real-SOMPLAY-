@@ -59,6 +59,10 @@ import {
   type PendingPurchaseIntent,
   type PurchaseModalDraft,
 } from '../lib/purchaseIntent';
+import {
+  buildStoreProductListJsonLd,
+  setDynamicJsonLd,
+} from '../lib/seo';
 import type { PurchaseAuthRequestInput } from '../components/coins/CoinsPacksSection';
 
 type ActiveStoreCategory = Exclude<StoreProductType, 'packs'>;
@@ -75,19 +79,22 @@ interface CoinsPacksCategoryPageProps {
 
 const CATEGORY_META: Record<
   ActiveStoreCategory,
-  { title: string; emptyLabel: string }
+  { title: string; emptyLabel: string; path: string }
 > = {
   discount: {
     title: 'Discount Offers',
     emptyLabel: 'No discount offers are currently available.',
+    path: '/discounts',
   },
   coins: {
-    title: 'Coins',
+    title: 'eFootball Coins',
     emptyLabel: 'No coin packages are currently available.',
+    path: '/coins',
   },
   player: {
-    title: 'Player',
+    title: 'Players & Offers',
     emptyLabel: 'No player offers are currently available.',
+    path: '/players',
   },
 };
 
@@ -282,6 +289,15 @@ export function CoinsPacksCategoryPage({
       unsubscribeSettings();
     };
   }, [loadCategoryProducts, selectedPlatform]);
+
+  useEffect(() => {
+    setDynamicJsonLd(
+      buildStoreProductListJsonLd(category, products, meta.path)
+    );
+    return () => {
+      setDynamicJsonLd(null);
+    };
+  }, [category, products, meta.path]);
 
   return (
     <div className="w-full flex-1 flex flex-col px-3 md:px-0 py-3.5 md:py-5 space-y-4">

@@ -127,7 +127,7 @@ const TrainingGalleryCard = memo(function TrainingGalleryCard({
           <img
             ref={imgRef}
             src={player.image_url}
-            alt={player.name}
+            alt={`${player.name} — eFootball Player Training Build | SOMPLAY`}
             loading={isNearFold ? 'eager' : 'lazy'}
             fetchPriority={
               isViewportPriority ? 'high' : isNearFold ? 'auto' : 'low'

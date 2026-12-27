@@ -35,6 +35,14 @@ import {
   createPendingPurchaseIntent,
   type PendingPurchaseIntent,
 } from './lib/purchaseIntent';
+import {
+  applyPageSeo,
+  getCanonicalPathForState,
+  getPageSeoMeta,
+  parseInitialPathRoute,
+  setDynamicJsonLd,
+  syncBrowserUrlPath,
+} from './lib/seo';
 
 const AdminDashboardPage = lazy(() =>
   import('./pages/AdminDashboardPage').then((m) => ({
@@ -357,6 +365,7 @@ function MainShell({
   const [initialDashboardRoute] = useState<
     'admin_dashboard' | 'employee_dashboard' | null
   >(() => getDashboardRouteFromUrl());
+  const [initialPathRoute] = useState(() => parseInitialPathRoute());
   const [route, setRoute] = useState<AppRoute>(() =>
     pendingPurchase
       ? pendingPurchase.route
@@ -364,7 +373,9 @@ function MainShell({
         ? 'player_detail'
         : initialDashboardRoute
           ? initialDashboardRoute
-          : 'home'
+          : initialPathRoute
+            ? initialPathRoute.route
+            : 'home'
   );
   const [adminCenterLaunchNonce, setAdminCenterLaunchNonce] = useState(0);
   const [employeeCenterLaunchNonce, setEmployeeCenterLaunchNonce] = useState(0);
@@ -373,7 +384,9 @@ function MainShell({
       ? pendingPurchase.homeTab
       : initialPlayerId
         ? 'player_training'
-        : 'community'
+        : initialPathRoute
+          ? initialPathRoute.homeTab
+          : 'community'
   );
   const [selectedTrainingPlayerId, setSelectedTrainingPlayerId] = useState<
     string | null
@@ -574,13 +587,26 @@ function MainShell({
         setRoute(dashRoute);
         return;
       }
+      const pathRoute = parseInitialPathRoute();
+      if (pathRoute) {
+        setHomeTab(pathRoute.homeTab);
+        setRoute(pathRoute.route);
+        return;
+      }
       setRoute((current) =>
         current === 'player_detail' ||
         current === 'admin_dashboard' ||
-        current === 'employee_dashboard'
+        current === 'employee_dashboard' ||
+        current === 'coins_packs_coins' ||
+        current === 'coins_packs_discount' ||
+        current === 'coins_packs_player' ||
+        current === 'friends'
           ? 'home'
           : current
       );
+      if (window.location.pathname === '/' || window.location.pathname === '') {
+        setHomeTab('community');
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -858,6 +884,33 @@ function MainShell({
       setActiveScope('customer');
     }
   }, [route, isAdmin, setActiveScope]);
+
+  // Keep page SEO metadata, canonical URL, and robots directive synced with active view
+  useEffect(() => {
+    // PlayerDetailPage and CoinsPacksCategoryPage manage their own richer dynamic JSON-LD
+    if (
+      route !== 'player_detail' &&
+      route !== 'coins_packs_coins' &&
+      route !== 'coins_packs_discount' &&
+      route !== 'coins_packs_player'
+    ) {
+      setDynamicJsonLd(null);
+    }
+    if (route !== 'player_detail') {
+      applyPageSeo(getPageSeoMeta(route, homeTab));
+    }
+    if (
+      route === 'home' ||
+      route === 'coins_packs_coins' ||
+      route === 'coins_packs_discount' ||
+      route === 'coins_packs_player' ||
+      route === 'friends'
+    ) {
+      syncBrowserUrlPath(getCanonicalPathForState(route, homeTab), {
+        replace: true,
+      });
+    }
+  }, [route, homeTab]);
 
   const navActiveRoute: AppRoute =
     route === 'player_detail' ||

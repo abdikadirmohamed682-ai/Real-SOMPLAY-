@@ -46,7 +46,9 @@ export const StoreProductCard = memo(function StoreProductCard({
         {product.image_url && !imgError ? (
           <img
             src={product.image_url}
-            alt={displayTitle}
+            alt={`${displayTitle} — eFootball ${
+              isDiscount ? 'Discount Offer' : isCoins ? 'Coins Top Up' : 'Player Offer'
+            } | SOMPLAY`}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"

@@ -11,6 +11,11 @@ import {
   toReadableTrainingError,
   TRAINING_ICON_OPTIONS,
 } from '../services/playerTraining';
+import {
+  applyPageSeo,
+  setDynamicJsonLd,
+  SITE_ORIGIN,
+} from '../lib/seo';
 import type {
   TrainingIconKey,
   TrainingPlayerWithAttributes,
@@ -68,6 +73,43 @@ export function PlayerDetailPage({
     });
     return unsubscribe;
   }, [loadPlayer]);
+
+  useEffect(() => {
+    if (!player) return;
+    const playerPath = `/player-training?player=${encodeURIComponent(player.id)}`;
+    applyPageSeo({
+      title: `${player.name} — eFootball Player Training Build | SOMPLAY`,
+      description: `Free eFootball training progression build and attribute guide for ${player.name} on SOMPLAY.`,
+      path: playerPath,
+    });
+    setDynamicJsonLd({
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        {
+          '@type': 'ListItem',
+          position: 1,
+          name: 'SOMPLAY',
+          item: `${SITE_ORIGIN}/`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Player Training',
+          item: `${SITE_ORIGIN}/player-training`,
+        },
+        {
+          '@type': 'ListItem',
+          position: 3,
+          name: player.name,
+          item: `${SITE_ORIGIN}${playerPath}`,
+        },
+      ],
+    });
+    return () => {
+      setDynamicJsonLd(null);
+    };
+  }, [player]);
 
   const attributeValueMap = useMemo(() => {
     const map = new Map<TrainingIconKey, number>();
@@ -137,7 +179,7 @@ export function PlayerDetailPage({
           {/* Wide Horizontal Player Banner */}
           <TrainingPlayerBanner
             imageUrl={player.banner_image_url || player.image_url}
-            alt={player.name}
+            alt={`${player.name} — eFootball Player Stats & Training Guide on SOMPLAY`}
             fit={player.banner_fit}
             posX={player.banner_pos_x}
             posY={player.banner_pos_y}

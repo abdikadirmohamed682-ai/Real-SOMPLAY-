@@ -3,6 +3,7 @@ import { ArrowUp, Image as ImageIcon, RefreshCw } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
 import { TabSectionLoadingFallback } from '../components/LoadingFallback';
 import { PostCard } from '../components/PostCard';
+import { SeoInfoSection } from '../components/SeoInfoSection';
 import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
@@ -713,6 +714,11 @@ export function HomePage({
 
   return (
     <div className="w-full flex-1 flex flex-col">
+      {activeTab !== 'tournament' && (
+        <h1 className="sr-only">
+          SOMPLAY — eFootball Coins Somalia, Discount Offers, Players &amp; Somali Gaming Community
+        </h1>
+      )}
       {/* Top 4 Text Tabs */}
       <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] md:top-0 z-20 bg-white border-b border-black/[0.07]">
         <div
@@ -974,6 +980,11 @@ export function HomePage({
           </Suspense>
         </div>
       )}
+
+      <SeoInfoSection
+        onNavigateTab={setActiveTab}
+        onNavigateCategory={onOpenCoinsCategory}
+      />
     </div>
   );
 }
