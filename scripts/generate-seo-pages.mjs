@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SITE_ORIGIN = 'https://somplay.online';
+const SITE_ORIGIN = 'https://www.somplay.online';
 const DIST_DIR = path.resolve(process.cwd(), 'dist');
 const BASE_HTML_PATH = path.join(DIST_DIR, 'index.html');
 

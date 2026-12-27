@@ -1,43 +1,65 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
-    <loc>https://somplay.online/</loc>
+    <loc>https://www.somplay.online/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.somplay.online/" />
+    <xhtml:link rel="alternate" hreflang="so" href="https://www.somplay.online/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.somplay.online/" />
     <lastmod>2026-12-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://somplay.online/coins</loc>
+    <loc>https://www.somplay.online/coins</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.somplay.online/coins" />
+    <xhtml:link rel="alternate" hreflang="so" href="https://www.somplay.online/coins" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.somplay.online/coins" />
     <lastmod>2026-12-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://somplay.online/discounts</loc>
+    <loc>https://www.somplay.online/discounts</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.somplay.online/discounts" />
+    <xhtml:link rel="alternate" hreflang="so" href="https://www.somplay.online/discounts" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.somplay.online/discounts" />
     <lastmod>2026-12-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://somplay.online/players</loc>
+    <loc>https://www.somplay.online/players</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.somplay.online/players" />
+    <xhtml:link rel="alternate" hreflang="so" href="https://www.somplay.online/players" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.somplay.online/players" />
     <lastmod>2026-12-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://somplay.online/player-training</loc>
+    <loc>https://www.somplay.online/player-training</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.somplay.online/player-training" />
+    <xhtml:link rel="alternate" hreflang="so" href="https://www.somplay.online/player-training" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.somplay.online/player-training" />
     <lastmod>2026-12-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://somplay.online/community</loc>
+    <loc>https://www.somplay.online/community</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.somplay.online/community" />
+    <xhtml:link rel="alternate" hreflang="so" href="https://www.somplay.online/community" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.somplay.online/community" />
     <lastmod>2026-12-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://somplay.online/tournaments</loc>
+    <loc>https://www.somplay.online/tournaments</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://www.somplay.online/tournaments" />
+    <xhtml:link rel="alternate" hreflang="so" href="https://www.somplay.online/tournaments" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://www.somplay.online/tournaments" />
     <lastmod>2026-12-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>

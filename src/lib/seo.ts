@@ -1,6 +1,6 @@
 import type { AppRoute, HomeFeedTab, StoreProduct } from '../types/database';
 
-export const SITE_ORIGIN = 'https://somplay.online';
+export const SITE_ORIGIN = 'https://www.somplay.online';
 export const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.jpg`;
 
 export interface PageSeoMeta {

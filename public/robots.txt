@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://somplay.online/sitemap.xml
+Sitemap: https://www.somplay.online/sitemap.xml

@@ -27,7 +27,7 @@ const FAQ_ITEMS: Array<{ q: string; a: string }> = [
   },
   {
     q: 'Are SOMPLAY, Som Play, Somali Play & Soomaali Play the same site?',
-    a: 'Yes. Our official brand name is SOMPLAY (somplay.online). Common search spellings like Som Play, Somali Play, Soomaali Play, Somblay, SoomaPlay, Soomaali Baleey, or SoomaBleey all refer to this platform.',
+    a: 'Yes. Our official brand name is SOMPLAY (www.somplay.online). Common search spellings like Som Play, Somali Play, Soomaali Play, Somblay, SoomaPlay, Soomaali Baleey, or SoomaBleey all refer to this platform.',
   },
 ];
 
@@ -149,7 +149,7 @@ export const SeoInfoSection = memo(function SeoInfoSection({
         </div>
 
         <p className="text-[11px] text-[#6B7280] pt-1 border-t border-black/[0.05]">
-          © {new Date().getFullYear()} SOMPLAY (somplay.online) — eFootball Top
+          © {new Date().getFullYear()} SOMPLAY (www.somplay.online) — eFootball Top
           Up Somalia &amp; Somali Gaming Community.
         </p>
       </div>
