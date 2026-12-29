@@ -43,6 +43,8 @@ import { CenteredOrderModal } from './CenteredOrderModal';
 import { BufferingSpinner } from './OrderFlowSubModals';
 import { scrollFocusedFieldIntoView } from '../../lib/mobileFormNavigation';
 import type { PurchaseModalDraft } from '../../lib/purchaseIntent';
+import { getOrCreateReferralVisitorKey } from '../../lib/referralTracking';
+import { attachInfluencerOrderAttribution } from '../../services/influencers';
 
 interface StorePurchaseModalProps {
   product: StoreProduct | null;
@@ -143,6 +145,7 @@ export function StorePurchaseModal({
 
   // Inputs (one field per step)
   const [senderPhone, setSenderPhone] = useState('');
+  const [promoCode, setPromoCode] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   // Mobile keyboard / visualViewport height adaptation while keeping modal centered
@@ -188,6 +191,7 @@ export function StorePurchaseModal({
     setProductImgError(false);
     setCreatedOrderId(null);
     setFormError(null);
+    setPromoCode('');
     setPaymentLoadError(null);
     setCheckoutPaymentCfg(DEFAULT_PAYMENT_CONFIG);
     submittingRef.current = false;
@@ -410,6 +414,26 @@ export function StorePurchaseModal({
         );
         return;
       }
+
+      // Non-blocking influencer attribution (must never fail or delay checkout)
+      const guestAccessToken = !user
+        ? isValidUuidToken(created.access_token)
+          ? created.access_token
+          : isValidUuidToken(savedGuestToken)
+            ? savedGuestToken
+            : null
+        : null;
+      const visitorKey = getOrCreateReferralVisitorKey() || null;
+      const cleanedPromoCode = promoCode.trim() || null;
+
+      void attachInfluencerOrderAttribution({
+        paymentRequestId: created.payment_request_id,
+        accessToken: guestAccessToken,
+        visitorKey,
+        promoCode: cleanedPromoCode,
+      }).catch(() => {
+        // Silent non-blocking attribution call
+      });
 
       clearAttemptKey(product.id);
       submissionKeyRef.current = null;
@@ -750,7 +774,7 @@ export function StorePurchaseModal({
                 type="tel"
                 inputMode="tel"
                 autoComplete="tel"
-                enterKeyHint="done"
+                enterKeyHint="next"
                 autoFocus
                 value={senderPhone}
                 onFocus={handleInputFocus}
@@ -762,6 +786,32 @@ export function StorePurchaseModal({
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
                 required
               />
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="checkout-promo-code"
+                  className="block font-display text-xs font-semibold text-[#374151]"
+                >
+                  Promo Code (Optional)
+                </label>
+                <input
+                  id="checkout-promo-code"
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  maxLength={32}
+                  enterKeyHint="done"
+                  value={promoCode}
+                  onFocus={handleInputFocus}
+                  onChange={(e) => setPromoCode(e.target.value)}
+                  placeholder="Enter promo code if you have one"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-black/[0.12] bg-white text-base sm:text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#D90429]/20 focus:border-[#D90429]"
+                />
+                <p className="text-[11px] text-[#6B7280]">
+                  Optional referral code — does not change the price.
+                </p>
+              </div>
 
               {formError && (
                 <p

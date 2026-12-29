@@ -144,6 +144,7 @@ export function getPageSeoMeta(
       };
     case 'admin_dashboard':
     case 'employee_dashboard':
+    case 'influencer_dashboard':
     case 'coins_packs_admin':
     case 'player_training_admin':
     case 'messages':
@@ -313,6 +314,7 @@ export function syncBrowserUrlPath(
   const search = window.location.search;
   const params = new URLSearchParams(search);
   const keepSearch =
+    params.has('ref') ||
     params.has('player') ||
     params.has('route') ||
     params.has('view') ||

@@ -43,6 +43,7 @@ import {
   setDynamicJsonLd,
   syncBrowserUrlPath,
 } from './lib/seo';
+import { recordReferralVisitFromUrl } from './lib/referralTracking';
 
 const AdminDashboardPage = lazy(() =>
   import('./pages/AdminDashboardPage').then((m) => ({
@@ -52,6 +53,11 @@ const AdminDashboardPage = lazy(() =>
 const EmployeeDashboardPage = lazy(() =>
   import('./pages/EmployeeDashboardPage').then((m) => ({
     default: m.EmployeeDashboardPage,
+  }))
+);
+const InfluencerDashboardPage = lazy(() =>
+  import('./pages/InfluencerDashboardPage').then((m) => ({
+    default: m.InfluencerDashboardPage,
   }))
 );
 const CoinsPacksAdminPage = lazy(() =>
@@ -289,7 +295,11 @@ const DesktopRightPanel = memo(function DesktopRightPanel({
   );
 });
 
-function getDashboardRouteFromUrl(): 'admin_dashboard' | 'employee_dashboard' | null {
+function getDashboardRouteFromUrl():
+  | 'admin_dashboard'
+  | 'employee_dashboard'
+  | 'influencer_dashboard'
+  | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   const routeParam = params.get('route') ?? params.get('view') ?? params.get('panel');
@@ -298,6 +308,9 @@ function getDashboardRouteFromUrl(): 'admin_dashboard' | 'employee_dashboard' | 
   }
   if (routeParam === 'employee_dashboard' || routeParam === 'employee') {
     return 'employee_dashboard';
+  }
+  if (routeParam === 'influencer_dashboard' || routeParam === 'influencer') {
+    return 'influencer_dashboard';
   }
   return null;
 }
@@ -356,14 +369,21 @@ function MainShell({
   onConsumePendingPurchase,
   onCancelPendingPurchase,
 }: MainShellProps) {
-  const { user, isTrainingStaff, isAdmin, isEmployee, isStaffActive } = useAuth();
+  const {
+    user,
+    isTrainingStaff,
+    isAdmin,
+    isEmployee,
+    isStaffActive,
+    isInfluencer,
+  } = useAuth();
   const { setActiveScope } = useLanguage();
   const { lang: customerLang, tc } = useCustomerI18n();
   const { hasStaffAccess, unreadNotificationsCount: staffUnreadCount } =
     useStaffNotifications();
   const [initialPlayerId] = useState<string | null>(() => getPlayerIdFromUrl());
   const [initialDashboardRoute] = useState<
-    'admin_dashboard' | 'employee_dashboard' | null
+    'admin_dashboard' | 'employee_dashboard' | 'influencer_dashboard' | null
   >(() => getDashboardRouteFromUrl());
   const [initialPathRoute] = useState(() => parseInitialPathRoute());
   const [route, setRoute] = useState<AppRoute>(() =>
@@ -583,7 +603,11 @@ function MainShell({
       }
       const dashRoute = getDashboardRouteFromUrl();
       setSelectedTrainingPlayerId(null);
-      if (dashRoute === 'admin_dashboard' || dashRoute === 'employee_dashboard') {
+      if (
+        dashRoute === 'admin_dashboard' ||
+        dashRoute === 'employee_dashboard' ||
+        dashRoute === 'influencer_dashboard'
+      ) {
         setRoute(dashRoute);
         return;
       }
@@ -597,6 +621,7 @@ function MainShell({
         current === 'player_detail' ||
         current === 'admin_dashboard' ||
         current === 'employee_dashboard' ||
+        current === 'influencer_dashboard' ||
         current === 'coins_packs_coins' ||
         current === 'coins_packs_discount' ||
         current === 'coins_packs_player' ||
@@ -682,6 +707,27 @@ function MainShell({
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [user, isEmployee, isAdmin, isStaffActive]);
 
+  const handleOpenInfluencerCenter = useCallback(() => {
+    if (!user || !isInfluencer) return;
+    if (getPlayerIdFromUrl()) {
+      updatePlayerQueryParam(null);
+    }
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      for (const key of ['view', 'panel', 'section', 'tab', 'record', 'bucket']) {
+        url.searchParams.delete(key);
+      }
+      url.searchParams.set('route', 'influencer_dashboard');
+      window.history.pushState(
+        {},
+        '',
+        `${url.pathname}${url.search}${url.hash}`
+      );
+    }
+    setRoute('influencer_dashboard');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [user, isInfluencer]);
+
   const handleNavigate = useCallback(
     (nextRoute: AppRoute) => {
       if (nextRoute === 'create' && !user) {
@@ -703,6 +749,11 @@ function MainShell({
 
       if (nextRoute === 'employee_dashboard') {
         handleOpenEmployeeCenter();
+        return;
+      }
+
+      if (nextRoute === 'influencer_dashboard') {
+        handleOpenInfluencerCenter();
         return;
       }
 
@@ -739,6 +790,7 @@ function MainShell({
       tc,
       handleOpenAdminCenter,
       handleOpenEmployeeCenter,
+      handleOpenInfluencerCenter,
     ]
   );
 
@@ -868,6 +920,7 @@ function MainShell({
   const isDashboardRoute =
     route === 'admin_dashboard' ||
     route === 'employee_dashboard' ||
+    route === 'influencer_dashboard' ||
     route === 'coins_packs_admin';
 
   useEffect(() => {
@@ -940,6 +993,7 @@ function MainShell({
           staffUnreadCount={hasStaffAccess ? staffUnreadCount : 0}
           onOpenAdminCenter={handleOpenAdminCenter}
           onOpenEmployeeCenter={handleOpenEmployeeCenter}
+          onOpenInfluencerCenter={handleOpenInfluencerCenter}
         />
 
         <div className="flex-1 min-w-0 flex flex-col">
@@ -956,6 +1010,7 @@ function MainShell({
               staffUnreadCount={hasStaffAccess ? staffUnreadCount : 0}
               onOpenAdminCenter={handleOpenAdminCenter}
               onOpenEmployeeCenter={handleOpenEmployeeCenter}
+              onOpenInfluencerCenter={handleOpenInfluencerCenter}
             />
           )}
 
@@ -1046,6 +1101,17 @@ function MainShell({
                       setRoute('home');
                     }}
                     notificationCenterLaunchNonce={employeeCenterLaunchNonce}
+                  />
+                )}
+
+                {route === 'influencer_dashboard' && (
+                  <InfluencerDashboardPage
+                    onBack={() => {
+                      clearDashboardQueryParams();
+                      setHomeTab('community');
+                      setRoute('home');
+                    }}
+                    onOpenAuth={openDirectAuth}
                   />
                 )}
 
@@ -1385,6 +1451,10 @@ export default function App() {
   useVisualViewport();
   const [pendingPurchase, setPendingPurchase] =
     useState<PendingPurchaseIntent | null>(null);
+
+  useEffect(() => {
+    void recordReferralVisitFromUrl();
+  }, []);
 
   const handleConsumePendingPurchase = useCallback((intentId: string) => {
     setPendingPurchase((prev) => (prev?.id === intentId ? null : prev));

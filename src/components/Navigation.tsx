@@ -4,6 +4,7 @@ import {
   Briefcase,
   Home,
   LogOut,
+  Megaphone,
   MessageCircle,
   Plus,
   Search,
@@ -34,6 +35,7 @@ interface NavigationProps {
   staffUnreadCount?: number;
   onOpenAdminCenter?: () => void;
   onOpenEmployeeCenter?: () => void;
+  onOpenInfluencerCenter?: () => void;
   hideMobileChrome?: boolean;
 }
 
@@ -49,6 +51,7 @@ export const MobileTopBar = memo(function MobileTopBar({
   staffUnreadCount = 0,
   onOpenAdminCenter,
   onOpenEmployeeCenter,
+  onOpenInfluencerCenter,
 }: Pick<
   NavigationProps,
   | 'activeRoute'
@@ -62,8 +65,9 @@ export const MobileTopBar = memo(function MobileTopBar({
   | 'staffUnreadCount'
   | 'onOpenAdminCenter'
   | 'onOpenEmployeeCenter'
+  | 'onOpenInfluencerCenter'
 >) {
-  const { isAdmin, isEmployee, isStaffActive } = useAuth();
+  const { isAdmin, isEmployee, isStaffActive, isInfluencer } = useAuth();
   const staffBadgeText = formatBadgeCount(staffUnreadCount);
 
   return (
@@ -134,6 +138,26 @@ export const MobileTopBar = memo(function MobileTopBar({
                   {staffBadgeText}
                 </span>
               )}
+            </button>
+          )}
+
+          {isInfluencer && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenInfluencerCenter
+                  ? onOpenInfluencerCenter()
+                  : onNavigate('influencer_dashboard')
+              }
+              className={`min-h-[40px] min-w-[36px] min-[360px]:min-h-[44px] min-[360px]:min-w-[44px] flex items-center justify-center rounded-full transition-colors ${
+                activeRoute === 'influencer_dashboard'
+                  ? 'bg-[#D90429]/10 text-[#D90429]'
+                  : 'text-[#111827] hover:bg-[#F3F4F6]'
+              }`}
+              aria-label="Influencer Dashboard"
+              title="Influencer Dashboard"
+            >
+              <Megaphone className="w-5 h-5" strokeWidth={2} />
             </button>
           )}
 
@@ -300,8 +324,17 @@ export const DesktopSidebar = memo(function DesktopSidebar({
   staffUnreadCount = 0,
   onOpenAdminCenter,
   onOpenEmployeeCenter,
+  onOpenInfluencerCenter,
 }: Omit<NavigationProps, 'hideMobileChrome'>) {
-  const { user, profile, logout, isAdmin, isEmployee, isStaffActive } = useAuth();
+  const {
+    user,
+    profile,
+    logout,
+    isAdmin,
+    isEmployee,
+    isStaffActive,
+    isInfluencer,
+  } = useAuth();
 
   const navItems: Array<{
     route: AppRoute;
@@ -336,6 +369,15 @@ export const DesktopSidebar = memo(function DesktopSidebar({
       icon: Briefcase,
       badge: staffUnreadCount,
       onClick: onOpenEmployeeCenter,
+    });
+  }
+
+  if (isInfluencer) {
+    navItems.push({
+      route: 'influencer_dashboard',
+      label: 'Influencer',
+      icon: Megaphone,
+      onClick: onOpenInfluencerCenter,
     });
   }
 

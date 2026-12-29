@@ -6,6 +6,7 @@ import {
   History,
   Inbox,
   LayoutDashboard,
+  Megaphone,
   Menu,
   MessageSquare,
   Package,
@@ -27,6 +28,7 @@ import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel
 import { AdminAuditLogsPanel } from '../components/dashboard/AdminAuditLogsPanel';
 import { AdminCheckoutFormSettingsPanel } from '../components/dashboard/AdminCheckoutFormSettingsPanel';
 import { AdminEmployeesPanel } from '../components/dashboard/AdminEmployeesPanel';
+import { AdminInfluencersPanel } from '../components/dashboard/AdminInfluencersPanel';
 import { AdminWebsiteEditorPanel } from '../components/dashboard/AdminWebsiteEditorPanel';
 import { DashboardCharts } from '../components/dashboard/DashboardCharts';
 import { DashboardLanguageSelectorCard } from '../components/dashboard/DashboardLanguageSelectorCard';
@@ -1122,6 +1124,11 @@ export function AdminDashboardPage({
           icon: UserCheck,
         },
         {
+          id: 'influencers',
+          label: 'Influencers',
+          icon: Megaphone,
+        },
+        {
           id: 'audit_logs',
           label: td('adminSidebarAuditLogs'),
           icon: History,
@@ -2025,6 +2032,9 @@ export function AdminDashboardPage({
             onRefresh={() => loadSectionDependencies('employees', true)}
           />
         )}
+
+        {/* 6B. INFLUENCERS (Admin Only) */}
+        {section === 'influencers' && <AdminInfluencersPanel />}
 
         {/* 7. ANALYTICS */}
         {section === 'analytics' && (

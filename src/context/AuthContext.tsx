@@ -19,6 +19,7 @@ import {
   subscribeToAuthChanges,
   verifyRecoveryTokenHash,
 } from '../services/auth';
+import { getMyInfluencerId } from '../services/influencers';
 import { ensureUserProfile, touchLastSeen } from '../services/profiles';
 import type { Profile } from '../types/database';
 
@@ -44,6 +45,9 @@ interface AuthContextValue {
   isEmployee: boolean;
   isStaffActive: boolean;
   isTrainingStaff: boolean;
+  influencerId: string | null;
+  isInfluencer: boolean;
+  influencerLoading: boolean;
   loading: boolean;
   isPasswordRecovery: boolean;
   recoveryError: string | null;
@@ -63,6 +67,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profileLoading, setProfileLoading] =
     useState<boolean>(isSupabaseConfigured);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [influencerId, setInfluencerId] = useState<string | null>(null);
+  const [influencerLoading, setInfluencerLoading] = useState<boolean>(
+    isSupabaseConfigured
+  );
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(
     initialAuthCallbackInfo.isRecoveryUrl
   );
@@ -78,6 +86,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     promise: Promise<void>;
   } | null>(null);
   const loadedProfileUserIdRef = useRef<string | null>(null);
+  const inFlightInfluencerRef = useRef<{
+    userId: string;
+    promise: Promise<void>;
+  } | null>(null);
+  const loadedInfluencerUserIdRef = useRef<string | null>(null);
+
+  const loadInfluencerForUser = useCallback(
+    async (
+      authUserId: string,
+      options?: { force?: boolean; silent?: boolean }
+    ) => {
+      const force = options?.force ?? false;
+      const silent = options?.silent ?? false;
+      if (
+        !force &&
+        inFlightInfluencerRef.current?.userId === authUserId
+      ) {
+        return inFlightInfluencerRef.current.promise;
+      }
+      if (!force && loadedInfluencerUserIdRef.current === authUserId) {
+        setInfluencerLoading(false);
+        return;
+      }
+
+      const showLoadingState =
+        !silent || loadedInfluencerUserIdRef.current !== authUserId;
+      if (showLoadingState) {
+        setInfluencerLoading(true);
+      }
+
+      const task = (async () => {
+        try {
+          const nextInfluencerId = await getMyInfluencerId();
+          loadedInfluencerUserIdRef.current = authUserId;
+          setInfluencerId(nextInfluencerId);
+        } catch {
+          if (!silent) {
+            setInfluencerId(null);
+          }
+        } finally {
+          if (inFlightInfluencerRef.current?.userId === authUserId) {
+            inFlightInfluencerRef.current = null;
+          }
+          if (showLoadingState) {
+            setInfluencerLoading(false);
+          }
+        }
+      })();
+
+      inFlightInfluencerRef.current = { userId: authUserId, promise: task };
+      return task;
+    },
+    []
+  );
 
   const loadProfileForUser = useCallback(
     async (
@@ -140,6 +202,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!isSupabaseConfigured) {
       setLoading(false);
       setProfileLoading(false);
+      setInfluencerLoading(false);
       return;
     }
 
@@ -157,13 +220,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (loadedProfileUserIdRef.current !== nextSession.user.id) {
           setProfileLoading(true);
         }
+        if (loadedInfluencerUserIdRef.current !== nextSession.user.id) {
+          setInfluencerLoading(true);
+        }
         void loadProfileForUser(nextSession.user);
+        void loadInfluencerForUser(nextSession.user.id);
       } else {
         loadedProfileUserIdRef.current = null;
         inFlightProfileRef.current = null;
+        loadedInfluencerUserIdRef.current = null;
+        inFlightInfluencerRef.current = null;
         setProfile(null);
         setProfileError(null);
         setProfileLoading(false);
+        setInfluencerId(null);
+        setInfluencerLoading(false);
       }
       setLoading(false);
     });
@@ -185,9 +256,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (verifiedSession?.user) {
               setSession(verifiedSession);
               setUser(verifiedSession.user);
+              void loadInfluencerForUser(verifiedSession.user.id);
               await loadProfileForUser(verifiedSession.user);
             } else {
               setProfileLoading(false);
+              setInfluencerLoading(false);
             }
             return;
           } catch (verifyErr) {
@@ -199,6 +272,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 : 'This password recovery link is invalid or has expired.'
             );
             setProfileLoading(false);
+            setInfluencerLoading(false);
             return;
           }
         }
@@ -208,9 +282,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSession(currentSession);
         setUser(currentSession?.user ?? null);
         if (currentSession?.user) {
+          void loadInfluencerForUser(currentSession.user.id);
           await loadProfileForUser(currentSession.user);
         } else {
           setProfileLoading(false);
+          setInfluencerLoading(false);
           if (
             initialAuthCallbackInfo.isRecoveryUrl &&
             !initialAuthCallbackInfo.errorDescription
@@ -224,11 +300,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         if (active) {
           loadedProfileUserIdRef.current = null;
+          loadedInfluencerUserIdRef.current = null;
+          inFlightInfluencerRef.current = null;
           setSession(null);
           setUser(null);
           setProfile(null);
           setProfileError(null);
           setProfileLoading(false);
+          setInfluencerId(null);
+          setInfluencerLoading(false);
         }
       } finally {
         if (active) setLoading(false);
@@ -241,7 +321,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
       unsubscribe();
     };
-  }, [loadProfileForUser]);
+  }, [loadProfileForUser, loadInfluencerForUser]);
 
   const lastProfileSyncAtRef = useRef<number>(0);
 
@@ -257,6 +337,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (now - lastProfileSyncAtRef.current >= 5_000) {
           lastProfileSyncAtRef.current = now;
           void loadProfileForUser(user, { force: true, silent: true });
+          void loadInfluencerForUser(user.id, { force: true, silent: true });
         }
       }
     };
@@ -284,7 +365,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('focus', onFocus);
       window.clearInterval(interval);
     };
-  }, [user, loadProfileForUser]);
+  }, [user, loadProfileForUser, loadInfluencerForUser]);
 
   const refreshProfile = useCallback(async () => {
     const latestSession = await getCurrentSession().catch(() => null);
@@ -294,18 +375,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(latestSession.user);
     }
     if (!activeUser) return;
+    void loadInfluencerForUser(activeUser.id, { force: true, silent: true });
     await loadProfileForUser(activeUser, { force: true });
-  }, [user, loadProfileForUser]);
+  }, [user, loadProfileForUser, loadInfluencerForUser]);
 
   const logout = useCallback(async () => {
     await authSignOut();
     loadedProfileUserIdRef.current = null;
     inFlightProfileRef.current = null;
+    loadedInfluencerUserIdRef.current = null;
+    inFlightInfluencerRef.current = null;
     setSession(null);
     setUser(null);
     setProfile(null);
     setProfileError(null);
     setProfileLoading(false);
+    setInfluencerId(null);
+    setInfluencerLoading(false);
     setIsPasswordRecovery(false);
     setRecoveryError(null);
     clearAuthCallbackUrlParams();
@@ -320,11 +406,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(nextSession.user);
       setProfileLoading(true);
       setProfileError(null);
+      setInfluencerLoading(true);
       setIsPasswordRecovery(false);
       setRecoveryError(null);
+      void loadInfluencerForUser(nextSession.user.id, { force: true });
       await loadProfileForUser(nextSession.user, { force: true });
     },
-    [loadProfileForUser]
+    [loadProfileForUser, loadInfluencerForUser]
   );
 
   const clearPasswordRecovery = useCallback(() => {
@@ -338,6 +426,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isEmployee =
     Boolean(user) && profile?.role === 'employee' && isStaffActive;
   const isTrainingStaff = isAdmin || isEmployee;
+  const isInfluencer = Boolean(user) && Boolean(influencerId);
   const requiresProfileSetup = isProfileSetupRequired(user, profile);
 
   const contextValue = useMemo<AuthContextValue>(
@@ -352,6 +441,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isEmployee,
       isStaffActive,
       isTrainingStaff,
+      influencerId,
+      isInfluencer,
+      influencerLoading,
       loading,
       isPasswordRecovery,
       recoveryError,
@@ -371,6 +463,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isEmployee,
       isStaffActive,
       isTrainingStaff,
+      influencerId,
+      isInfluencer,
+      influencerLoading,
       loading,
       isPasswordRecovery,
       recoveryError,

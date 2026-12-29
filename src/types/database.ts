@@ -19,7 +19,8 @@ export type AppRoute =
   | 'coins_packs_player'
   | 'coins_packs_admin'
   | 'admin_dashboard'
-  | 'employee_dashboard';
+  | 'employee_dashboard'
+  | 'influencer_dashboard';
 
 export type StoreProductType = 'discount' | 'coins' | 'player' | 'packs';
 
