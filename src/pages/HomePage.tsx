@@ -3,7 +3,6 @@ import { ArrowUp, Image as ImageIcon, RefreshCw } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
 import { TabSectionLoadingFallback } from '../components/LoadingFallback';
 import { PostCard } from '../components/PostCard';
-import { SeoInfoSection } from '../components/SeoInfoSection';
 import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
@@ -980,11 +979,6 @@ export function HomePage({
           </Suspense>
         </div>
       )}
-
-      <SeoInfoSection
-        onNavigateTab={setActiveTab}
-        onNavigateCategory={onOpenCoinsCategory}
-      />
     </div>
   );
 }
