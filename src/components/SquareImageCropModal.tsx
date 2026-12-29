@@ -24,6 +24,8 @@ export interface CropConfirmResult {
   cropState: CropState;
 }
 
+export type CropFitMode = 'cover' | 'contain';
+
 interface SquareImageCropModalProps {
   open: boolean;
   sourceFile: File | null;
@@ -33,6 +35,8 @@ interface SquareImageCropModalProps {
   confirmLabel?: string;
   defaultOutputName?: string;
   allowPreviewToggle?: boolean;
+  fitMode?: CropFitMode;
+  backgroundColor?: string;
   onCancel: () => void;
   onConfirm: (result: CropConfirmResult) => void;
 }
@@ -45,20 +49,30 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
+function computeBaseScale(
+  frameSize: number,
+  natural: { width: number; height: number },
+  fitMode: CropFitMode
+): number {
+  const scaleX = frameSize / natural.width;
+  const scaleY = frameSize / natural.height;
+  return fitMode === 'contain'
+    ? Math.min(scaleX, scaleY)
+    : Math.max(scaleX, scaleY);
+}
+
 function clampOffsets(
   nx: number,
   ny: number,
   zoom: number,
   frameSize: number,
-  natural: { width: number; height: number } | null
+  natural: { width: number; height: number } | null,
+  fitMode: CropFitMode
 ): { x: number; y: number } {
   if (!natural || frameSize <= 0 || natural.width <= 0 || natural.height <= 0) {
     return { x: 0, y: 0 };
   }
-  const baseScale = Math.max(
-    frameSize / natural.width,
-    frameSize / natural.height
-  );
+  const baseScale = computeBaseScale(frameSize, natural, fitMode);
   const drawW = natural.width * baseScale * zoom;
   const drawH = natural.height * baseScale * zoom;
   const maxX = Math.max(0, (drawW - frameSize) / 2);
@@ -78,11 +92,15 @@ export function SquareImageCropModal({
   confirmLabel = 'Apply Crop',
   defaultOutputName = 'somplay-image',
   allowPreviewToggle = true,
+  fitMode = 'cover',
+  backgroundColor,
   onCancel,
   onConfirm,
 }: SquareImageCropModalProps) {
   const { t } = useCustomerI18n();
   const resolvedSubtitle = subtitle ?? t('squareCropSubtitle');
+  const resolvedBackgroundColor =
+    backgroundColor ?? (fitMode === 'contain' ? '#000000' : '#FFFFFF');
   const frameRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(
@@ -107,10 +125,12 @@ export function SquareImageCropModal({
   const offsetRef = useRef(offset);
   const frameSizeRef = useRef(frameSize);
   const naturalSizeRef = useRef(naturalSize);
+  const fitModeRef = useRef(fitMode);
   zoomRef.current = zoom;
   offsetRef.current = offset;
   frameSizeRef.current = frameSize;
   naturalSizeRef.current = naturalSize;
+  fitModeRef.current = fitMode;
 
   // Create/revoke object URL for selected source file
   useEffect(() => {
@@ -159,7 +179,8 @@ export function SquareImageCropModal({
             prev.y,
             zoomRef.current,
             size,
-            naturalSizeRef.current
+            naturalSizeRef.current,
+            fitModeRef.current
           )
         );
       }
@@ -222,7 +243,14 @@ export function SquareImageCropModal({
         targetY = fy - ((fy - prevOffset.y) / prevZoom) * nextZoom;
       }
 
-      const clamped = clampOffsets(targetX, targetY, nextZoom, fSize, nat);
+      const clamped = clampOffsets(
+        targetX,
+        targetY,
+        nextZoom,
+        fSize,
+        nat,
+        fitModeRef.current
+      );
       zoomRef.current = nextZoom;
       offsetRef.current = clamped;
       setZoom(nextZoom);
@@ -251,7 +279,8 @@ export function SquareImageCropModal({
       offsetRef.current.y,
       zoomRef.current,
       fSize,
-      nat
+      nat,
+      fitModeRef.current
     );
     offsetRef.current = clamped;
     setOffset(clamped);
@@ -286,7 +315,8 @@ export function SquareImageCropModal({
         offsetRef.current.y + dy,
         zoomRef.current,
         frameSizeRef.current,
-        naturalSizeRef.current
+        naturalSizeRef.current,
+        fitModeRef.current
       );
       offsetRef.current = clamped;
       setOffset(clamped);
@@ -345,7 +375,8 @@ export function SquareImageCropModal({
             targetY,
             nextZoom,
             fSize,
-            naturalSizeRef.current
+            naturalSizeRef.current,
+            fitModeRef.current
           );
           zoomRef.current = nextZoom;
           offsetRef.current = clamped;
@@ -393,49 +424,107 @@ export function SquareImageCropModal({
     setExporting(true);
     setCropError(null);
     try {
-      const baseScale = Math.max(fSize / nat.width, fSize / nat.height);
+      const activeFitMode = fitModeRef.current;
+      const baseScale = computeBaseScale(fSize, nat, activeFitMode);
       const totalScale = baseScale * zoomRef.current;
       const drawW = nat.width * totalScale;
       const drawH = nat.height * totalScale;
       const imgLeft = fSize / 2 + offsetRef.current.x - drawW / 2;
       const imgTop = fSize / 2 + offsetRef.current.y - drawH / 2;
 
-      const sSize = fSize / totalScale;
-      const sx = clamp(-imgLeft / totalScale, 0, Math.max(0, nat.width - sSize));
-      const sy = clamp(-imgTop / totalScale, 0, Math.max(0, nat.height - sSize));
-      const boundedSSize = Math.min(sSize, nat.width - sx, nat.height - sy);
-
-      const outputPx = Math.max(
-        1,
-        Math.min(MAX_OUTPUT_PX, Math.round(boundedSSize))
-      );
-
       const canvas = document.createElement('canvas');
-      canvas.width = outputPx;
-      canvas.height = outputPx;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        throw new Error(t('cropUnableToInit'));
+      let outputPx: number;
+
+      if (activeFitMode === 'contain') {
+        const longestSide = Math.max(nat.width, nat.height);
+        outputPx = Math.max(1, Math.min(MAX_OUTPUT_PX, Math.round(longestSide)));
+        canvas.width = outputPx;
+        canvas.height = outputPx;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error(t('cropUnableToInit'));
+        }
+
+        // Bake solid background (black letterboxing by default) into the final 1:1 image
+        ctx.fillStyle = resolvedBackgroundColor;
+        ctx.fillRect(0, 0, outputPx, outputPx);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+
+        const visibleLeft = Math.max(0, imgLeft);
+        const visibleTop = Math.max(0, imgTop);
+        const visibleRight = Math.min(fSize, imgLeft + drawW);
+        const visibleBottom = Math.min(fSize, imgTop + drawH);
+        const visibleW = Math.max(0, visibleRight - visibleLeft);
+        const visibleH = Math.max(0, visibleBottom - visibleTop);
+
+        if (visibleW > 0 && visibleH > 0) {
+          const sx = clamp((visibleLeft - imgLeft) / totalScale, 0, nat.width);
+          const sy = clamp((visibleTop - imgTop) / totalScale, 0, nat.height);
+          const sw = clamp(visibleW / totalScale, 0, nat.width - sx);
+          const sh = clamp(visibleH / totalScale, 0, nat.height - sy);
+
+          const ratio = outputPx / fSize;
+          ctx.drawImage(
+            img,
+            sx,
+            sy,
+            sw,
+            sh,
+            visibleLeft * ratio,
+            visibleTop * ratio,
+            visibleW * ratio,
+            visibleH * ratio
+          );
+        }
+      } else {
+        const sSize = fSize / totalScale;
+        const sx = clamp(
+          -imgLeft / totalScale,
+          0,
+          Math.max(0, nat.width - sSize)
+        );
+        const sy = clamp(
+          -imgTop / totalScale,
+          0,
+          Math.max(0, nat.height - sSize)
+        );
+        const boundedSSize = Math.min(sSize, nat.width - sx, nat.height - sy);
+
+        outputPx = Math.max(
+          1,
+          Math.min(MAX_OUTPUT_PX, Math.round(boundedSSize))
+        );
+        canvas.width = outputPx;
+        canvas.height = outputPx;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error(t('cropUnableToInit'));
+        }
+
+        // Fill solid backing so transparent PNGs/WebPs render without dark gaps
+        ctx.fillStyle = resolvedBackgroundColor;
+        ctx.fillRect(0, 0, outputPx, outputPx);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(
+          img,
+          sx,
+          sy,
+          boundedSSize,
+          boundedSSize,
+          0,
+          0,
+          outputPx,
+          outputPx
+        );
       }
 
-      // Fill solid white backing so transparent PNGs/WebPs render without dark gaps
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, outputPx, outputPx);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(
-        img,
-        sx,
-        sy,
-        boundedSSize,
-        boundedSSize,
-        0,
-        0,
-        outputPx,
-        outputPx
+      const exportQuality = activeFitMode === 'contain' ? 0.88 : 0.84;
+      const { blob, mimeType, ext } = await canvasToOptimizedBlob(
+        canvas,
+        exportQuality
       );
-
-      const { blob, mimeType, ext } = await canvasToOptimizedBlob(canvas, 0.84);
 
       if (blob.size > 5 * 1024 * 1024) {
         throw new Error(t('cropSizeError'));
@@ -468,7 +557,7 @@ export function SquareImageCropModal({
 
   const baseScale =
     naturalSize && frameSize > 0
-      ? Math.max(frameSize / naturalSize.width, frameSize / naturalSize.height)
+      ? computeBaseScale(frameSize, naturalSize, fitMode)
       : 1;
   const totalScale = baseScale * zoom;
   const drawW = naturalSize ? naturalSize.width * totalScale : 0;

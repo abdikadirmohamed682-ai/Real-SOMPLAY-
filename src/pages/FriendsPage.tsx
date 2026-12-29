@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -10,7 +10,7 @@ import {
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
-import { formatPresenceLabel } from '../lib/formatters';
+import { useUsersPresence } from '../hooks/useUsersPresence';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
   type FriendsOverview,
@@ -111,6 +111,13 @@ export function FriendsPage({
   const incomingCount = overview?.incomingRequests.length ?? 0;
   const friends = overview?.friends ?? [];
   const visibleFriends = showAllFriends ? friends : friends.slice(0, 10);
+  const visibleFriendIds = useMemo(
+    () => visibleFriends.map(({ profile: friend }) => friend.id),
+    [visibleFriends]
+  );
+  const { isOnline } = useUsersPresence(visibleFriendIds, {
+    enabled: Boolean(user),
+  });
 
   return (
     <div className="w-full flex-1 flex flex-col bg-white md:bg-transparent px-4 md:px-0 py-4 space-y-5">
@@ -330,7 +337,7 @@ export function FriendsPage({
             ) : (
               <div className="divide-y divide-black/[0.05]">
                 {visibleFriends.map(({ profile: friend }) => {
-                  const presence = formatPresenceLabel(friend.last_seen_at);
+                  const online = isOnline(friend.id);
                   return (
                     <div
                       key={friend.id}
@@ -345,6 +352,7 @@ export function FriendsPage({
                           src={friend.avatar_url}
                           name={friend.username}
                           size="md"
+                          isOnline={online}
                         />
                         <div className="min-w-0">
                           <p className="font-display text-[15px] font-bold text-[#111827] truncate group-hover:underline">
@@ -352,12 +360,12 @@ export function FriendsPage({
                           </p>
                           <p
                             className={`text-xs truncate ${
-                              presence.isOnline
+                              online
                                 ? 'text-emerald-700 font-medium'
                                 : 'text-[#6B7280]'
                             }`}
                           >
-                            {presence.label}
+                            {online ? 'Online' : 'Offline'}
                           </p>
                         </div>
                       </button>

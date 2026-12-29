@@ -824,10 +824,38 @@ export async function getPostComments(postId: string): Promise<PostComment[]> {
   return comments;
 }
 
+export async function getPostCommentsByIds(
+  postId: string,
+  commentIds: readonly string[]
+): Promise<PostComment[]> {
+  const uniqueIds = Array.from(
+    new Set(commentIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (!postId || uniqueIds.length === 0) {
+    return [];
+  }
+
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('post_comments')
+    .select(
+      `
+      *,
+      author:profiles!post_comments_author_id_fkey(${PUBLIC_PROFILE_COLUMNS})
+    `
+    )
+    .eq('post_id', postId)
+    .in('id', uniqueIds.slice(0, 100));
+
+  if (error) throw error;
+  return (data ?? []) as unknown as PostComment[];
+}
+
 export async function addPostComment(params: {
   postId: string;
   authorId: string;
   content: string;
+  parentCommentId?: string | null;
 }): Promise<PostComment> {
   const client = requireSupabase();
   const trimmed = params.content.trim();
@@ -835,13 +863,24 @@ export async function addPostComment(params: {
     throw new Error('Comment cannot be empty.');
   }
 
+  const parentId = params.parentCommentId?.trim() || null;
+  const insertPayload: {
+    post_id: string;
+    author_id: string;
+    content: string;
+    parent_comment_id?: string;
+  } = {
+    post_id: params.postId,
+    author_id: params.authorId,
+    content: trimmed,
+  };
+  if (parentId) {
+    insertPayload.parent_comment_id = parentId;
+  }
+
   const { data, error } = await client
     .from('post_comments')
-    .insert({
-      post_id: params.postId,
-      author_id: params.authorId,
-      content: trimmed,
-    })
+    .insert(insertPayload)
     .select(
       `
       *,

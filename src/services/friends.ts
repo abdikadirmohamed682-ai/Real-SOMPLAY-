@@ -228,7 +228,7 @@ export async function getDesktopFriendsSidebar(
           .from('profiles')
           .select(PUBLIC_PROFILE_COLUMNS)
           .in('id', chunk)
-          .order('last_seen_at', { ascending: false })
+          .order('username', { ascending: true })
           .limit(maxFriends);
         if (error) throw error;
         return (data ?? []) as Profile[];
@@ -242,17 +242,7 @@ export async function getDesktopFriendsSidebar(
         isMutualFollow: mutualFollowIds.has(profile.id),
         isMutualMessage: mutualMessageIds.has(profile.id),
       }))
-      .sort((a, b) => {
-        const bSeen = b.profile.last_seen_at
-          ? new Date(b.profile.last_seen_at).getTime()
-          : 0;
-        const aSeen = a.profile.last_seen_at
-          ? new Date(a.profile.last_seen_at).getTime()
-          : 0;
-        const seenDiff = bSeen - aSeen;
-        if (seenDiff !== 0) return seenDiff;
-        return a.profile.username.localeCompare(b.profile.username);
-      })
+      .sort((a, b) => a.profile.username.localeCompare(b.profile.username))
       .slice(0, maxFriends);
   }
 
@@ -375,17 +365,7 @@ export async function getFriendsOverview(
         isMutualFollow: mutualFollowIds.has(profile.id),
         isMutualMessage: mutualMessageIds.has(profile.id),
       }))
-      .sort((a, b) => {
-        const bSeen = b.profile.last_seen_at
-          ? new Date(b.profile.last_seen_at).getTime()
-          : 0;
-        const aSeen = a.profile.last_seen_at
-          ? new Date(a.profile.last_seen_at).getTime()
-          : 0;
-        const seenDiff = bSeen - aSeen;
-        if (seenDiff !== 0) return seenDiff;
-        return a.profile.username.localeCompare(b.profile.username);
-      });
+      .sort((a, b) => a.profile.username.localeCompare(b.profile.username));
   }
 
   return {

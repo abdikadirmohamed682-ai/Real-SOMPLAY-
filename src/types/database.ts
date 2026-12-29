@@ -309,6 +309,7 @@ export interface PostComment {
   post_id: string;
   author_id: string;
   content: string;
+  parent_comment_id?: string | null;
   created_at: string;
   author: Profile;
 }
@@ -326,11 +327,19 @@ export interface FriendshipRecord {
   addressee?: Profile;
 }
 
+export type DirectMessageType = 'text' | 'image' | 'voice';
+
 export interface DirectMessage {
   id: string;
   conversation_id: string;
   sender_id: string;
   content: string;
+  reply_to_message_id?: string | null;
+  message_type?: DirectMessageType;
+  media_path?: string | null;
+  media_mime_type?: string | null;
+  media_size_bytes?: number | null;
+  media_duration_ms?: number | null;
   created_at: string;
 }
 

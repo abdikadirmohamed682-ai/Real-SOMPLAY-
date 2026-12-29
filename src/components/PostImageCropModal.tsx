@@ -32,6 +32,8 @@ export function PostImageCropModal({
       subtitle={t('postCropSubtitle')}
       confirmLabel="Apply Crop"
       defaultOutputName="somplay-post"
+      fitMode="contain"
+      backgroundColor="#000000"
       onCancel={onCancel}
       onConfirm={onConfirm}
     />

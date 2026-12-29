@@ -22,6 +22,7 @@ import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
 import { useUsernameAvailability } from '../hooks/useUsernameAvailability';
+import { useUsersPresence } from '../hooks/useUsersPresence';
 import { formatCompactCount } from '../lib/formatters';
 import { getFeedPostThumbnailUrl } from '../lib/imageUtils';
 import {
@@ -97,6 +98,14 @@ export function ProfilePage({
   const isOwner = Boolean(user && targetUserId && user.id === targetUserId);
 
   const [profileData, setProfileData] = useState<Profile | null>(null);
+  const presenceUserIds = useMemo(
+    () => (profileData?.id ? [profileData.id] : []),
+    [profileData?.id]
+  );
+  const { isOnline } = useUsersPresence(presenceUserIds, {
+    enabled: Boolean(user && profileData?.id),
+  });
+  const profileIsOnline = profileData ? isOnline(profileData.id) : false;
   const [stats, setStats] = useState<ProfileStats>({
     posts_count: 0,
     followers_count: 0,
@@ -865,15 +874,32 @@ export function ProfilePage({
               <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#111827] truncate leading-tight">
                 {displayName}
               </h1>
-              <p className="text-xs sm:text-sm text-[#6B7280] truncate">
-                @{profileData.username}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <p className="text-xs sm:text-sm text-[#6B7280] truncate">
+                  @{profileData.username}
+                </p>
+                {user && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs shrink-0 ${
+                      profileIsOnline
+                        ? 'text-emerald-700 font-medium'
+                        : 'text-[#6B7280]'
+                    }`}
+                  >
+                    <span className="text-[#D1D5DB]" aria-hidden="true">
+                      &middot;
+                    </span>
+                    <span>{profileIsOnline ? 'Online' : 'Offline'}</span>
+                  </span>
+                )}
+              </div>
             </div>
 
             <Avatar
               src={profileData.avatar_url}
               name={displayName}
               size="xl"
+              isOnline={profileIsOnline}
               className="sm:w-24 sm:h-24 shrink-0"
             />
           </div>

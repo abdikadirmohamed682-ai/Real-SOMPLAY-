@@ -9,6 +9,16 @@ import type {
   Profile,
 } from '../types/database';
 import { PUBLIC_PROFILE_COLUMNS } from './profiles';
+import {
+  DM_IMAGE_MAX_BYTES,
+  DM_VOICE_MAX_BYTES,
+  DM_VOICE_MAX_DURATION_MS,
+  isAllowedDmImageMimeType,
+  isAllowedDmVoiceMimeType,
+  isValidDmImagePath,
+  isValidDmVoicePath,
+  normalizeDmAudioMimeType,
+} from './storage';
 
 export async function getOrCreateDirectConversation(
   targetUserId: string
@@ -356,24 +366,199 @@ export async function getConversationMessages(
   return messages;
 }
 
+export async function getConversationMessagesByIds(
+  conversationId: string,
+  messageIds: readonly string[]
+): Promise<DirectMessage[]> {
+  const uniqueIds = Array.from(
+    new Set(messageIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (!conversationId || uniqueIds.length === 0) {
+    return [];
+  }
+
+  const client = requireSupabase();
+  const chunks = chunkIds(uniqueIds, 100);
+  const results = await Promise.all(
+    chunks.map(async (chunk) => {
+      const { data, error } = await client
+        .from('messages')
+        .select('*')
+        .eq('conversation_id', conversationId)
+        .in('id', chunk);
+      if (error) throw error;
+      return (data ?? []) as DirectMessage[];
+    })
+  );
+  return results.flat();
+}
+
+export function formatVoiceDuration(durationMs: number | null | undefined): string {
+  if (!durationMs || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return '00:00';
+  }
+  const totalSeconds = Math.max(0, Math.min(30, Math.round(durationMs / 1000)));
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function isVoiceDirectMessage(
+  message:
+    | Pick<DirectMessage, 'message_type' | 'media_path' | 'media_mime_type'>
+    | null
+    | undefined
+): boolean {
+  if (!message) return false;
+  if (message.message_type === 'voice') return true;
+  if (message.message_type === 'image') return false;
+  if (
+    message.media_mime_type &&
+    isAllowedDmVoiceMimeType(message.media_mime_type)
+  ) {
+    return true;
+  }
+  return Boolean(message.media_path && isValidDmVoicePath(message.media_path));
+}
+
+export function isImageDirectMessage(
+  message:
+    | Pick<DirectMessage, 'message_type' | 'media_path' | 'media_mime_type'>
+    | null
+    | undefined
+): boolean {
+  if (!message) return false;
+  if (isVoiceDirectMessage(message)) return false;
+  return Boolean(message.message_type === 'image' || message.media_path);
+}
+
+export function getMessagePreviewText(
+  message:
+    | Pick<
+        DirectMessage,
+        'content' | 'message_type' | 'media_path' | 'media_mime_type' | 'media_duration_ms'
+      >
+    | null
+    | undefined
+): string {
+  if (!message) return '';
+  const trimmed = message.content?.trim() ?? '';
+  if (isVoiceDirectMessage(message)) {
+    const dur = message.media_duration_ms
+      ? ` (${formatVoiceDuration(message.media_duration_ms)})`
+      : '';
+    return `Voice message${dur}`;
+  }
+  if (isImageDirectMessage(message)) {
+    return trimmed ? `Photo: ${trimmed}` : 'Photo';
+  }
+  return trimmed;
+}
+
 export async function sendDirectMessage(params: {
   conversationId: string;
   senderId: string;
-  content: string;
+  content?: string;
+  replyToMessageId?: string | null;
+  messageType?: 'text' | 'image' | 'voice';
+  mediaPath?: string | null;
+  mediaMimeType?: string | null;
+  mediaSizeBytes?: number | null;
+  mediaDurationMs?: number | null;
 }): Promise<DirectMessage> {
   const client = requireSupabase();
-  const trimmed = params.content.trim();
-  if (!trimmed) {
+  const trimmed = (params.content ?? '').trim();
+  const isImage = params.messageType === 'image';
+  const isVoice = params.messageType === 'voice';
+
+  if (!isImage && !isVoice && !trimmed) {
     throw new Error('Message cannot be empty.');
+  }
+
+  const replyId = params.replyToMessageId?.trim() || null;
+  const insertPayload: {
+    conversation_id: string;
+    sender_id: string;
+    content: string;
+    reply_to_message_id?: string;
+    message_type?: 'image' | 'voice';
+    media_path?: string;
+    media_mime_type?: string;
+    media_size_bytes?: number;
+    media_duration_ms?: number;
+  } = {
+    conversation_id: params.conversationId,
+    sender_id: params.senderId,
+    content: isVoice ? '' : trimmed,
+  };
+
+  if (replyId) {
+    insertPayload.reply_to_message_id = replyId;
+  }
+
+  if (isImage) {
+    const mediaPath = params.mediaPath?.trim() ?? '';
+    const mediaMimeType = params.mediaMimeType?.trim() ?? '';
+    const mediaSizeBytes = params.mediaSizeBytes ?? 0;
+
+    if (!isValidDmImagePath(mediaPath, params.conversationId)) {
+      throw new Error('Invalid DM image path.');
+    }
+    if (!isAllowedDmImageMimeType(mediaMimeType)) {
+      throw new Error('Only JPEG, PNG, WebP, and GIF images are allowed.');
+    }
+    if (
+      !Number.isFinite(mediaSizeBytes) ||
+      mediaSizeBytes <= 0 ||
+      mediaSizeBytes > DM_IMAGE_MAX_BYTES
+    ) {
+      throw new Error('Image size must be 5 MB or smaller.');
+    }
+
+    insertPayload.message_type = 'image';
+    insertPayload.media_path = mediaPath;
+    insertPayload.media_mime_type = mediaMimeType;
+    insertPayload.media_size_bytes = Math.trunc(mediaSizeBytes);
+  } else if (isVoice) {
+    const mediaPath = params.mediaPath?.trim() ?? '';
+    const mediaMimeType = normalizeDmAudioMimeType(params.mediaMimeType ?? '');
+    const mediaSizeBytes = params.mediaSizeBytes ?? 0;
+    const mediaDurationMs = params.mediaDurationMs ?? 0;
+
+    if (!isValidDmVoicePath(mediaPath, params.conversationId)) {
+      throw new Error('Invalid DM voice message path.');
+    }
+    if (!isAllowedDmVoiceMimeType(mediaMimeType)) {
+      throw new Error('Unsupported voice message format.');
+    }
+    if (
+      !Number.isFinite(mediaSizeBytes) ||
+      mediaSizeBytes <= 0 ||
+      mediaSizeBytes > DM_VOICE_MAX_BYTES
+    ) {
+      throw new Error('Voice message size must be 5 MB or smaller.');
+    }
+    if (
+      !Number.isFinite(mediaDurationMs) ||
+      mediaDurationMs <= 0 ||
+      mediaDurationMs > DM_VOICE_MAX_DURATION_MS
+    ) {
+      throw new Error('Voice messages cannot exceed 30 seconds.');
+    }
+
+    insertPayload.message_type = 'voice';
+    insertPayload.media_path = mediaPath;
+    insertPayload.media_mime_type = mediaMimeType;
+    insertPayload.media_size_bytes = Math.trunc(mediaSizeBytes);
+    insertPayload.media_duration_ms = Math.min(
+      DM_VOICE_MAX_DURATION_MS,
+      Math.max(1, Math.round(mediaDurationMs))
+    );
   }
 
   const { data, error } = await client
     .from('messages')
-    .insert({
-      conversation_id: params.conversationId,
-      sender_id: params.senderId,
-      content: trimmed,
-    })
+    .insert(insertPayload)
     .select('*')
     .single();
 
@@ -381,18 +566,151 @@ export async function sendDirectMessage(params: {
   return data as DirectMessage;
 }
 
+export interface ParticipantReadState {
+  user_id: string;
+  last_read_at: string | null;
+}
+
+function toMicrosecondTimestamp(isoDate: string): bigint | null {
+  const match =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/.exec(
+      isoDate.trim()
+    );
+  if (!match) {
+    const ms = Date.parse(isoDate);
+    return Number.isNaN(ms) ? null : BigInt(ms) * 1000n;
+  }
+  const baseMs = Date.parse(`${match[1]}${match[3]}`);
+  if (Number.isNaN(baseMs)) return null;
+  const fracMicros = (match[2] ?? '').padEnd(6, '0').slice(0, 6);
+  return BigInt(baseMs) * 1000n + BigInt(fracMicros);
+}
+
+export function isTimestampAtOrAfter(
+  candidateIso: string | null | undefined,
+  targetIso: string | null | undefined
+): boolean {
+  if (!candidateIso || !targetIso) return false;
+  const candidate = toMicrosecondTimestamp(candidateIso);
+  const target = toMicrosecondTimestamp(targetIso);
+  if (candidate === null || target === null) return false;
+  return candidate >= target;
+}
+
+/**
+ * Returns the ID of the newest message sent by currentUserId that has been
+ * read by EVERY other participant in the conversation (handles both 1:1 DMs
+ * and group conversations safely).
+ */
+export function getLastSeenMessageId(
+  messages: readonly DirectMessage[],
+  currentUserId: string,
+  otherParticipants: readonly ParticipantReadState[]
+): string | null {
+  if (otherParticipants.length === 0 || messages.length === 0) {
+    return null;
+  }
+  if (otherParticipants.some((p) => !p.last_read_at)) {
+    return null;
+  }
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.sender_id !== currentUserId) continue;
+    const seenByAll = otherParticipants.every((p) =>
+      isTimestampAtOrAfter(p.last_read_at, msg.created_at)
+    );
+    if (seenByAll) {
+      return msg.id;
+    }
+  }
+  return null;
+}
+
+export async function getOtherParticipantsReadState(
+  conversationId: string,
+  currentUserId: string
+): Promise<ParticipantReadState[]> {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('conversation_participants')
+    .select('user_id, last_read_at')
+    .eq('conversation_id', conversationId)
+    .neq('user_id', currentUserId);
+
+  if (error) throw error;
+  return (data ?? []) as ParticipantReadState[];
+}
+
 export async function markConversationRead(
   conversationId: string,
-  userId: string
+  userId: string,
+  readUpToIso?: string
 ): Promise<void> {
   const client = requireSupabase();
-  const { error } = await client
+  const exactTarget = readUpToIso?.trim();
+  const targetIso = exactTarget || new Date().toISOString();
+
+  let query = client
     .from('conversation_participants')
-    .update({ last_read_at: new Date().toISOString() })
+    .update({ last_read_at: targetIso })
     .eq('conversation_id', conversationId)
     .eq('user_id', userId);
 
+  // When marking up to a known server message timestamp, move last_read_at
+  // forward only so concurrent tabs or older reads never regress it.
+  if (exactTarget) {
+    query = query.lt('last_read_at', targetIso);
+  }
+
+  const { error } = await query;
   if (error) throw error;
+}
+
+export function subscribeToConversationReadReceipts(
+  conversationId: string,
+  currentUserId: string,
+  onParticipantReadUpdate: (state: ParticipantReadState) => void
+): () => void {
+  const client = supabase;
+  if (!client || !conversationId || !currentUserId) return () => {};
+
+  const channel = client
+    .channel(createRealtimeChannelName(`read_receipts:${conversationId}`))
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'conversation_participants',
+        filter: `conversation_id=eq.${conversationId}`,
+      },
+      (payload) => {
+        const row = payload.new as
+          | {
+              conversation_id?: string;
+              user_id?: string;
+              last_read_at?: string | null;
+            }
+          | undefined;
+        if (
+          row &&
+          row.conversation_id === conversationId &&
+          typeof row.user_id === 'string' &&
+          row.user_id !== currentUserId
+        ) {
+          onParticipantReadUpdate({
+            user_id: row.user_id,
+            last_read_at: row.last_read_at ?? null,
+          });
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
 }
 
 export function subscribeToConversationMessages(
