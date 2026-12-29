@@ -55,24 +55,107 @@ export function isVoiceRecordingSupported(): boolean {
   );
 }
 
-function getMicrophoneErrorMessage(err: unknown): string {
+function getErrorInfo(err: unknown): { name: string; message: string } {
+  if (!err || typeof err !== 'object') {
+    return { name: 'UnknownError', message: '' };
+  }
   const name =
-    err && typeof err === 'object' && 'name' in err
-      ? String((err as { name?: unknown }).name ?? '')
-      : '';
+    'name' in err ? String((err as { name?: unknown }).name ?? '') : '';
+  const message =
+    'message' in err ? String((err as { message?: unknown }).message ?? '') : '';
+  return {
+    name: name.trim() || 'UnknownError',
+    message: message.trim(),
+  };
+}
+
+function isInEmbeddedFrame(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isPolicyBlockedMessage(message: string): boolean {
+  return /permissions?\s*policy|feature\s*policy|not\s+allowed\s+in\s+this\s+document|disallowed\s+by\s+permissions/i.test(
+    message
+  );
+}
+
+function isSecureVoiceContext(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.isSecureContext === 'boolean') {
+    return window.isSecureContext;
+  }
+  const { protocol, hostname } = window.location;
+  return (
+    protocol === 'https:' ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1'
+  );
+}
+
+function formatDiagnosticTag(stage: string, name: string): string {
+  return name && name !== 'UnknownError' ? ` [${stage}: ${name}]` : ` [${stage}]`;
+}
+
+function getMicrophoneAccessErrorMessage(err: unknown): string {
+  const { name, message } = getErrorInfo(err);
+  const tag = formatDiagnosticTag('getUserMedia', name);
+
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Microphone permission denied. Please allow microphone access in your browser settings and try again.';
+    if (isPolicyBlockedMessage(message)) {
+      return `Microphone is blocked by the page or preview frame policy. Open SOMPLAY directly in Chrome or Safari over HTTPS and try again.${tag}`;
+    }
+    if (isInEmbeddedFrame()) {
+      return `Microphone permission was blocked inside the preview frame or site settings. Allow microphone access or open SOMPLAY directly in Chrome/Safari.${tag}`;
+    }
+    return `Microphone permission denied for this site. Please allow microphone access in your browser site settings (not only iPhone Settings) and try again.${tag}`;
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'No microphone was found on this device.';
+    return `No microphone was found on this device.${tag}`;
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Your microphone is busy or being used by another app.';
+    return `Your microphone is busy or being used by another app. Close other audio apps and try again.${tag}`;
+  }
+  if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+    return `Your microphone does not support the requested audio settings.${tag}`;
   }
   if (name === 'SecurityError') {
-    return 'Microphone access requires a secure HTTPS connection.';
+    return `Microphone access requires a secure HTTPS connection.${tag}`;
   }
-  return 'Could not start voice recording. Please check your microphone and try again.';
+  if (name === 'AbortError') {
+    return `Microphone request was interrupted. Please tap record again.${tag}`;
+  }
+  return `Could not access the microphone. Please check browser permissions and try again.${tag}`;
+}
+
+function getRecorderInitErrorMessage(err: unknown): string {
+  const { name } = getErrorInfo(err);
+  const tag = formatDiagnosticTag('MediaRecorder', name);
+  if (name === 'NotSupportedError') {
+    return `Voice recording format is not supported in this browser. Please try an updated Chrome or Safari.${tag}`;
+  }
+  if (name === 'SecurityError') {
+    return `Voice recorder was blocked by browser security rules.${tag}`;
+  }
+  return `Could not initialize the voice recorder on this device.${tag}`;
+}
+
+function getRecorderStartErrorMessage(err: unknown): string {
+  const { name } = getErrorInfo(err);
+  const tag = formatDiagnosticTag('start', name);
+  if (name === 'NotSupportedError') {
+    return `Could not start recording with the available audio codec.${tag}`;
+  }
+  if (name === 'InvalidStateError') {
+    return `Voice recorder was not ready to start. Please try again.${tag}`;
+  }
+  if (name === 'SecurityError' || name === 'NotAllowedError') {
+    return `Voice recording could not start because audio capture was blocked by the browser.${tag}`;
+  }
+  return `Could not start voice recording. Please try again.${tag}`;
 }
 
 export function useDmVoiceRecorder() {
@@ -200,9 +283,16 @@ export function useDmVoiceRecorder() {
     if (status === 'requesting' || status === 'recording') return;
     setError(null);
 
+    if (!isSecureVoiceContext()) {
+      setError(
+        'Microphone access requires a secure HTTPS connection. Please open SOMPLAY over HTTPS and try again.'
+      );
+      return;
+    }
+
     if (!isVoiceRecordingSupported()) {
       setError(
-        'Voice recording is not supported in this browser. Please use a modern browser on HTTPS.'
+        'Voice recording is not supported in this browser. Please use an updated Chrome or Safari over HTTPS.'
       );
       return;
     }
@@ -224,9 +314,25 @@ export function useDmVoiceRecorder() {
         },
       });
     } catch (err) {
-      setStatus('idle');
-      setError(getMicrophoneErrorMessage(err));
-      return;
+      const { name } = getErrorInfo(err);
+      const canFallbackToBasicAudio =
+        name === 'OverconstrainedError' ||
+        name === 'ConstraintNotSatisfiedError' ||
+        name === 'TypeError';
+
+      if (!canFallbackToBasicAudio) {
+        setStatus('idle');
+        setError(getMicrophoneAccessErrorMessage(err));
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (fallbackErr) {
+        setStatus('idle');
+        setError(getMicrophoneAccessErrorMessage(fallbackErr));
+        return;
+      }
     }
 
     streamRef.current = stream;
@@ -246,7 +352,7 @@ export function useDmVoiceRecorder() {
       } catch (err) {
         releaseMediaResources();
         setStatus('idle');
-        setError(getMicrophoneErrorMessage(err));
+        setError(getRecorderInitErrorMessage(err));
         return;
       }
     }
@@ -355,7 +461,7 @@ export function useDmVoiceRecorder() {
       mediaRecorderRef.current = null;
       releaseMediaResources();
       setStatus('idle');
-      setError(getMicrophoneErrorMessage(err));
+      setError(getRecorderStartErrorMessage(err));
       return;
     }
 
