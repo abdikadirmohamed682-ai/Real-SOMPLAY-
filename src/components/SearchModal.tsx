@@ -6,6 +6,7 @@ import { searchPosts } from '../services/posts';
 import { searchProfiles } from '../services/profiles';
 import type { PostWithRelations, Profile } from '../types/database';
 import { Avatar } from './Avatar';
+import { VerifiedBadge } from './VerifiedBadge';
 import { useCustomerI18n } from '../context/LanguageContext';
 
 interface SearchModalProps {
@@ -129,8 +130,12 @@ export function SearchModal({
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <p className="font-display text-sm font-bold text-[#111827] truncate">
-                            {player.username}
+                          <p className="font-display text-sm font-bold text-[#111827] flex items-center gap-1 min-w-0">
+                            <span className="truncate">{player.username}</span>
+                            <VerifiedBadge
+                              isVerified={player.is_verified}
+                              size="sm"
+                            />
                           </p>
                           {player.bio && (
                             <p className="text-xs text-[#6B7280] truncate">
@@ -161,8 +166,14 @@ export function SearchModal({
                         className="w-full p-3 rounded-xl bg-[#F8F9FA] hover:bg-[#F1F3F5] text-left transition-colors"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-display text-xs font-bold text-[#111827]">
-                            {post.author.username}
+                          <span className="font-display text-xs font-bold text-[#111827] flex items-center gap-1 min-w-0">
+                            <span className="truncate">
+                              {post.author.username}
+                            </span>
+                            <VerifiedBadge
+                              isVerified={post.author.is_verified}
+                              size="xs"
+                            />
                           </span>
                           <span className="text-[11px] text-[#6B7280] tabular-nums">
                             {formatRelativeTime(post.created_at)}

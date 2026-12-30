@@ -20,6 +20,7 @@ import { getFeedPostThumbnailUrl } from '../lib/imageUtils';
 import type { PostWithRelations } from '../types/database';
 import { Avatar } from './Avatar';
 import { LazyImage } from './LazyImage';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface PostCardProps {
   post: PostWithRelations;
@@ -71,6 +72,8 @@ export const PostCard = memo(function PostCard({
 
   const isOwner = Boolean(currentUserId && post.author_id === currentUserId);
   const canDelete = Boolean((isOwner || isAdmin) && onDeletePost);
+  const authorDisplayName =
+    post.author.full_name?.trim() || post.author.username;
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}/?post=${post.id}`;
@@ -161,7 +164,9 @@ export const PostCard = memo(function PostCard({
             <Repeat2 className="w-3.5 h-3.5 shrink-0 text-[#D90429]" />
             <span className="truncate">
               {t('postRepostedBy', {
-                name: post.reposted_by.full_name || post.reposted_by.username,
+                name:
+                  post.reposted_by.full_name?.trim() ||
+                  post.reposted_by.username,
               })}
             </span>
           </div>
@@ -176,12 +181,15 @@ export const PostCard = memo(function PostCard({
           >
             <Avatar
               src={post.author.avatar_url}
-              name={post.author.username}
+              name={authorDisplayName}
               size="md"
             />
             <div className="min-w-0">
-              <p className="font-display font-bold text-[15px] text-[#111827] truncate group-hover:underline">
-                {post.author.username}
+              <p className="font-display font-bold text-[15px] text-[#111827] flex items-center gap-1 min-w-0">
+                <span className="truncate group-hover:underline">
+                  {authorDisplayName}
+                </span>
+                <VerifiedBadge isVerified={post.author.is_verified} size="sm" />
               </p>
               <p className="text-xs text-[#6B7280] flex items-center gap-1.5 tabular-nums">
                 <span>{formatRelativeTime(post.created_at)}</span>

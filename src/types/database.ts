@@ -77,6 +77,7 @@ export interface Profile {
   staff_last_heartbeat_at?: string | null;
   profile_completed?: boolean;
   profile_completed_at?: string | null;
+  is_verified?: boolean;
   created_at: string;
   updated_at: string;
 }

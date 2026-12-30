@@ -11,6 +11,7 @@ import {
 } from '../services/posts';
 import type { PostComment, PostWithRelations } from '../types/database';
 import { Avatar } from './Avatar';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface CommentsDrawerProps {
   post: PostWithRelations;
@@ -361,16 +362,22 @@ export function CommentsDrawer({
           <div className="bg-[#F8F9FA] rounded-2xl px-3.5 py-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenProfile(comment.author.id);
-                  }}
-                  className="font-display text-xs font-bold text-[#111827] truncate hover:underline"
-                >
-                  {comment.author.username}
-                </button>
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenProfile(comment.author.id);
+                    }}
+                    className="font-display text-xs font-bold text-[#111827] truncate hover:underline"
+                  >
+                    {comment.author.username}
+                  </button>
+                  <VerifiedBadge
+                    isVerified={comment.author.is_verified}
+                    size="xs"
+                  />
+                </div>
                 <span className="text-[11px] text-[#6B7280] tabular-nums shrink-0">
                   {formatRelativeTime(comment.created_at)}
                 </span>

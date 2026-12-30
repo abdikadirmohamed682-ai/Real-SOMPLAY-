@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { Avatar } from '../components/Avatar';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
 import { useUsersPresence } from '../hooks/useUsersPresence';
@@ -218,8 +219,14 @@ export function FriendsPage({
                             size="md"
                           />
                           <div className="min-w-0">
-                            <p className="font-display text-sm font-bold text-[#111827] truncate">
-                              {sender.username}
+                            <p className="font-display text-sm font-bold text-[#111827] flex items-center gap-1 min-w-0">
+                              <span className="truncate">
+                                {sender.username}
+                              </span>
+                              <VerifiedBadge
+                                isVerified={sender.is_verified}
+                                size="xs"
+                              />
                             </p>
                             <p className="text-xs text-[#6B7280] truncate">
                               {t('friendsSentYouRequest')}
@@ -284,8 +291,14 @@ export function FriendsPage({
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <p className="font-display text-sm font-bold text-[#111827] truncate">
-                            {target.username}
+                          <p className="font-display text-sm font-bold text-[#111827] flex items-center gap-1 min-w-0">
+                            <span className="truncate">
+                              {target.username}
+                            </span>
+                            <VerifiedBadge
+                              isVerified={target.is_verified}
+                              size="xs"
+                            />
                           </p>
                           <p className="text-xs text-[#6B7280]">Pending</p>
                         </div>
@@ -355,8 +368,14 @@ export function FriendsPage({
                           isOnline={online}
                         />
                         <div className="min-w-0">
-                          <p className="font-display text-[15px] font-bold text-[#111827] truncate group-hover:underline">
-                            {friend.username}
+                          <p className="font-display text-[15px] font-bold text-[#111827] flex items-center gap-1 min-w-0">
+                            <span className="truncate group-hover:underline">
+                              {friend.username}
+                            </span>
+                            <VerifiedBadge
+                              isVerified={friend.is_verified}
+                              size="sm"
+                            />
                           </p>
                           <p
                             className={`text-xs truncate ${

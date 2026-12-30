@@ -16,6 +16,7 @@ import {
 import { Avatar } from '../components/Avatar';
 import { DmImageAttachment } from '../components/DmImageAttachment';
 import { DmVoicePlayer } from '../components/DmVoicePlayer';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
 import { useDmVoiceRecorder } from '../hooks/useDmVoiceRecorder';
@@ -1230,8 +1231,14 @@ export function MessagesPage({
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-display text-[15px] font-bold text-[#111827] truncate">
-                          {conv.other_user.username}
+                        <span className="font-display text-[15px] font-bold text-[#111827] flex items-center gap-1 min-w-0">
+                          <span className="truncate">
+                            {conv.other_user.username}
+                          </span>
+                          <VerifiedBadge
+                            isVerified={conv.other_user.is_verified}
+                            size="xs"
+                          />
                         </span>
                         <span className="text-xs text-[#6B7280] tabular-nums shrink-0">
                           {conv.last_message
@@ -1315,8 +1322,14 @@ export function MessagesPage({
                   isOnline={activePeerOnline}
                 />
                 <div className="min-w-0">
-                  <p className="font-display text-sm font-bold text-[#111827] truncate">
-                    {activeConversation.other_user.username}
+                  <p className="font-display text-sm font-bold text-[#111827] flex items-center gap-1 min-w-0">
+                    <span className="truncate">
+                      {activeConversation.other_user.username}
+                    </span>
+                    <VerifiedBadge
+                      isVerified={activeConversation.other_user.is_verified}
+                      size="sm"
+                    />
                   </p>
                   <p
                     className={`text-[11px] leading-tight ${

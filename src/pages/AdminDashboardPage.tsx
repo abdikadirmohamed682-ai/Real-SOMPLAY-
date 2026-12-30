@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BadgeCheck,
   BarChart3,
   Globe,
   History,
@@ -25,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { StoreOrdersStaffPanel } from '../components/coins/StoreOrdersStaffPanel';
+import { AdminVerificationPanel } from '../components/admin/AdminVerificationPanel';
 import { AdminAuditLogsPanel } from '../components/dashboard/AdminAuditLogsPanel';
 import { AdminCheckoutFormSettingsPanel } from '../components/dashboard/AdminCheckoutFormSettingsPanel';
 import { AdminEmployeesPanel } from '../components/dashboard/AdminEmployeesPanel';
@@ -1129,6 +1131,11 @@ export function AdminDashboardPage({
           icon: Megaphone,
         },
         {
+          id: 'verification',
+          label: 'Verified Accounts',
+          icon: BadgeCheck,
+        },
+        {
           id: 'audit_logs',
           label: td('adminSidebarAuditLogs'),
           icon: History,
@@ -2035,6 +2042,9 @@ export function AdminDashboardPage({
 
         {/* 6B. INFLUENCERS (Admin Only) */}
         {section === 'influencers' && <AdminInfluencersPanel />}
+
+        {/* 6C. VERIFIED ACCOUNTS (Admin Only) */}
+        {section === 'verification' && isAdmin && <AdminVerificationPanel />}
 
         {/* 7. ANALYTICS */}
         {section === 'analytics' && (

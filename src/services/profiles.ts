@@ -8,7 +8,7 @@ import {
 import type { Profile, ProfileStats } from '../types/database';
 
 export const PUBLIC_PROFILE_COLUMNS =
-  'id, username, full_name, bio, avatar_url, created_at, updated_at';
+  'id, username, full_name, bio, avatar_url, is_verified, created_at, updated_at';
 
 export class UsernameTakenError extends Error {
   readonly code = 'USERNAME_TAKEN';
@@ -578,3 +578,58 @@ export async function touchLastSeen(userId: string): Promise<void> {
     .update({ last_seen_at: new Date().toISOString() })
     .eq('id', userId);
 }
+
+export interface VerifiedUserSearchResult {
+  id: string;
+  username: string;
+  full_name: string;
+  avatar_url: string | null;
+  is_verified: boolean;
+  created_at: string;
+}
+
+export interface SetUserVerifiedResult {
+  id: string;
+  username: string;
+  full_name: string;
+  avatar_url: string | null;
+  is_verified: boolean;
+  updated_at: string;
+}
+
+export async function adminSearchUsersForVerification(params?: {
+  query?: string;
+  verifiedOnly?: boolean;
+  limit?: number;
+}): Promise<VerifiedUserSearchResult[]> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc(
+    'admin_search_users_for_verification',
+    {
+      p_query: (params?.query ?? '').trim(),
+      p_verified_only: Boolean(params?.verifiedOnly),
+      p_limit: params?.limit ?? 25,
+    }
+  );
+  if (error) throw error;
+  return (Array.isArray(data) ? data : []) as VerifiedUserSearchResult[];
+}
+
+export async function adminSetUserVerified(
+  userId: string,
+  isVerified: boolean
+): Promise<SetUserVerifiedResult> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('admin_set_user_verified', {
+    p_user_id: userId,
+    p_is_verified: isVerified,
+  });
+  if (error) throw error;
+
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== 'object') {
+    throw new Error('Verification update did not return the updated account.');
+  }
+  return row as SetUserVerifiedResult;
+}
+

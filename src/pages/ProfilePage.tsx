@@ -18,6 +18,7 @@ import { LazyImage } from '../components/LazyImage';
 import { PostCard } from '../components/PostCard';
 import { ProfileImageCropModal } from '../components/ProfileImageCropModal';
 import { UsernameField } from '../components/UsernameField';
+import { VerifiedBadge } from '../components/VerifiedBadge';
 import { VirtualizedFeedList } from '../components/VirtualizedFeedList';
 import { useAuth } from '../context/AuthContext';
 import { useCustomerI18n } from '../context/LanguageContext';
@@ -847,9 +848,12 @@ export function ProfilePage({
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <span className="font-display font-bold text-sm text-[#111827] truncate">
-            {displayName}
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-display font-bold text-sm text-[#111827] truncate">
+              {displayName}
+            </span>
+            <VerifiedBadge isVerified={profileData.is_verified} size="sm" />
+          </div>
         </div>
       )}
 
@@ -871,8 +875,9 @@ export function ProfilePage({
                 </button>
               )}
 
-              <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#111827] truncate leading-tight">
-                {displayName}
+              <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#111827] leading-tight flex items-center gap-1.5 min-w-0">
+                <span className="truncate">{displayName}</span>
+                <VerifiedBadge isVerified={profileData.is_verified} size="md" />
               </h1>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                 <p className="text-xs sm:text-sm text-[#6B7280] truncate">
