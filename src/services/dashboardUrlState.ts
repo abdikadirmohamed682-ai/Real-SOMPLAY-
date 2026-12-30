@@ -18,6 +18,7 @@ export type AdminUrlSection =
   | 'customers'
   | 'employees'
   | 'influencers'
+  | 'influencer_purchases'
   | 'verification'
   | 'audit_logs'
   | 'analytics'
@@ -49,6 +50,7 @@ export const VALID_ADMIN_SECTIONS: readonly AdminUrlSection[] = [
   'customers',
   'employees',
   'influencers',
+  'influencer_purchases',
   'verification',
   'audit_logs',
   'analytics',

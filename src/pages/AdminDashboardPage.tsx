@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Package,
   Plus,
+  ReceiptText,
   RefreshCw,
   RotateCcw,
   Settings,
@@ -31,6 +32,7 @@ import { AdminAuditLogsPanel } from '../components/dashboard/AdminAuditLogsPanel
 import { AdminCheckoutFormSettingsPanel } from '../components/dashboard/AdminCheckoutFormSettingsPanel';
 import { AdminEmployeesPanel } from '../components/dashboard/AdminEmployeesPanel';
 import { AdminInfluencersPanel } from '../components/dashboard/AdminInfluencersPanel';
+import { AdminInfluencerPurchasesPanel } from '../components/dashboard/AdminInfluencerPurchasesPanel';
 import { AdminWebsiteEditorPanel } from '../components/dashboard/AdminWebsiteEditorPanel';
 import { DashboardCharts } from '../components/dashboard/DashboardCharts';
 import { DashboardLanguageSelectorCard } from '../components/dashboard/DashboardLanguageSelectorCard';
@@ -167,6 +169,8 @@ export function AdminDashboardPage({
     () => initialUrlState.shippingBucket ?? 'active'
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [selectedPurchaseInfluencerId, setSelectedPurchaseInfluencerId] =
+    useState<string | null>(null);
 
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
@@ -1131,6 +1135,11 @@ export function AdminDashboardPage({
           icon: Megaphone,
         },
         {
+          id: 'influencer_purchases',
+          label: 'Influencer Purchases',
+          icon: ReceiptText,
+        },
+        {
           id: 'verification',
           label: 'Verified Accounts',
           icon: BadgeCheck,
@@ -1170,6 +1179,7 @@ export function AdminDashboardPage({
     'payment_verification',
     'shipping_orders',
     'refund_requests',
+    'influencer_purchases',
     'overview',
   ];
   const mobileQuickItems = mobileQuickIds
@@ -2041,7 +2051,21 @@ export function AdminDashboardPage({
         )}
 
         {/* 6B. INFLUENCERS (Admin Only) */}
-        {section === 'influencers' && <AdminInfluencersPanel />}
+        {section === 'influencers' && isAdmin && (
+          <AdminInfluencersPanel
+            onViewPurchases={(influencerId) => {
+              setSelectedPurchaseInfluencerId(influencerId);
+              selectSection('influencer_purchases');
+            }}
+          />
+        )}
+
+        {/* 6B-2. INFLUENCER PURCHASE DETAILS (Admin Only) */}
+        {section === 'influencer_purchases' && isAdmin && (
+          <AdminInfluencerPurchasesPanel
+            initialInfluencerId={selectedPurchaseInfluencerId}
+          />
+        )}
 
         {/* 6C. VERIFIED ACCOUNTS (Admin Only) */}
         {section === 'verification' && isAdmin && <AdminVerificationPanel />}

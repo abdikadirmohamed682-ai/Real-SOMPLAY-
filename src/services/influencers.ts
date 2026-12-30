@@ -456,3 +456,164 @@ export async function attachInfluencerOrderAttribution(
     reason: String(row.reason ?? ''),
   };
 }
+
+export interface AdminInfluencerPurchaseRow {
+  row_id: string;
+  payment_request_id: string | null;
+  shipping_order_id: string | null;
+  daily_order_date: string | null;
+  daily_order_number: number | null;
+  buyer_key: string | null;
+  buyer_full_name: string | null;
+  buyer_username: string | null;
+  buyer_email: string | null;
+  player_id: string | null;
+  product_name: string;
+  product_type: string | null;
+  coin_amount: number | null;
+  price_usd: number;
+  currency: string;
+  completed_at: string | null;
+  attribution_source: InfluencerAttributionSource | null;
+}
+
+export interface AdminListInfluencerPurchasesInput {
+  influencerId: string;
+  from?: string | null;
+  to?: string | null;
+}
+
+function firstNonEmptyString(
+  row: Record<string, unknown>,
+  keys: readonly string[]
+): string | null {
+  for (const key of keys) {
+    const val = row[key];
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed.length > 0) return trimmed;
+    }
+  }
+  return null;
+}
+
+function firstFiniteNumber(
+  row: Record<string, unknown>,
+  keys: readonly string[]
+): number | null {
+  for (const key of keys) {
+    const val = row[key];
+    if (val === null || val === undefined || val === '') continue;
+    const num = Number(val);
+    if (Number.isFinite(num)) return num;
+  }
+  return null;
+}
+
+function normalizeInfluencerPurchaseRow(
+  row: Record<string, unknown>,
+  index: number
+): AdminInfluencerPurchaseRow {
+  const paymentRequestId = firstNonEmptyString(row, [
+    'payment_request_id',
+    'order_id',
+    'prq_id',
+  ]);
+  const shippingOrderId = firstNonEmptyString(row, [
+    'shipping_order_id',
+    'shp_id',
+  ]);
+  const rawDailyOrderNumber = firstFiniteNumber(row, ['daily_order_number']);
+  const dailyOrderNumber =
+    rawDailyOrderNumber !== null && rawDailyOrderNumber > 0
+      ? Math.trunc(rawDailyOrderNumber)
+      : null;
+
+  const rawCoinAmount = firstFiniteNumber(row, ['coin_amount', 'coins_amount']);
+  const coinAmount =
+    rawCoinAmount !== null && rawCoinAmount > 0
+      ? Math.trunc(rawCoinAmount)
+      : null;
+
+  const rawPrice = firstFiniteNumber(row, [
+    'price_usd',
+    'expected_price',
+    'amount_usd',
+    'purchase_price',
+    'price',
+    'amount',
+  ]);
+
+  const rawSource = firstNonEmptyString(row, ['attribution_source']);
+  const attributionSource: InfluencerAttributionSource | null =
+    rawSource === 'referral_link' || rawSource === 'promo_code'
+      ? rawSource
+      : null;
+
+  return {
+    row_id:
+      shippingOrderId ||
+      paymentRequestId ||
+      `purchase-${index}`,
+    payment_request_id: paymentRequestId,
+    shipping_order_id: shippingOrderId,
+    daily_order_date: firstNonEmptyString(row, ['daily_order_date']),
+    daily_order_number: dailyOrderNumber,
+    buyer_key: firstNonEmptyString(row, ['buyer_key']),
+    buyer_full_name: firstNonEmptyString(row, [
+      'buyer_full_name',
+      'buyer_name',
+      'customer_full_name',
+      'full_name',
+    ]),
+    buyer_username: firstNonEmptyString(row, [
+      'buyer_username',
+      'customer_username',
+      'username',
+    ]),
+    buyer_email: firstNonEmptyString(row, [
+      'buyer_email',
+      'customer_email',
+      'email',
+    ]),
+    player_id: firstNonEmptyString(row, [
+      'player_id',
+      'buyer_player_id',
+      'customer_player_id',
+    ]),
+    product_name:
+      firstNonEmptyString(row, ['product_name', 'package_name']) ?? '—',
+    product_type: firstNonEmptyString(row, ['product_type']),
+    coin_amount: coinAmount,
+    price_usd: rawPrice !== null ? Math.round(rawPrice * 100) / 100 : 0,
+    currency: (firstNonEmptyString(row, ['currency']) ?? 'USD').toUpperCase(),
+    completed_at: firstNonEmptyString(row, [
+      'completed_at',
+      'order_completed_at',
+      'verified_at',
+      'created_at',
+    ]),
+    attribution_source: attributionSource,
+  };
+}
+
+export async function adminListInfluencerPurchases(
+  input: AdminListInfluencerPurchasesInput
+): Promise<AdminInfluencerPurchaseRow[]> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('admin_list_influencer_purchases', {
+    p_influencer_id: input.influencerId,
+    p_from: input.from ?? null,
+    p_to: input.to ?? null,
+  });
+  if (error) throw error;
+
+  if (!Array.isArray(data)) return [];
+  return data.map((raw, idx) =>
+    normalizeInfluencerPurchaseRow(
+      (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>,
+      idx
+    )
+  );
+}
+

@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Check,
+  ChevronDown,
   Copy,
   Link2,
   Loader2,
   Megaphone,
   Pencil,
   Plus,
+  ReceiptText,
   RefreshCw,
   Search,
   Unlink,
@@ -16,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { supabase } from '../../lib/supabase';
 import { buildInfluencerReferralUrl } from '../../lib/referralTracking';
 import {
   adminCloseInfluencerPeriod,
@@ -65,10 +68,32 @@ interface LinkedUserSummary {
   fullName: string | null;
 }
 
-export function AdminInfluencersPanel() {
+interface AdminInfluencersPanelProps {
+  onViewPurchases?: (influencerId: string) => void;
+}
+
+function getInfluencerInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'IN';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+export function AdminInfluencersPanel({
+  onViewPurchases,
+}: AdminInfluencersPanelProps = {}) {
   const { user, isAdmin } = useAuth();
 
   const [influencers, setInfluencers] = useState<InfluencerWithStats[]>([]);
+  const [expandedInfluencerId, setExpandedInfluencerId] = useState<
+    string | null
+  >(null);
+  const [avatarByUserId, setAvatarByUserId] = useState<Record<string, string>>(
+    {}
+  );
   const [periods, setPeriods] = useState<AdminInfluencerPayoutPeriod[]>([]);
   const [archiveFilterId, setArchiveFilterId] = useState<string>('all');
 
@@ -113,6 +138,32 @@ export function AdminInfluencersPanel() {
     if (!user || !isAdmin) return;
     const rows = await adminListInfluencersWithCurrentStats();
     setInfluencers(rows);
+
+    // Best-effort avatar lookup from public profiles for linked influencers (no SQL changes)
+    const userIds = Array.from(
+      new Set(rows.map((r) => r.user_id).filter((id): id is string => Boolean(id)))
+    );
+    if (supabase && userIds.length > 0) {
+      try {
+        const { data: profileRows } = await supabase
+          .from('profiles')
+          .select('id, avatar_url')
+          .in('id', userIds);
+        if (Array.isArray(profileRows)) {
+          const map: Record<string, string> = {};
+          for (const pr of profileRows) {
+            if (pr && typeof pr.id === 'string' && typeof pr.avatar_url === 'string' && pr.avatar_url.trim()) {
+              map[pr.id] = pr.avatar_url.trim();
+            }
+          }
+          setAvatarByUserId(map);
+        }
+      } catch {
+        // Fallback to monogram logo silently
+      }
+    } else {
+      setAvatarByUserId({});
+    }
   }, [user, isAdmin]);
 
   const loadArchive = useCallback(
@@ -831,208 +882,281 @@ export function AdminInfluencersPanel() {
             const busy = busyId === inf.id;
             const refCopyKey = `ref-${inf.id}`;
             const promoCopyKey = `promo-${inf.id}`;
+            const isExpanded = expandedInfluencerId === inf.id;
+            const avatarUrl = inf.user_id
+              ? avatarByUserId[inf.user_id] ?? null
+              : null;
 
             return (
               <div
                 key={inf.id}
-                className="bg-white rounded-2xl border border-black/[0.08] p-4 space-y-3"
+                className={`rounded-2xl border overflow-hidden transition-colors ${
+                  isExpanded
+                    ? 'bg-[#0B0F19] text-white border-[#D90429]/60 shadow-md'
+                    : 'bg-[#0B0F19] text-white border-white/10 hover:border-white/25'
+                }`}
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="font-display text-sm font-bold text-[#111827] truncate">
-                        {inf.display_name}
-                      </h4>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          inf.is_active
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-[#F3F4F6] text-[#6B7280] border border-black/[0.08]'
-                        }`}
+                {/* Compact Collapsed Header: Avatar/Logo + Name Only */}
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  aria-controls={`influencer-details-${inf.id}`}
+                  onClick={() =>
+                    setExpandedInfluencerId((prev) =>
+                      prev === inf.id ? null : inf.id
+                    )
+                  }
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={inf.display_name}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover border border-white/15 shrink-0"
+                      />
+                    ) : (
+                      <div
+                        aria-hidden="true"
+                        className="w-10 h-10 rounded-full bg-[#D90429]/20 border border-[#D90429]/45 text-white flex items-center justify-center font-display text-xs font-extrabold tracking-wide shrink-0"
                       >
-                        {inf.is_active ? 'Active' : 'Inactive'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#6B7280] truncate">
-                      {inf.user_id ? (
-                        <>
-                          Linked:{' '}
-                          <span className="font-medium text-[#111827]">
-                            {inf.linked_full_name || inf.linked_username || 'User'}
+                        {getInfluencerInitials(inf.display_name)}
+                      </div>
+                    )}
+                    <span className="font-display text-sm font-bold text-white truncate">
+                      {inf.display_name}
+                    </span>
+                  </div>
+
+                  <ChevronDown
+                    className={`w-4 h-4 text-white/65 shrink-0 transition-transform duration-200 ${
+                      isExpanded ? 'rotate-180 text-[#FF4D6A]' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {/* Expandable Details (NO Email Displayed) */}
+                {isExpanded && (
+                  <div
+                    id={`influencer-details-${inf.id}`}
+                    className="px-4 pb-4 pt-3 border-t border-white/10 space-y-3 bg-[#111827]/70"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              inf.is_active
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
+                                : 'bg-white/10 text-white/60 border border-white/15'
+                            }`}
+                          >
+                            {inf.is_active ? 'Active' : 'Inactive'}
                           </span>
-                          {inf.linked_email ? ` · ${inf.linked_email}` : ''}
-                          {inf.linked_username ? ` · @${inf.linked_username}` : ''}
-                        </>
-                      ) : (
-                        'Not linked to a user account yet'
-                      )}
-                    </p>
-                  </div>
+                        </div>
+                        <p className="text-[11px] text-white/65 truncate">
+                          {inf.user_id ? (
+                            <>
+                              Linked:{' '}
+                              <span className="font-semibold text-white">
+                                {inf.linked_full_name ||
+                                  inf.linked_username ||
+                                  'User'}
+                              </span>
+                              {inf.linked_username
+                                ? ` · @${inf.linked_username}`
+                                : ''}
+                            </>
+                          ) : (
+                            'Not linked to a user account yet'
+                          )}
+                        </p>
+                      </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => startEdit(inf)}
-                      className="min-h-[34px] px-2.5 rounded-lg border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <Pencil className="w-3 h-3" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleToggleActive(inf)}
-                      className="min-h-[34px] px-2.5 rounded-lg border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#374151] inline-flex items-center gap-1 disabled:opacity-50"
-                    >
-                      {busy ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : inf.is_active ? (
-                        <UserX className="w-3 h-3" />
-                      ) : (
-                        <UserCheck className="w-3 h-3" />
-                      )}
-                      <span>{inf.is_active ? 'Deactivate' : 'Activate'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => openClosePeriodModal(inf)}
-                      className="min-h-[34px] px-3 rounded-lg bg-[#D90429] hover:bg-[#B80322] text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
-                    >
-                      <Archive className="w-3 h-3" />
-                      <span>Close Period</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Codes & Copy Actions */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div className="rounded-xl bg-[#F8F9FA] border border-black/[0.05] px-3 py-2 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                        Referral Code &amp; Link
-                      </p>
-                      <p className="font-mono text-xs font-bold text-[#111827] truncate">
-                        {inf.referral_code}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {onViewPurchases && (
+                          <button
+                            type="button"
+                            onClick={() => onViewPurchases(inf.id)}
+                            className="min-h-[34px] px-2.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1"
+                          >
+                            <ReceiptText className="w-3 h-3 text-[#FF6B81]" />
+                            <span>Purchase Details</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => startEdit(inf)}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleToggleActive(inf)}
+                          className="min-h-[34px] px-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-white/85 inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          {busy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : inf.is_active ? (
+                            <UserX className="w-3 h-3" />
+                          ) : (
+                            <UserCheck className="w-3 h-3" />
+                          )}
+                          <span>
+                            {inf.is_active ? 'Deactivate' : 'Activate'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openClosePeriodModal(inf)}
+                          className="min-h-[34px] px-3 rounded-lg bg-[#D90429] hover:bg-[#B80322] text-white text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <Archive className="w-3 h-3" />
+                          <span>Close Period</span>
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(refCopyKey, refUrl)}
-                      className="min-h-[30px] px-2.5 rounded-lg border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1 shrink-0"
-                    >
-                      {copiedKey === refCopyKey ? (
-                        <>
-                          <Check className="w-3 h-3 text-[#16A34A]" />
-                          <span className="text-[#16A34A]">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy Link</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
 
-                  <div className="rounded-xl bg-[#F8F9FA] border border-black/[0.05] px-3 py-2 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                        Promo Code
-                      </p>
-                      <p className="font-mono text-xs font-bold text-[#111827] truncate">
-                        {inf.promo_code}
-                      </p>
+                    {/* Codes & Copy Actions */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="rounded-xl bg-[#0B0F19] border border-white/10 px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-white/55">
+                            Referral Code &amp; Link
+                          </p>
+                          <p className="font-mono text-xs font-bold text-white truncate">
+                            {inf.referral_code}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy(refCopyKey, refUrl)}
+                          className="min-h-[30px] px-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-1 shrink-0"
+                        >
+                          {copiedKey === refCopyKey ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span className="text-emerald-400">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy Link</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="rounded-xl bg-[#0B0F19] border border-white/10 px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[10px] font-semibold uppercase tracking-wide text-white/55">
+                            Promo Code
+                          </p>
+                          <p className="font-mono text-xs font-bold text-white truncate">
+                            {inf.promo_code}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopy(promoCopyKey, inf.promo_code)
+                          }
+                          className="min-h-[30px] px-2.5 rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-white inline-flex items-center gap-1 shrink-0"
+                        >
+                          {copiedKey === promoCopyKey ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span className="text-emerald-400">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopy(promoCopyKey, inf.promo_code)
-                      }
-                      className="min-h-[30px] px-2.5 rounded-lg border border-black/[0.1] bg-white hover:bg-[#F3F4F6] text-[11px] font-semibold text-[#111827] inline-flex items-center gap-1 shrink-0"
-                    >
-                      {copiedKey === promoCopyKey ? (
-                        <>
-                          <Check className="w-3 h-3 text-[#16A34A]" />
-                          <span className="text-[#16A34A]">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
 
-                {/* Current Period Stats */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div className="rounded-xl border border-black/[0.06] p-2.5">
-                    <p className="text-[10px] text-[#6B7280]">Visitors</p>
-                    <p className="font-display text-base font-extrabold text-[#111827] tabular-nums">
-                      {inf.current_visitors_count.toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-black/[0.06] p-2.5">
-                    <p className="text-[10px] text-[#6B7280]">
-                      Successful Orders
-                    </p>
-                    <p className="font-display text-base font-extrabold text-[#16A34A] tabular-nums">
-                      {inf.current_successful_orders_count.toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-black/[0.06] p-2.5">
-                    <p className="text-[10px] text-[#6B7280]">
-                      Cancelled Orders
-                    </p>
-                    <p className="font-display text-base font-extrabold text-[#B91C1C] tabular-nums">
-                      {inf.current_cancelled_orders_count.toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-black/[0.06] p-2.5">
-                    <p className="text-[10px] text-[#6B7280]">Total Orders</p>
-                    <p className="font-display text-base font-extrabold text-[#111827] tabular-nums">
-                      {inf.current_total_orders_count.toLocaleString()}
-                    </p>
-                  </div>
-                </div>
+                    {/* Current Period Stats */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="rounded-xl bg-[#0B0F19] border border-white/10 p-2.5">
+                        <p className="text-[10px] text-white/55">Visitors</p>
+                        <p className="font-display text-base font-extrabold text-white tabular-nums">
+                          {inf.current_visitors_count.toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[#0B0F19] border border-white/10 p-2.5">
+                        <p className="text-[10px] text-white/55">
+                          Successful Orders
+                        </p>
+                        <p className="font-display text-base font-extrabold text-emerald-400 tabular-nums">
+                          {inf.current_successful_orders_count.toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[#0B0F19] border border-white/10 p-2.5">
+                        <p className="text-[10px] text-white/55">
+                          Cancelled Orders
+                        </p>
+                        <p className="font-display text-base font-extrabold text-[#FF6B81] tabular-nums">
+                          {inf.current_cancelled_orders_count.toLocaleString()}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[#0B0F19] border border-white/10 p-2.5">
+                        <p className="text-[10px] text-white/55">
+                          Total Orders
+                        </p>
+                        <p className="font-display text-base font-extrabold text-white tabular-nums">
+                          {inf.current_total_orders_count.toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B7280] pt-0.5">
-                  <span>
-                    Current period since:{' '}
-                    <span className="font-medium text-[#374151]">
-                      {formatDateTime(inf.current_period_started_at)}
-                    </span>
-                  </span>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span>
-                      Archived periods:{' '}
-                      <strong className="text-[#111827] tabular-nums">
-                        {inf.closed_periods_count}
-                      </strong>
-                    </span>
-                    <span>
-                      Paid out:{' '}
-                      <strong className="text-[#D90429] tabular-nums">
-                        {formatUsdPrice(inf.total_paid_out)}
-                      </strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleArchiveFilterChange(inf.id)}
-                      className="font-semibold text-[#D90429] hover:underline"
-                    >
-                      View Archive
-                    </button>
-                  </div>
-                </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/60 pt-0.5">
+                      <span>
+                        Current period since:{' '}
+                        <span className="font-medium text-white">
+                          {formatDateTime(inf.current_period_started_at)}
+                        </span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span>
+                          Archived periods:{' '}
+                          <strong className="text-white tabular-nums">
+                            {inf.closed_periods_count}
+                          </strong>
+                        </span>
+                        <span>
+                          Paid out:{' '}
+                          <strong className="text-[#FF6B81] tabular-nums">
+                            {formatUsdPrice(inf.total_paid_out)}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleArchiveFilterChange(inf.id)}
+                          className="font-semibold text-[#FF6B81] hover:underline"
+                        >
+                          View Archive
+                        </button>
+                      </div>
+                    </div>
 
-                {inf.notes && (
-                  <p className="text-[11px] text-[#4B5563] bg-[#F8F9FA] rounded-lg px-2.5 py-1.5 border border-black/[0.04]">
-                    Note: {inf.notes}
-                  </p>
+                    {inf.notes && (
+                      <p className="text-[11px] text-white/75 bg-[#0B0F19] rounded-lg px-2.5 py-1.5 border border-white/10">
+                        Note: {inf.notes}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
             );
