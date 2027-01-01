@@ -505,6 +505,51 @@ export async function getTrainingPlayersPage(options: {
   };
 }
 
+function escapeTrainingLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
+}
+
+export async function searchTrainingPlayers(
+  rawQuery: string,
+  limit = 40
+): Promise<TrainingPlayer[]> {
+  const cleaned = rawQuery.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return [];
+
+  const client = requireSupabase();
+  const safeLimit = Math.max(1, Math.min(80, Math.round(limit)));
+  const pattern = `%${escapeTrainingLikePattern(cleaned)}%`;
+
+  let { data, error } = await client
+    .from('training_players')
+    .select(EXTENDED_PLAYER_COLUMNS)
+    .ilike('name', pattern)
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(safeLimit);
+
+  if (error && isMissingExtendedColumnError(error)) {
+    const legacy = await client
+      .from('training_players')
+      .select(LEGACY_PLAYER_COLUMNS)
+      .ilike('name', pattern)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(safeLimit);
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
+
+  if (error) {
+    throwTrainingError(error, 'Unable to search training players.');
+  }
+
+  const hydrated = ((data ?? []) as unknown as TrainingPlayer[]).map(
+    hydrateTrainingPlayer
+  );
+  return sortTrainingPlayers(hydrated);
+}
+
 export async function getTrainingPlayers(): Promise<TrainingPlayer[]> {
   const client = requireSupabase();
   let { data, error } = await client

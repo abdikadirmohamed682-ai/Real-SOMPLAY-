@@ -83,6 +83,13 @@ export interface CompletedCustomersPage {
   customers: CompletedCustomerRow[];
 }
 
+export interface AdminSignupStatistics {
+  total_signups: number | null;
+  confirmed_signups: number | null;
+  unconfirmed_signups: number | null;
+  signups_today: number | null;
+}
+
 function toFiniteNumber(value: unknown, fallback = 0): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim() !== '') {
@@ -335,4 +342,112 @@ export async function getAdminCompletedCustomers(options?: {
   });
   if (error) throw error;
   return normalizeCompletedCustomers(data);
+}
+
+function readExactCount(
+  record: Record<string, unknown>,
+  keys: readonly string[]
+): number | null {
+  for (const key of keys) {
+    if (!(key in record)) continue;
+    const raw = record[key];
+    if (raw === null || raw === undefined || raw === '') continue;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return raw;
+    }
+    if (typeof raw === 'string' && raw.trim() !== '') {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+function normalizeSignupStatistics(
+  raw: unknown
+): AdminSignupStatistics | null {
+  const row = Array.isArray(raw) ? raw[0] : raw;
+  if (!isPlainRecord(row)) return null;
+
+  const stats: AdminSignupStatistics = {
+    total_signups: readExactCount(row, [
+      'total_signups',
+      'total_sign_ups',
+      'total_users',
+      'auth_total',
+    ]),
+    confirmed_signups: readExactCount(row, [
+      'confirmed_signups',
+      'confirmed_sign_ups',
+      'confirmed_users',
+      'auth_confirmed',
+    ]),
+    unconfirmed_signups: readExactCount(row, [
+      'unconfirmed_signups',
+      'unconfirmed_sign_ups',
+      'unconfirmed_users',
+      'auth_unconfirmed',
+    ]),
+    signups_today: readExactCount(row, [
+      'signups_today',
+      'sign_ups_today',
+      'today_signups',
+      'today_sign_ups',
+    ]),
+  };
+
+  if (
+    stats.total_signups === null &&
+    stats.confirmed_signups === null &&
+    stats.unconfirmed_signups === null &&
+    stats.signups_today === null
+  ) {
+    return null;
+  }
+
+  return stats;
+}
+
+export function toReadableSignupStatsError(
+  err: unknown,
+  fallback = 'Unable to load sign-up statistics.'
+): string {
+  if (typeof err === 'object' && err !== null) {
+    const code =
+      'code' in err && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : '';
+    const message =
+      'message' in err &&
+      typeof (err as { message?: unknown }).message === 'string'
+        ? (err as { message: string }).message
+        : '';
+
+    if (
+      code === '42501' ||
+      /administrator access required/i.test(message) ||
+      /authentication required/i.test(message)
+    ) {
+      return 'Administrator access is required to view sign-up statistics.';
+    }
+    if (code === 'PGRST202' || code === '42883') {
+      return 'Sign-up statistics RPC is unavailable. Please verify admin_get_signup_statistics() exists in Supabase.';
+    }
+    if (message.trim()) {
+      return message;
+    }
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message;
+  }
+  return fallback;
+}
+
+export async function getAdminSignupStatistics(): Promise<AdminSignupStatistics | null> {
+  const client = requireSupabase();
+  const { data, error } = await client.rpc('admin_get_signup_statistics');
+  if (error) throw error;
+  return normalizeSignupStatistics(data);
 }

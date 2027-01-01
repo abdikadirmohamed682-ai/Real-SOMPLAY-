@@ -49,9 +49,12 @@ import {
   getAdminAnalyticsSummary,
   getAdminAnalyticsTimeseries,
   getAdminCompletedCustomers,
+  getAdminSignupStatistics,
   toReadableAnalyticsError,
+  toReadableSignupStatsError,
   type AdminAnalyticsSummary,
   type AdminAnalyticsTimeseries,
+  type AdminSignupStatistics,
   type AnalyticsRangeDays,
   type CompletedCustomersPage,
 } from '../services/adminAnalytics';
@@ -171,6 +174,9 @@ export function AdminDashboardPage({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedPurchaseInfluencerId, setSelectedPurchaseInfluencerId] =
     useState<string | null>(null);
+  const [selectedPurchaseScope, setSelectedPurchaseScope] = useState<
+    'all' | 'current'
+  >('all');
 
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [employees, setEmployees] = useState<EmployeeAccount[]>([]);
@@ -185,21 +191,26 @@ export function AdminDashboardPage({
   const [completedCustomersPage, setCompletedCustomersPage] =
     useState<CompletedCustomersPage | null>(null);
   const [customersOffset, setCustomersOffset] = useState(0);
+  const [signupStats, setSignupStats] =
+    useState<AdminSignupStatistics | null>(null);
 
   const [analyticsLoading, setAnalyticsLoading] = useState({
     summary: false,
     overviewSeries: false,
     analyticsSeries: false,
     customers: false,
+    signupStats: false,
   });
   const [analyticsError, setAnalyticsError] = useState<{
     summary: string | null;
     timeseries: string | null;
     customers: string | null;
+    signupStats: string | null;
   }>({
     summary: null,
     timeseries: null,
     customers: null,
+    signupStats: null,
   });
 
   const [settings, setSettings] = useState<StoreSettingsBundle>(
@@ -218,6 +229,7 @@ export function AdminDashboardPage({
     overviewSeries: false,
     analyticsSeries: false,
     customers: false,
+    signupStats: false,
   });
   const loadedRef = useRef({
     products: false,
@@ -227,6 +239,7 @@ export function AdminDashboardPage({
     overviewSeries: false,
     analyticsSeries: false,
     customers: false,
+    signupStats: false,
     settings: false,
   });
   const loadedTimeseriesDaysRef = useRef<AnalyticsRangeDays | null>(null);
@@ -300,6 +313,24 @@ export function AdminDashboardPage({
       setAnalyticsLoading((prev) => ({ ...prev, summary: false }));
     }
   }, [user, isAdmin, markLoaded, td]);
+
+  const refreshSignupStatsRaw = useCallback(async () => {
+    if (!user || !isAdmin) return;
+    setAnalyticsLoading((prev) => ({ ...prev, signupStats: true }));
+    try {
+      const data = await getAdminSignupStatistics();
+      setSignupStats(data);
+      setAnalyticsError((prev) => ({ ...prev, signupStats: null }));
+      markLoaded('signupStats', true);
+    } catch (err) {
+      setAnalyticsError((prev) => ({
+        ...prev,
+        signupStats: toReadableSignupStatsError(err),
+      }));
+    } finally {
+      setAnalyticsLoading((prev) => ({ ...prev, signupStats: false }));
+    }
+  }, [user, isAdmin, markLoaded]);
 
   const refreshOverviewSeriesRaw = useCallback(async () => {
     if (!user || !isAdmin) return;
@@ -384,6 +415,7 @@ export function AdminDashboardPage({
     overviewSeries: ReturnType<typeof createCoalescedAsyncRunner>;
     analyticsSeries: ReturnType<typeof createCoalescedAsyncRunner>;
     customers: ReturnType<typeof createCoalescedAsyncRunner>;
+    signupStats: ReturnType<typeof createCoalescedAsyncRunner>;
     settings: ReturnType<typeof createCoalescedAsyncRunner>;
   } | null>(null);
 
@@ -395,6 +427,7 @@ export function AdminDashboardPage({
     refreshOverviewSeriesRaw,
     refreshAnalyticsSeriesRaw,
     refreshCustomersRaw,
+    refreshSignupStatsRaw,
     refreshSettingsRaw,
   });
   latestRawRef.current = {
@@ -405,6 +438,7 @@ export function AdminDashboardPage({
     refreshOverviewSeriesRaw,
     refreshAnalyticsSeriesRaw,
     refreshCustomersRaw,
+    refreshSignupStatsRaw,
     refreshSettingsRaw,
   };
 
@@ -430,6 +464,9 @@ export function AdminDashboardPage({
       ),
       customers: createCoalescedAsyncRunner(() =>
         latestRawRef.current.refreshCustomersRaw()
+      ),
+      signupStats: createCoalescedAsyncRunner(() =>
+        latestRawRef.current.refreshSignupStatsRaw()
       ),
       settings: createCoalescedAsyncRunner(() =>
         latestRawRef.current.refreshSettingsRaw()
@@ -487,6 +524,12 @@ export function AdminDashboardPage({
       latestRawRef.current.refreshCustomersRaw(),
     []
   );
+  const refreshSignupStats = useCallback(
+    () =>
+      refreshRunnersRef.current?.signupStats.trigger() ??
+      latestRawRef.current.refreshSignupStatsRaw(),
+    []
+  );
   const refreshSettings = useCallback(
     () =>
       refreshRunnersRef.current?.settings.trigger() ??
@@ -504,6 +547,7 @@ export function AdminDashboardPage({
       const needsAnalyticsSummary =
         targetSection === 'overview' || targetSection === 'analytics';
       const needsOverviewSeries = targetSection === 'overview';
+      const needsSignupStats = targetSection === 'overview';
       const needsAnalyticsSeries = targetSection === 'analytics';
       const needsCustomers = targetSection === 'customers';
       const needsEmployees =
@@ -529,6 +573,8 @@ export function AdminDashboardPage({
       const fetchOverviewSeries =
         needsOverviewSeries &&
         (forceReload || !loadedRef.current.overviewSeries);
+      const fetchSignupStats =
+        needsSignupStats && (forceReload || !loadedRef.current.signupStats);
       const fetchAnalyticsSeries =
         needsAnalyticsSeries &&
         (forceReload ||
@@ -564,6 +610,7 @@ export function AdminDashboardPage({
       if (
         !fetchAnalyticsSummary &&
         !fetchOverviewSeries &&
+        !fetchSignupStats &&
         !fetchAnalyticsSeries &&
         !fetchCustomers &&
         !fetchEmployees &&
@@ -611,6 +658,7 @@ export function AdminDashboardPage({
               ? refreshAnalyticsSummary()
               : Promise.resolve(),
             fetchOverviewSeries ? refreshOverviewSeries() : Promise.resolve(),
+            fetchSignupStats ? refreshSignupStats() : Promise.resolve(),
             fetchAnalyticsSeries ? refreshAnalyticsSeries() : Promise.resolve(),
             fetchCustomers ? refreshCustomers() : Promise.resolve(),
           ]);
@@ -645,6 +693,7 @@ export function AdminDashboardPage({
       refreshAllAuthorizedQueues,
       refreshAnalyticsSummary,
       refreshOverviewSeries,
+      refreshSignupStats,
       refreshAnalyticsSeries,
       refreshCustomers,
       td,
@@ -660,6 +709,7 @@ export function AdminDashboardPage({
       overviewSeries: false,
       analyticsSeries: false,
       customers: false,
+      signupStats: false,
       settings: false,
     };
     loadedTimeseriesDaysRef.current = null;
@@ -672,12 +722,19 @@ export function AdminDashboardPage({
       overviewSeries: false,
       analyticsSeries: false,
       customers: false,
+      signupStats: false,
     });
     setAnalyticsSummary(null);
     setAnalyticsTimeseries(null);
     setOverviewTimeseries(null);
     setCompletedCustomersPage(null);
-    setAnalyticsError({ summary: null, timeseries: null, customers: null });
+    setSignupStats(null);
+    setAnalyticsError({
+      summary: null,
+      timeseries: null,
+      customers: null,
+      signupStats: null,
+    });
     setSettingsLoaded(false);
   }, [user?.id, isAdmin]);
 
@@ -845,6 +902,9 @@ export function AdminDashboardPage({
         if (section === 'overview' && loadedRef.current.overviewSeries) {
           void refreshOverviewSeries();
         }
+        if (section === 'overview' && loadedRef.current.signupStats) {
+          void refreshSignupStats();
+        }
         if (section === 'analytics' && loadedRef.current.analyticsSeries) {
           void refreshAnalyticsSeries();
         }
@@ -863,6 +923,7 @@ export function AdminDashboardPage({
     section,
     refreshAnalyticsSummary,
     refreshOverviewSeries,
+    refreshSignupStats,
     refreshAnalyticsSeries,
     refreshEmployees,
     refreshSettings,
@@ -1596,6 +1657,109 @@ export function AdminDashboardPage({
               </div>
             </section>
 
+            {/* Sign-Up Statistics (Admin Only) */}
+            {isAdmin && (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">
+                    Sign-Up Statistics
+                  </h2>
+                  <button
+                    type="button"
+                    disabled={analyticsLoading.signupStats}
+                    onClick={() => void refreshSignupStats()}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#6B7280] hover:text-[#111827] disabled:opacity-50 transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${
+                        analyticsLoading.signupStats ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {analyticsError.signupStats ? (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs text-[#B91C1C] flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>{analyticsError.signupStats}</span>
+                    <button
+                      type="button"
+                      onClick={() => void refreshSignupStats()}
+                      className="min-h-[36px] sm:min-h-[32px] px-3 rounded-lg border border-red-300 bg-white text-xs font-bold text-[#B91C1C] hover:bg-red-50 shrink-0"
+                    >
+                      {td('adminAnalyticsRetryBtn')}
+                    </button>
+                  </div>
+                ) : loadedFlags.signupStats &&
+                  !analyticsLoading.signupStats &&
+                  !signupStats ? (
+                  <div className="bg-white rounded-2xl border border-black/[0.08] px-4 py-5 text-center">
+                    <p className="text-xs font-medium text-[#6B7280]">
+                      No sign-up statistics returned yet.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {(
+                      [
+                        {
+                          label: 'Total Sign Ups',
+                          val: signupStats ? signupStats.total_signups : undefined,
+                          tone: 'text-[#111827]',
+                        },
+                        {
+                          label: 'Confirmed Sign Ups',
+                          val: signupStats
+                            ? signupStats.confirmed_signups
+                            : undefined,
+                          tone: 'text-[#16A34A]',
+                        },
+                        {
+                          label: 'Unconfirmed Sign Ups',
+                          val: signupStats
+                            ? signupStats.unconfirmed_signups
+                            : undefined,
+                          tone: 'text-[#D97706]',
+                        },
+                        {
+                          label: 'Sign Ups Today',
+                          val: signupStats ? signupStats.signups_today : undefined,
+                          tone: 'text-[#D90429]',
+                        },
+                      ] as Array<{
+                        label: string;
+                        val: number | null | undefined;
+                        tone: string;
+                      }>
+                    ).map((item) => (
+                      <div
+                        key={item.label}
+                        className="bg-white rounded-2xl border border-black/[0.08] p-3.5 min-w-0"
+                      >
+                        <p className="text-[11px] font-medium text-[#6B7280] truncate">
+                          {item.label}
+                        </p>
+                        {item.val === undefined ? (
+                          <div className="h-6 w-14 rounded-md bg-[#F3F4F6] animate-pulse mt-1.5" />
+                        ) : (
+                          <p
+                            className={`font-display text-lg sm:text-xl font-extrabold mt-1 tabular-nums ${item.tone}`}
+                          >
+                            {item.val === null
+                              ? '—'
+                              : item.val.toLocaleString()}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* Order Status Breakdown (8 mutually exclusive buckets) */}
             <section className="space-y-2">
               <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280] px-0.5">
@@ -2053,8 +2217,9 @@ export function AdminDashboardPage({
         {/* 6B. INFLUENCERS (Admin Only) */}
         {section === 'influencers' && isAdmin && (
           <AdminInfluencersPanel
-            onViewPurchases={(influencerId) => {
+            onViewPurchases={(influencerId, scope = 'all') => {
               setSelectedPurchaseInfluencerId(influencerId);
+              setSelectedPurchaseScope(scope);
               selectSection('influencer_purchases');
             }}
           />
@@ -2064,6 +2229,7 @@ export function AdminDashboardPage({
         {section === 'influencer_purchases' && isAdmin && (
           <AdminInfluencerPurchasesPanel
             initialInfluencerId={selectedPurchaseInfluencerId}
+            initialPeriodMode={selectedPurchaseScope}
           />
         )}
 

@@ -69,7 +69,7 @@ interface LinkedUserSummary {
 }
 
 interface AdminInfluencersPanelProps {
-  onViewPurchases?: (influencerId: string) => void;
+  onViewPurchases?: (influencerId: string, scope?: 'all' | 'current') => void;
 }
 
 function getInfluencerInitials(name: string): string {
@@ -981,7 +981,7 @@ export function AdminInfluencersPanel({
                         {onViewPurchases && (
                           <button
                             type="button"
-                            onClick={() => onViewPurchases(inf.id)}
+                            onClick={() => onViewPurchases(inf.id, 'all')}
                             className="min-h-[34px] px-2.5 rounded-lg border border-white/20 bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1"
                           >
                             <ReceiptText className="w-3 h-3 text-[#FF6B81]" />
@@ -1095,14 +1095,33 @@ export function AdminInfluencersPanel({
                           {inf.current_visitors_count.toLocaleString()}
                         </p>
                       </div>
-                      <div className="rounded-xl bg-[#0B0F19] border border-white/10 p-2.5">
-                        <p className="text-[10px] text-white/55">
-                          Successful Orders
-                        </p>
-                        <p className="font-display text-base font-extrabold text-emerald-400 tabular-nums">
-                          {inf.current_successful_orders_count.toLocaleString()}
-                        </p>
-                      </div>
+                      {onViewPurchases ? (
+                        <button
+                          type="button"
+                          onClick={() => onViewPurchases(inf.id, 'current')}
+                          className="rounded-xl bg-[#0B0F19] border border-emerald-500/30 hover:border-emerald-400/60 hover:bg-emerald-500/10 p-2.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+                          title="View successful purchases for the current period"
+                        >
+                          <p className="text-[10px] text-white/60">
+                            Successful Orders
+                          </p>
+                          <p className="font-display text-base font-extrabold text-emerald-400 tabular-nums">
+                            {inf.current_successful_orders_count.toLocaleString()}
+                          </p>
+                          <p className="text-[9px] font-semibold text-emerald-300/80 mt-0.5">
+                            View purchases &rarr;
+                          </p>
+                        </button>
+                      ) : (
+                        <div className="rounded-xl bg-[#0B0F19] border border-white/10 p-2.5">
+                          <p className="text-[10px] text-white/55">
+                            Successful Orders
+                          </p>
+                          <p className="font-display text-base font-extrabold text-emerald-400 tabular-nums">
+                            {inf.current_successful_orders_count.toLocaleString()}
+                          </p>
+                        </div>
+                      )}
                       <div className="rounded-xl bg-[#0B0F19] border border-white/10 p-2.5">
                         <p className="text-[10px] text-white/55">
                           Cancelled Orders
