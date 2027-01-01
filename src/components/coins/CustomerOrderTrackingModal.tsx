@@ -17,6 +17,7 @@ import { useCustomerI18n } from '../../context/LanguageContext';
 import type { CustomerMessageKey } from '../../i18n/customer';
 import type { MessageVars } from '../../i18n/translate';
 import { CenteredOrderModal } from './CenteredOrderModal';
+import { OrderCompletionSuccessModal } from './OrderCompletionSuccessModal';
 import {
   AccountDetailsModal,
   InvalidEmailModal,
@@ -134,6 +135,56 @@ function formatShortTime(iso: string | null): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+const MAX_ACKNOWLEDGED_COMPLETIONS = 120;
+
+function getCompletionAckStorageKey(userId: string | null | undefined): string {
+  const scope = userId && userId.trim() ? `user:${userId.trim()}` : 'guest';
+  return `somplay_completed_popup_ack_v1:${scope}`;
+}
+
+function readAcknowledgedCompletionIds(
+  userId: string | null | undefined
+): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(getCompletionAckStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function hasAcknowledgedOrderCompletion(
+  userId: string | null | undefined,
+  shippingOrderId: string
+): boolean {
+  if (!shippingOrderId) return false;
+  return readAcknowledgedCompletionIds(userId).includes(shippingOrderId);
+}
+
+function markOrderCompletionAcknowledged(
+  userId: string | null | undefined,
+  shippingOrderId: string
+): void {
+  if (!shippingOrderId || typeof window === 'undefined') return;
+  try {
+    const current = readAcknowledgedCompletionIds(userId).filter(
+      (id) => id !== shippingOrderId
+    );
+    const next = [...current, shippingOrderId].slice(-MAX_ACKNOWLEDGED_COMPLETIONS);
+    window.localStorage.setItem(
+      getCompletionAckStorageKey(userId),
+      JSON.stringify(next)
+    );
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
 }
 
 function getStageSummary(
@@ -587,6 +638,7 @@ export function CustomerOrderTrackingModal({
   const shownQueueForShpRef = useRef<Set<string>>(new Set());
   const autoOpenedTurnForShpRef = useRef<Set<string>>(new Set());
   const prevShippingOrderIdRef = useRef<string | null>(null);
+  const prevShippingStatusRef = useRef<string | null>(null);
   const prevQueuePositionRef = useRef<number | null>(null);
   const prevEmailStatusRef = useRef<string | null>(null);
   const prevActiveRoundRef = useRef<number>(0);
@@ -604,6 +656,7 @@ export function CustomerOrderTrackingModal({
   const [verificationFailedError, setVerificationFailedError] = useState<
     string | null
   >(null);
+  const [completionSuccessOpen, setCompletionSuccessOpen] = useState(false);
 
   // Payment Resubmit inputs
   const [resubmitWalletId, setResubmitWalletId] =
@@ -909,8 +962,16 @@ export function CustomerOrderTrackingModal({
               canContinueStep;
             setQueueModalMode(isFrontAndReady ? 'your_turn' : 'verified');
             setQueueModalOpen(true);
+          } else if (
+            fetched.shipping_order?.status === 'completed' &&
+            fetched.refund_requests.length === 0 &&
+            !hasAcknowledgedOrderCompletion(userId, fetched.shipping_order.id)
+          ) {
+            validatedStep = 'queue';
+            shownQueueForShpRef.current.add(fetched.shipping_order.id);
+            setCompletionSuccessOpen(true);
           } else {
-            // Historical / completed / failed / missed / refunded / pending-payment order:
+            // Historical / completed (already acknowledged) / failed / missed / refunded / pending-payment order:
             // always open QueueNumberModal in 'status' mode first (never auto-open Order Details).
             validatedStep = 'queue';
             if (fetched.shipping_order) {
@@ -959,6 +1020,7 @@ export function CustomerOrderTrackingModal({
       shownQueueForShpRef.current.clear();
       autoOpenedTurnForShpRef.current.clear();
       prevShippingOrderIdRef.current = null;
+      prevShippingStatusRef.current = null;
       prevQueuePositionRef.current = null;
       prevEmailStatusRef.current = null;
       prevActiveRoundRef.current = 0;
@@ -969,6 +1031,7 @@ export function CustomerOrderTrackingModal({
       setActiveRef(null);
       setActiveToken(null);
       setSelectedRefundId(null);
+      setCompletionSuccessOpen(false);
       setInboxOpen(false);
       setDetailsWindowOpen(false);
       setReturnToQueueOnCloseDetails(false);
@@ -994,6 +1057,7 @@ export function CustomerOrderTrackingModal({
     setCodeModalOpen(false);
     setVerificationFailedOpen(false);
     setVerificationFailedError(null);
+    setCompletionSuccessOpen(false);
     setRefundConfirmOpen(false);
     setRefundReturnToAccount(false);
     setRefundReturnToFailed(false);
@@ -1060,6 +1124,7 @@ export function CustomerOrderTrackingModal({
         if (shp) {
           shownQueueForShpRef.current.add(shp.id);
           prevShippingOrderIdRef.current = shp.id;
+          prevShippingStatusRef.current = shp.status;
           prevQueuePositionRef.current = shp.queue_position;
           prevEmailStatusRef.current = shp.email_verification_status;
           prevActiveRoundRef.current = shp.active_code_round;
@@ -1100,6 +1165,13 @@ export function CustomerOrderTrackingModal({
             shp.queue_position === 1 && canContinueStep ? 'your_turn' : 'verified'
           );
           setQueueModalOpen(true);
+          markOrderSelectedInUi(userId, resolvedRef, 'queue');
+        } else if (
+          shp?.status === 'completed' &&
+          !initialLiveHasRefund &&
+          !hasAcknowledgedOrderCompletion(userId, shp.id)
+        ) {
+          setCompletionSuccessOpen(true);
           markOrderSelectedInUi(userId, resolvedRef, 'queue');
         } else {
           setQueueModalMode('status');
@@ -1175,6 +1247,7 @@ export function CustomerOrderTrackingModal({
     if (!open || !bundle) return;
     const shp = bundle.shipping_order;
     const prevShpId = prevShippingOrderIdRef.current;
+    const prevShpStatus = prevShippingStatusRef.current;
     const prevPos = prevQueuePositionRef.current;
     const prevEmailStatus = prevEmailStatusRef.current;
     const prevActiveRound = prevActiveRoundRef.current;
@@ -1186,6 +1259,7 @@ export function CustomerOrderTrackingModal({
     const hasPendingCode = liveFlow.pendingCodeAttempt;
 
     prevShippingOrderIdRef.current = shp?.id ?? null;
+    prevShippingStatusRef.current = shp?.status ?? null;
     prevQueuePositionRef.current = shp?.queue_position ?? null;
     prevEmailStatusRef.current = shp?.email_verification_status ?? null;
     prevActiveRoundRef.current = shp?.active_code_round ?? 0;
@@ -1194,6 +1268,33 @@ export function CustomerOrderTrackingModal({
     prevExhaustedRef.current = liveFlow.isVerificationExhausted;
 
     if (!shp) return;
+
+    // Trigger celebratory popup immediately when a live order confirms successful delivery
+    const orderJustCompleted =
+      prevShpId === shp.id &&
+      prevShpStatus !== null &&
+      prevShpStatus !== 'completed' &&
+      shp.status === 'completed' &&
+      bundle.refund_requests.length === 0;
+
+    if (orderJustCompleted) {
+      setActionError(null);
+      setActionSuccess(null);
+      setQueueModalOpen(false);
+      setQueueMissedModalOpen(false);
+      setPaymentWaitingOpen(false);
+      setAccountModalOpen(false);
+      setInvalidEmailModalOpen(false);
+      setVerificationWaitingOpen(false);
+      setCodeModalOpen(false);
+      setVerificationFailedOpen(false);
+      setRefundConfirmOpen(false);
+      setDetailsWindowOpen(false);
+      setCompletionSuccessOpen(true);
+      markOrderSelectedInUi(userId, shp.id, 'queue');
+      return;
+    }
+
     if (
       shp.status === 'completed' ||
       shp.status === 'refunded' ||
@@ -1675,6 +1776,9 @@ export function CustomerOrderTrackingModal({
         verificationFlow.isWaitingForEmailVerification) ||
       (codeModalOpen && canShowCodeModal) ||
       (verificationFailedOpen && !hasRefundHistory && !verificationFlow.isCodeVerified) ||
+      (completionSuccessOpen &&
+        bundle?.shipping_order?.status === 'completed' &&
+        !hasRefundHistory) ||
       refundConfirmOpen ||
       refundSubmittedOpen ||
       selectedRefund ||
@@ -2089,6 +2193,7 @@ export function CustomerOrderTrackingModal({
     setCodeModalOpen(false);
     setVerificationFailedOpen(false);
     setVerificationFailedError(null);
+    setCompletionSuccessOpen(false);
     setRefundConfirmOpen(false);
     setRefundReturnToAccount(false);
     setRefundReturnToFailed(false);
@@ -2097,6 +2202,7 @@ export function CustomerOrderTrackingModal({
     setRefundModalError(null);
     setReplyModalTicketId(null);
     prevShippingOrderIdRef.current = null;
+    prevShippingStatusRef.current = null;
     prevQueuePositionRef.current = null;
     prevEmailStatusRef.current = null;
     prevActiveRoundRef.current = 0;
@@ -3213,6 +3319,27 @@ export function CustomerOrderTrackingModal({
           e.preventDefault();
           if (replyModalTicketId) {
             void handleReplySupportTicket(replyModalTicketId);
+          }
+        }}
+      />
+
+      <OrderCompletionSuccessModal
+        open={
+          open &&
+          completionSuccessOpen &&
+          bundle?.shipping_order?.status === 'completed' &&
+          !hasRefundHistory
+        }
+        productType={bundle?.payment_request.product_type}
+        orderRef={bundle?.shipping_order?.id ?? null}
+        onDone={() => {
+          const completedId = bundle?.shipping_order?.id;
+          if (completedId) {
+            markOrderCompletionAcknowledged(userId, completedId);
+          }
+          setCompletionSuccessOpen(false);
+          if (!detailsWindowOpen) {
+            onClose();
           }
         }}
       />

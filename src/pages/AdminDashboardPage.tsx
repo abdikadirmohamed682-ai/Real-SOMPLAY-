@@ -10,6 +10,7 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  MessageSquareHeart,
   Package,
   Plus,
   ReceiptText,
@@ -31,6 +32,7 @@ import { AdminVerificationPanel } from '../components/admin/AdminVerificationPan
 import { AdminAuditLogsPanel } from '../components/dashboard/AdminAuditLogsPanel';
 import { AdminCheckoutFormSettingsPanel } from '../components/dashboard/AdminCheckoutFormSettingsPanel';
 import { AdminEmployeesPanel } from '../components/dashboard/AdminEmployeesPanel';
+import { AdminFeedbackPanel } from '../components/dashboard/AdminFeedbackPanel';
 import { AdminInfluencersPanel } from '../components/dashboard/AdminInfluencersPanel';
 import { AdminInfluencerPurchasesPanel } from '../components/dashboard/AdminInfluencerPurchasesPanel';
 import { AdminWebsiteEditorPanel } from '../components/dashboard/AdminWebsiteEditorPanel';
@@ -1163,6 +1165,11 @@ export function AdminDashboardPage({
           label: td('adminSectionCustomers'),
           icon: Users,
         },
+        {
+          id: 'feedback',
+          label: td('adminSectionFeedback'),
+          icon: MessageSquareHeart,
+        },
       ],
     },
     {
@@ -2200,6 +2207,11 @@ export function AdminDashboardPage({
               </>
             )}
           </div>
+        )}
+
+        {/* 5B. CUSTOMER FEEDBACK (Admin Only) */}
+        {section === 'feedback' && isAdmin && (
+          <AdminFeedbackPanel isAdmin={isAdmin} />
         )}
 
         {/* 6. EMPLOYEES */}
